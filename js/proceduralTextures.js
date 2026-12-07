@@ -17,13 +17,19 @@ function clampByte(v) {
   return Math.max(0, Math.min(255, Math.round(v)));
 }
 
+let _defaultAnisotropy = 8;
+
+export function setTextureAnisotropy(val) {
+  _defaultAnisotropy = Math.max(1, Math.min(16, Math.round(Number(val) || 8)));
+}
+
 function createSeamlessCanvasTex(w, h, drawFn, opts = {}) {
   const {
     srgb = true,
     wrap = true,
     repeatX = 1,
     repeatY = 1,
-    anisotropy = 4,
+    anisotropy = _defaultAnisotropy,
   } = opts;
 
   const canvas = document.createElement('canvas');
@@ -41,6 +47,8 @@ function createSeamlessCanvasTex(w, h, drawFn, opts = {}) {
   if (repeatX !== 1 || repeatY !== 1) {
     tex.repeat.set(repeatX, repeatY);
   }
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
   tex.anisotropy = anisotropy;
   tex.needsUpdate = true;
   return tex;
@@ -51,7 +59,7 @@ function createSeamlessCanvasTex(w, h, drawFn, opts = {}) {
  */
 export function createRoofTileTextures(baseHex) {
   const [br, bg, bb] = parseHexRgb(baseHex);
-  const size = 128;
+  const size = 256;
   const cols = 8;
   const rows = 8;
   const colW = size / cols;
@@ -67,10 +75,10 @@ export function createRoofTileTextures(baseHex) {
         const col = Math.floor(x / colW);
         const colFrac = (x % colW) / colW;
         const wave = Math.sin(colFrac * Math.PI);
-        const rib = 0.86 + wave * 0.20;
-        const overlap = rowFrac > 0.86 ? 0.66 : (rowFrac < 0.08 ? 1.07 : 1.0 - rowFrac * 0.08);
-        const glaze = 1 + (hashTex(col, row, 19) - 0.5) * 0.14;
-        const grain = 1 + (hashTex(x, y, 31) - 0.5) * 0.05;
+        const rib = 0.88 + wave * 0.17;
+        const overlap = rowFrac > 0.86 ? 0.70 : (rowFrac < 0.08 ? 1.05 : 1.0 - rowFrac * 0.07);
+        const glaze = 1 + (hashTex(col, row, 19) - 0.5) * 0.10;
+        const grain = 1 + (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 31) - 0.5) * 0.025;
         const k = rib * overlap * glaze * grain;
         const idx = (y * size + x) * 4;
         data[idx] = clampByte(br * k);
@@ -110,17 +118,17 @@ export function createRoofTileTextures(baseHex) {
  */
 export function createPlasterTextures(baseHex) {
   const [br, bg, bb] = parseHexRgb(baseHex);
-  const size = 128;
+  const size = 256;
 
   const map = createSeamlessCanvasTex(size, size, ctx => {
     const img = ctx.createImageData(size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
       const patchY = Math.sin((y / size) * Math.PI * 4);
-      const damp = y > size * 0.78 ? 1 - ((y - size * 0.78) / (size * 0.22)) * 0.08 : 1;
+      const damp = y > size * 0.78 ? 1 - ((y - size * 0.78) / (size * 0.22)) * 0.07 : 1;
       for (let x = 0; x < size; x++) {
-        const trowel = Math.sin((x / size) * Math.PI * 6 + patchY) * 0.035;
-        const grit = (hashTex(x, y, 47) - 0.5) * 0.06;
+        const trowel = Math.sin((x / size) * Math.PI * 6 + patchY) * 0.028;
+        const grit = (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 47) - 0.5) * 0.03;
         const k = (1 + trowel + grit) * damp;
         const idx = (y * size + x) * 4;
         data[idx] = clampByte(br * k);
@@ -159,7 +167,7 @@ export function createPlasterTextures(baseHex) {
  */
 export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = false) {
   const [br, bg, bb] = parseHexRgb(baseHex);
-  const size = 128;
+  const size = 256;
   const plankSpan = size / plankCount;
 
   const map = createSeamlessCanvasTex(size, size, ctx => {
@@ -170,11 +178,11 @@ export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = fals
         const across = vertical ? x : y;
         const along = vertical ? y : x;
         const pIdx = Math.floor(across / plankSpan);
-        const seam = (across % plankSpan) < 2;
-        const plankTone = 1 + (hashTex(pIdx, 5, 73) - 0.5) * 0.14;
-        const grain = Math.sin(across * 0.65 + Math.sin(along * 0.08 + pIdx * 1.9) * 3.2) * 0.06;
-        const fine = (hashTex(Math.floor(along * 0.5), across, 91) - 0.5) * 0.04;
-        const k = seam ? 0.62 : (plankTone + grain + fine);
+        const seam = (across % plankSpan) < 3;
+        const plankTone = 1 + (hashTex(pIdx, 5, 73) - 0.5) * 0.11;
+        const grain = Math.sin(across * 0.34 + Math.sin(along * 0.045 + pIdx * 1.9) * 3.0) * 0.045;
+        const fine = (hashTex(Math.floor(along * 0.25), Math.floor(across * 0.5), 91) - 0.5) * 0.02;
+        const k = seam ? 0.66 : (plankTone + grain + fine);
         const idx = (y * size + x) * 4;
         data[idx] = clampByte(br * k);
         data[idx + 1] = clampByte(bg * k);
@@ -192,9 +200,9 @@ export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = fals
       for (let x = 0; x < size; x++) {
         const across = vertical ? x : y;
         const along = vertical ? y : x;
-        const seam = (across % plankSpan) < 2;
-        const grain = Math.sin(across * 0.65 + Math.sin(along * 0.08) * 2.5) * 24;
-        const v = seam ? 40 : clampByte(150 + grain);
+        const seam = (across % plankSpan) < 3;
+        const grain = Math.sin(across * 0.34 + Math.sin(along * 0.045) * 2.4) * 20;
+        const v = seam ? 48 : clampByte(148 + grain);
         const idx = (y * size + x) * 4;
         data[idx] = v;
         data[idx + 1] = v;
@@ -213,7 +221,7 @@ export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = fals
  */
 export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
   const [br, bg, bb] = parseHexRgb(baseHex);
-  const size = 128;
+  const size = 256;
   const rows = style === 'brick' ? 8 : 5;
   const cols = style === 'brick' ? 4 : 4;
   const rowH = size / rows;
@@ -226,7 +234,7 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
     const xs = (x + xShift) % size;
     const col = Math.floor(xs / colW);
     const colLocal = xs - col * colW;
-    const margin = style === 'cobble' ? 2.2 : 1.8;
+    const margin = style === 'cobble' ? 3.8 : 3.2;
     const isMortar = rowLocal < margin || colLocal < margin;
     return { row, col, isMortar };
   };
@@ -238,18 +246,18 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
       for (let x = 0; x < size; x++) {
         const { row, col, isMortar } = evalCell(x, y);
         const hBlock = hashTex(col, row, 107);
-        const fine = (hashTex(x, y, 131) - 0.5) * 0.07;
+        const fine = (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 131) - 0.5) * 0.035;
         let mr, mg, mb;
         if (isMortar) {
           if (style === 'brick') {
             mr = 186; mg = 178; mb = 165;
           } else if (style === 'cliffStone' && hBlock < 0.28) {
-            mr = br * 0.62; mg = bg * 0.72; mb = bb * 0.58;
+            mr = br * 0.68; mg = bg * 0.77; mb = bb * 0.64;
           } else {
-            mr = br * 0.68; mg = bg * 0.68; mb = bb * 0.67;
+            mr = br * 0.73; mg = bg * 0.73; mb = bb * 0.72;
           }
         } else {
-          const tint = 0.88 + hBlock * 0.24 + fine;
+          const tint = 0.91 + hBlock * 0.18 + fine;
           mr = br * tint;
           mg = bg * tint;
           mb = bb * tint;
@@ -270,8 +278,8 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
         const { isMortar } = evalCell(x, y);
-        const grit = (hashTex(x, y, 139) - 0.5) * 28;
-        const v = isMortar ? 45 : clampByte(178 + grit);
+        const grit = (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 139) - 0.5) * 18;
+        const v = isMortar ? 58 : clampByte(174 + grit);
         const idx = (y * size + x) * 4;
         data[idx] = v;
         data[idx + 1] = v;
@@ -290,33 +298,35 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
  */
 export function createGroundTextures(baseHex, style = 'grass') {
   const [br, bg, bb] = parseHexRgb(baseHex);
-  const size = 128;
+  const size = 256;
 
   const map = createSeamlessCanvasTex(size, size, ctx => {
     const img = ctx.createImageData(size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const n = hashTex(x, y, 211);
+        const n = hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 211);
         const idx = (y * size + x) * 4;
         if (style === 'grass') {
-          const clump = Math.sin(x * 0.14) * Math.cos(y * 0.14) * 0.05;
-          const k = (n > 0.84 ? 1.11 : (n < 0.14 ? 0.89 : 1.0)) + clump;
+          const clump = Math.sin(x * 0.065) * Math.cos(y * 0.065) * 0.045
+            + Math.sin((x + y) * 0.045) * 0.025;
+          const blade = n > 0.88 ? 1.045 : (n < 0.12 ? 0.955 : 1.0);
+          const k = blade + clump;
           data[idx] = clampByte(br * k);
-          data[idx + 1] = clampByte(bg * (k + 0.02));
-          data[idx + 2] = clampByte(bb * (k - 0.02));
+          data[idx + 1] = clampByte(bg * (k + 0.015));
+          data[idx + 2] = clampByte(bb * (k - 0.015));
         } else if (style === 'sand') {
-          const ripple = Math.sin(y * 0.35 + Math.sin(x * 0.12) * 1.4) * 0.04;
-          const speck = n > 0.96 ? 1.1 : (n < 0.05 ? 0.9 : 1.0);
+          const ripple = Math.sin(y * 0.18 + Math.sin(x * 0.06) * 1.4) * 0.032;
+          const speck = n > 0.95 ? 1.05 : (n < 0.05 ? 0.95 : 1.0);
           const k = speck + ripple;
           data[idx] = clampByte(br * k);
           data[idx + 1] = clampByte(bg * k);
           data[idx + 2] = clampByte(bb * k);
         } else {
-          const gx = Math.floor(x / 3);
-          const gy = Math.floor(y / 3);
+          const gx = Math.floor(x / 6);
+          const gy = Math.floor(y / 6);
           const stone = hashTex(gx, gy, 241);
-          const k = 0.78 + stone * 0.44;
+          const k = 0.84 + stone * 0.30;
           data[idx] = clampByte(br * k);
           data[idx + 1] = clampByte(bg * k);
           data[idx + 2] = clampByte(bb * k);
@@ -334,11 +344,12 @@ export function createGroundTextures(baseHex, style = 'grass') {
       for (let x = 0; x < size; x++) {
         let v = 128;
         if (style === 'grass') {
-          v = clampByte(112 + hashTex(x, y, 223) * 70);
+          const softWave = Math.sin(x * 0.09) * Math.cos(y * 0.09) * 18;
+          v = clampByte(128 + softWave + (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 223) - 0.5) * 26);
         } else if (style === 'sand') {
-          v = clampByte(128 + Math.sin(y * 0.35 + Math.sin(x * 0.12) * 1.4) * 35);
+          v = clampByte(128 + Math.sin(y * 0.18 + Math.sin(x * 0.06) * 1.4) * 28);
         } else {
-          v = clampByte(75 + hashTex(Math.floor(x / 3), Math.floor(y / 3), 241) * 150);
+          v = clampByte(90 + hashTex(Math.floor(x / 6), Math.floor(y / 6), 241) * 120);
         }
         const idx = (y * size + x) * 4;
         data[idx] = v;
@@ -508,4 +519,19 @@ export function createVendingTexture() {
   const map = createSeamlessCanvasTex(96, 144, (ctx, w, h) => drawMachine(ctx, w, h, false), { srgb: true, wrap: false });
   const emissiveMap = createSeamlessCanvasTex(96, 144, (ctx, w, h) => drawMachine(ctx, w, h, true), { srgb: true, wrap: false });
   return { map, emissiveMap };
+}
+
+/**
+ * 9. 柔和建筑/树影地面接触阴影贴图（径向柔边环境光遮蔽）
+ */
+export function createContactShadowTexture() {
+  return createSeamlessCanvasTex(128, 128, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.08, w * 0.5, h * 0.5, w * 0.48);
+    g.addColorStop(0.0, 'rgba(24, 32, 52, 0.34)');
+    g.addColorStop(0.52, 'rgba(24, 32, 52, 0.16)');
+    g.addColorStop(1.0, 'rgba(24, 32, 52, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }, { srgb: true, wrap: false, anisotropy: 1 });
 }

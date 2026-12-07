@@ -12,7 +12,7 @@ const TIME_PRESETS = {
     sunPos: new THREE.Vector3(-9.5, 14, 7.5),
     hemiSky: new THREE.Color('#dcf3ff'),
     hemiGround: new THREE.Color('#8d9ad4'),
-    hemiIntensity: 1.18,
+    hemiIntensity: 0.86,
     waterColor: new THREE.Color('#ffffff'),
     cloudColor: new THREE.Color('#ffffff'),
     beamColor: new THREE.Color('#fff8d4'),
@@ -29,7 +29,7 @@ const TIME_PRESETS = {
     sunPos: new THREE.Vector3(-12, 6.5, 8.5),
     hemiSky: new THREE.Color('#f2c4a6'),
     hemiGround: new THREE.Color('#694f5c'),
-    hemiIntensity: 0.85,
+    hemiIntensity: 0.66,
     waterColor: new THREE.Color('#dec2ab'),
     cloudColor: new THREE.Color('#f2cfb8'),
     beamColor: new THREE.Color('#ffc184'),
@@ -46,7 +46,7 @@ const TIME_PRESETS = {
     sunPos: new THREE.Vector3(-8, 12, -9),
     hemiSky: new THREE.Color('#4a5f8c'),
     hemiGround: new THREE.Color('#262838'),
-    hemiIntensity: 0.62,
+    hemiIntensity: 0.48,
     waterColor: new THREE.Color('#5a7ba3'),
     cloudColor: new THREE.Color('#344269'),
     beamColor: new THREE.Color('#9eb8f2'),
@@ -114,27 +114,30 @@ export class AtmosphereSystem {
       side: THREE.BackSide,
       depthWrite: false,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(58, 24, 16), this.skyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(78, 24, 16), this.skyMat);
     skyDome.raycast = () => {};
     scene.add(skyDome);
 
-    this.hemiLight = new THREE.HemisphereLight('#dcf3ff', '#8d9ad4', 1.18);
+    this.envMaps = {};
+
+    this.hemiLight = new THREE.HemisphereLight('#dcf3ff', '#8d9ad4', 0.86);
     scene.add(this.hemiLight);
 
     this.dirLight = new THREE.DirectionalLight('#fff9e6', 2.35);
     this.dirLight.position.copy(TIME_PRESETS.day.sunPos);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.width = 1024;
-    this.dirLight.shadow.mapSize.height = 1024;
+    this.dirLight.shadow.mapSize.width = 2048;
+    this.dirLight.shadow.mapSize.height = 2048;
     this.dirLight.shadow.camera.near = 2;
-    this.dirLight.shadow.camera.far = 36;
+    this.dirLight.shadow.camera.far = 42;
     const d = 8.4;
     this.dirLight.shadow.camera.left = -d;
     this.dirLight.shadow.camera.right = d;
     this.dirLight.shadow.camera.top = d;
     this.dirLight.shadow.camera.bottom = -d;
-    this.dirLight.shadow.bias = -0.0005;
-    this.dirLight.shadow.normalBias = 0.02;
+    this.dirLight.shadow.bias = -0.00035;
+    this.dirLight.shadow.normalBias = 0.016;
+    this.dirLight.shadow.radius = 2.2;
     this._shadowTarget = new THREE.Object3D();
     scene.add(this._shadowTarget);
     this.dirLight.target = this._shadowTarget;
@@ -154,7 +157,7 @@ export class AtmosphereSystem {
     }
 
     scene.background = TIME_PRESETS.day.skyMid.clone();
-    scene.fog = new THREE.FogExp2('#e4f5ff', 0.0036);
+    scene.fog = new THREE.FogExp2('#e4f5ff', 0.0022);
 
     // 1b. 夜晚繁星点阵 + 天空弯月
     const starCount = 220;
@@ -162,7 +165,7 @@ export class AtmosphereSystem {
     for (let i = 0; i < starCount; i++) {
       const th = Math.random() * Math.PI * 2;
       const phi = Math.acos(Math.random() * 0.85 + 0.08);
-      const r = 46 + Math.random() * 6;
+      const r = 60 + Math.random() * 8;
       starPositions[i * 3] = r * Math.sin(phi) * Math.cos(th);
       starPositions[i * 3 + 1] = r * Math.cos(phi);
       starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(th);
@@ -188,7 +191,7 @@ export class AtmosphereSystem {
       depthWrite: false,
     });
     this.moonSprite = new THREE.Sprite(this.moonMat);
-    this.moonSprite.position.set(28, 13.5, -22);
+    this.moonSprite.position.set(36, 17, -28);
     this.moonSprite.scale.set(4.5, 4.5, 1);
     this.moonSprite.raycast = () => {};
     scene.add(this.moonSprite);
@@ -338,8 +341,74 @@ export class AtmosphereSystem {
     this.dustGeo = new THREE.SphereGeometry(0.055, 5, 5);
   }
 
+  initEnvironment(renderer) {
+    if (!renderer || typeof THREE.PMREMGenerator !== 'function') return;
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      const envScene = new THREE.Scene();
+      const geo = new THREE.SphereGeometry(12, 16, 12);
+      const envMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTop: { value: new THREE.Color() },
+          uMid: { value: new THREE.Color() },
+          uBot: { value: new THREE.Color() },
+          uGain: { value: 0.56 },
+        },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = normalize(position);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uTop;
+          uniform vec3 uMid;
+          uniform vec3 uBot;
+          uniform float uGain;
+          varying vec3 vDir;
+          void main() {
+            float h = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 c = h < 0.52
+              ? mix(uBot, uMid, smoothstep(0.15, 0.52, h))
+              : mix(uMid, uTop, smoothstep(0.52, 0.92, h));
+            gl_FragColor = vec4(c * uGain, 1.0);
+          }
+        `,
+        side: THREE.BackSide,
+        depthWrite: false,
+      });
+      const dome = new THREE.Mesh(geo, envMat);
+      envScene.add(dome);
+
+      for (const mode of ['day', 'sunset', 'night']) {
+        const p = TIME_PRESETS[mode];
+        envMat.uniforms.uTop.value.copy(p.skyTop);
+        envMat.uniforms.uMid.value.copy(p.skyMid);
+        envMat.uniforms.uBot.value.copy(p.hemiGround);
+        envMat.uniforms.uGain.value = mode === 'night' ? 0.52 : (mode === 'sunset' ? 0.55 : 0.62);
+        this.envMaps[mode] = pmrem.fromScene(envScene, 0.04).texture;
+      }
+
+      geo.dispose();
+      envMat.dispose();
+      pmrem.dispose();
+
+      if (this.envMaps[this.timeMode]) {
+        this.scene.environment = this.envMaps[this.timeMode];
+      }
+    } catch {
+      // 环境不支持 PMREM 时静默跳过
+    }
+  }
+
   setTimeMode(mode) {
-    if (TIME_PRESETS[mode]) this.timeMode = mode;
+    if (TIME_PRESETS[mode]) {
+      this.timeMode = mode;
+      if (this.envMaps[mode]) {
+        this.scene.environment = this.envMaps[mode];
+      }
+    }
   }
 
   setWeatherMode(mode) {

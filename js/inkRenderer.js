@@ -29,6 +29,7 @@ const _INK_FRAG = /* glsl */ `
   uniform float uLineScale;
   uniform float uPaperAmt;
   uniform float uInkStrength;
+  uniform float uCamDist;
 
   varying vec2 vUv;
 
@@ -63,36 +64,40 @@ const _INK_FRAG = /* glsl */ `
     vec3 col = texture2D(tColor, vUv).rgb;
     float dC = readLinearDepth(vUv);
 
-    // 轻微稳定的手绘笔尖微晃，避免纯直机械感
+    float farFactor = smoothstep(16.0, 40.0, uCamDist);
+
+    // 仅近中景保留轻微手绘笔尖抖动，拉远后平滑归零防止锯齿与闪烁
     vec2 px = vUv / max(uTexel, vec2(1e-5));
-    float wobX = (inkNoise(px * 0.11) - 0.5) * 0.45;
-    float wobY = (inkNoise(px * 0.11 + vec2(19.3, 7.1)) - 0.5) * 0.45;
+    float wobAmp = mix(0.36, 0.0, farFactor);
+    float wobX = (inkNoise(px * 0.11) - 0.5) * wobAmp;
+    float wobY = (inkNoise(px * 0.11 + vec2(19.3, 7.1)) - 0.5) * wobAmp;
     vec2 baseUv = vUv + vec2(wobX, wobY) * uTexel;
 
-    vec2 stepUv = uTexel * clamp(uLineScale, 0.72, 1.38);
+    vec2 stepUv = uTexel * clamp(uLineScale, 0.72, 1.24);
     float dL = readLinearDepth(baseUv - vec2(stepUv.x, 0.0));
     float dR = readLinearDepth(baseUv + vec2(stepUv.x, 0.0));
     float dU = readLinearDepth(baseUv - vec2(0.0, stepUv.y));
     float dD = readLinearDepth(baseUv + vec2(0.0, stepUv.y));
 
     float minD = min(dC, min(min(dL, dR), min(dU, dD)));
-    float fgMask = 1.0 - smoothstep(42.0, 74.0, minD);
+    float fgMask = 1.0 - smoothstep(56.0, 98.0, minD);
 
-    // 二阶深度差：平面（海面/草皮斜看）二阶差恒近 0，几何边缘跳变清晰
+    // 二阶深度差：远景适当抬高触发阈值，保证远观铁轨与屋檐干爽利落
     float d2 = (abs(dL + dR - 2.0 * dC) + abs(dU + dD - 2.0 * dC)) / max(0.7, dC * 0.055);
-    float depthEdge = smoothstep(0.32, 1.05, d2) * fgMask;
+    float depthEdge = smoothstep(mix(0.34, 0.56, farFactor), mix(1.05, 1.38, farFactor), d2) * fgMask;
 
-    // 前景实体内部颜色接缝线条（屋檐/窗框/红白灯塔纹），近中景适度出现
+    // 色彩接缝细线严格限定在近景区域，避免远看糊成杂点
     vec2 seamStep = uTexel * 0.9;
     vec3 cL = texture2D(tColor, vUv - vec2(seamStep.x, 0.0)).rgb;
     vec3 cR = texture2D(tColor, vUv + vec2(seamStep.x, 0.0)).rgb;
     vec3 cU = texture2D(tColor, vUv - vec2(0.0, seamStep.y)).rgb;
     vec3 cD = texture2D(tColor, vUv + vec2(0.0, seamStep.y)).rgb;
     float cGrad = length(cR - cL) + length(cD - cU);
-    float closeMask = 1.0 - smoothstep(22.0, 42.0, dC);
-    float seamEdge = smoothstep(0.34, 0.92, cGrad) * closeMask * 0.42;
+    float closeMask = 1.0 - smoothstep(14.0, 26.0, dC);
+    float seamEdge = smoothstep(0.38, 0.94, cGrad) * closeMask * 0.28;
 
-    float inkMask = clamp(max(depthEdge, seamEdge) * uInkStrength, 0.0, 0.76);
+    float distInk = uInkStrength * mix(1.0, 0.44, farFactor);
+    float inkMask = clamp(max(depthEdge, seamEdge) * distInk, 0.0, 0.72);
 
     // 随昼夜自动变化的画笔墨色：白天暖 sepia 棕、黄昏暮紫棕、夜晚靛蓝墨
     vec3 dayInk = vec3(0.11, 0.08, 0.06);
@@ -116,9 +121,10 @@ const _INK_FRAG = /* glsl */ `
 
     col = mix(col, inkCol, inkMask);
 
-    // 柔和和纸纹理微粒（高频率细微纤维，不破坏画面明快通透感）
+    // 远景减弱纸纹噪点，保留水彩干净通透感
     float tooth = (inkNoise(px * 0.45) - 0.5) * 0.65 + (inkHash(floor(px * 0.85)) - 0.5) * 0.35;
-    col = max(vec3(0.0), col + tooth * uPaperAmt);
+    float paperAmt = uPaperAmt * mix(0.75, 0.26, farFactor);
+    col = max(vec3(0.0), col + tooth * paperAmt);
 
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
@@ -144,13 +150,20 @@ export class InkPostPipeline {
 
     if (!this.supported) return;
 
+    const maxSamples = isWebGL2 ? Math.min(4, renderer.capabilities?.maxSamples || 0) : 0;
+    const canHalfFloat = isWebGL2 && Boolean(
+      renderer.extensions?.has?.('EXT_color_buffer_float') ||
+      renderer.extensions?.has?.('EXT_color_buffer_half_float')
+    );
+
     const rt = new THREE.WebGLRenderTarget(this.rw, this.rh, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
-      type: THREE.UnsignedByteType,
+      type: canHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
       depthBuffer: true,
       stencilBuffer: false,
+      samples: maxSamples,
     });
     const depthTex = new THREE.DepthTexture(this.rw, this.rh);
     depthTex.format = THREE.DepthFormat;
@@ -169,12 +182,13 @@ export class InkPostPipeline {
         tDepth: { value: depthTex },
         uTexel: { value: new THREE.Vector2(1 / this.rw, 1 / this.rh) },
         uNear: { value: 0.1 },
-        uFar: { value: 120.0 },
+        uFar: { value: 160.0 },
         uNightAmt: { value: 0.0 },
         uSunsetAmt: { value: 0.0 },
         uLineScale: { value: 1.0 },
-        uPaperAmt: { value: 0.024 },
-        uInkStrength: { value: 0.72 },
+        uPaperAmt: { value: 0.014 },
+        uInkStrength: { value: 0.62 },
+        uCamDist: { value: 34.0 },
       },
       vertexShader: _INK_VERT,
       fragmentShader: _INK_FRAG,
@@ -213,14 +227,15 @@ export class InkPostPipeline {
 
     const nightAmt = Number(opts.nightAmt) || 0;
     const sunsetAmt = Number(opts.sunsetAmt) || 0;
-    const camDist = Number(opts.cameraDist) || 22;
+    const camDist = Number(opts.cameraDist) || 34;
 
     const u = this.quadMat.uniforms;
     u.uNear.value = camera.near || 0.1;
-    u.uFar.value = camera.far || 120;
+    u.uFar.value = camera.far || 160;
     u.uNightAmt.value = nightAmt;
     u.uSunsetAmt.value = sunsetAmt;
-    u.uLineScale.value = THREE.MathUtils.clamp(1.25 - (camDist - 10) * 0.018, 0.78, 1.28);
+    u.uCamDist.value = camDist;
+    u.uLineScale.value = THREE.MathUtils.clamp(1.22 - (camDist - 12) * 0.015, 0.72, 1.24);
 
     this.renderer.setRenderTarget(this.rt);
     this.renderer.clear();

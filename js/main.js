@@ -49,6 +49,7 @@ import {
 import { encodeShareCode, decodeShareCode } from './shareCodec.js';
 import { planThemedTown } from './townGrower.js';
 import { AudioEngine } from './audioEngine.js';
+import { setTextureAnisotropy } from './proceduralTextures.js';
 import { scanDiscoveriesAndWishes } from './discoveryAndWishes.js';
 import { captureCanvasPostcardDataUrl, downloadDataUrl } from './postcard.js';
 import { DesktopBridge } from './desktopBridge.js';
@@ -153,7 +154,7 @@ class DioramaApp {
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -163,22 +164,25 @@ class DioramaApp {
     this.renderer.toneMappingExposure = 1.08;
     wrap.appendChild(this.renderer.domElement);
 
+    setTextureAnisotropy(Math.min(16, this.renderer.capabilities?.getMaxAnisotropy?.() || 8));
+
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 120);
-    this.camera.position.set(-14.6, 7.6, 20.2);
+    this.camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 160);
+    this.camera.position.set(-19.2, 10.2, 26.8);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 4.5;
-    this.controls.maxDistance = 36;
+    this.controls.minDistance = 5.5;
+    this.controls.maxDistance = 48;
     this.controls.maxPolarAngle = Math.PI * 0.64;
     this.controls.minPolarAngle = 0.2;
-    this.controls.target.set(0, -0.8, 0);
+    this.controls.target.set(0, -0.7, 0);
 
     this.assets = new SceneAssets();
     this.baseRig = createDioramaBase(this.scene, this.assets);
     this.atmosphere = new AtmosphereSystem(this.scene, this.assets, this.baseRig.waterMat);
+    this.atmosphere.initEnvironment(this.renderer);
     this.worldRoot = new THREE.Group();
     this.scene.add(this.worldRoot);
 
@@ -441,7 +445,7 @@ class DioramaApp {
     const h = window.innerHeight;
     const aspect = w / Math.max(1, h);
     // 陪伴小窗模式下（偏正方形或窄窗），自动放宽视野角确保玻璃球不被裁切
-    this.camera.fov = aspect < 1.25 ? Math.min(55, 42 * (1.28 / Math.max(0.75, aspect))) : 42;
+    this.camera.fov = aspect < 1.25 ? Math.min(44, 32 * (1.28 / Math.max(0.75, aspect))) : 32;
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     const prof = this.qualityGov?.getProfile();
@@ -1274,7 +1278,7 @@ class DioramaApp {
   resetDefaultCamera() {
     if (this.followCam) this.toggleFollowCam(false);
     if (this.roamMode) this.toggleRoamMode(false);
-    this.startCameraTween(new THREE.Vector3(-14.6, 7.6, 20.2), new THREE.Vector3(0, -0.8, 0), 0.48);
+    this.startCameraTween(new THREE.Vector3(-19.2, 10.2, 26.8), new THREE.Vector3(0, -0.7, 0), 0.48);
     this.showToast('🔭', '已复位至最佳观赏视角');
   }
 
@@ -2330,7 +2334,7 @@ class DioramaApp {
     }
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const baseFov = aspect < 1.25 ? Math.min(55, 42 * (1.28 / Math.max(0.75, aspect))) : 42;
+    const baseFov = aspect < 1.25 ? Math.min(44, 32 * (1.28 / Math.max(0.75, aspect))) : 32;
     const nextFov = baseFov + this.tunnelCamBlend * 8.0;
     if (Math.abs(this.camera.fov - nextFov) > 0.05) {
       this.camera.fov = nextFov;
