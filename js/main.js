@@ -142,9 +142,16 @@ class DioramaApp {
 
     this.clock = new THREE.Clock();
     this.elapsedTime = 0;
-    setTimeout(() => {
-      if (!this._stopped) requestAnimationFrame(() => this.animate());
-    }, 30);
+    const kickLoop = () => {
+      setTimeout(() => {
+        if (!this._stopped) requestAnimationFrame(() => this.animate());
+      }, 80);
+    };
+    if (document.readyState === 'complete') {
+      kickLoop();
+    } else {
+      window.addEventListener('load', kickLoop, { once: true });
+    }
   }
 
   initScene() {

@@ -453,7 +453,7 @@ def run_ui_smoke_test() -> int:
 
         def _worker():
             try:
-                if not nav_event.wait(timeout=30.0):
+                if not nav_event.wait(timeout=45.0):
                     result.update(code=11, msg="Initial 3D page did not emit loaded event")
                     return
                 time.sleep(1.5)
