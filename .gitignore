@@ -1,0 +1,20 @@
+# Python & PyInstaller build artifacts
+__pycache__/
+*.py[cod]
+build_pyinstaller/
+dist/
+
+# Generated standalone single-file bundles (reproducible via build_standalone.py)
+diorama_3d_standalone.html
+sprite_stack_standalone.html
+
+# Raw unoptimized source media (already compressed into assets/bgm/*.m4a and js/*ArtData.js)
+assets/bgm/*.mp3
+assets/intro/
+assets/traveler_art/
+
+# OS & editor / Vercel local files
+.vercel/
+.DS_Store
+Thumbs.db
+*.log

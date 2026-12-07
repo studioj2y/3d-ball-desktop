@@ -1,0 +1,612 @@
+import {
+  GRID_SIZE,
+  DIR_N,
+  DIR_E,
+  DIR_S,
+  DIR_W,
+  DIRS,
+  DIR_INFO,
+  TRAIN_SKINS,
+} from './constants.js';
+
+import {
+  isInsideBottle,
+  PORTAL_WEST,
+  PORTAL_EAST,
+} from './railGraph.js';
+import { DesktopBridge, UNIFIED_SAVE_KEY } from './desktopBridge.js';
+
+export function createDefaultPrefs() {
+  return {
+    renderStyle: '3d',
+    timeMode: 'day',
+    weatherMode: 'sakura',
+    autoCycle: false,
+    autoCycleMode: 'both',
+    autoCycleSec: 30,
+    trainCount: 1,
+    currentSkin: 'enoden',
+    speedMult: 1.0,
+    compactMode: false,
+    alwaysOnTop: false,
+    inkOutline: true,
+    audio: {
+      sfxEnabled: true,
+      sfxVol: 0.72,
+      ambientEnabled: true,
+      ambientVol: 0.38,
+      musicEnabled: true,
+      musicVol: 0.36,
+      bgmV2Migrated: true,
+    },
+  };
+}
+
+export function createEmptyTile() {
+  return {
+    level: 0,       // 0:碧海, 1:平地, 2:低坡, 3:高丘
+    trackMask: 0,   // 四向轨道连通掩码
+    switchIdx: 0,   // 道岔当前导通索引
+    road: false,    // 是否有石板小路
+    building: null, // null | { type, color, floors, variant }
+    nature: null,   // null | { type: 'sakura'|'maple'|'pine'|'flowers', seed }
+  };
+}
+
+export function cloneTile(t) {
+  return {
+    level: t.level,
+    trackMask: t.trackMask,
+    switchIdx: t.switchIdx,
+    road: t.road,
+    building: t.building ? { ...t.building } : null,
+    nature: t.nature ? { ...t.nature } : null,
+  };
+}
+
+export class WorldState {
+  constructor(storageKey = UNIFIED_SAVE_KEY) {
+    this.storageKey = storageKey || UNIFIED_SAVE_KEY;
+    this.postcardStorageKey = `${this.storageKey}_postcards`;
+    this.size = GRID_SIZE;
+    this.tiles = [];
+    this.undoStack = [];
+    this.redoStack = [];
+    this.discovered = new Set();
+    this.completedWishes = [];
+    this.unlockedTravelerCards = new Set();
+    this.unlockedSkins = new Set(TRAIN_SKINS.filter(s => s.unlockedByDefault).map(s => s.id));
+    this.postcards = []; // 保存的实景拍照明信片记录 { id, title, caption, timeStr, dataUrl }
+    this.activeWishIdx = 0;
+    this.presetName = 'starter';
+    // 中/远期目标跨局持久化进度
+    this.totalTrips = 0;
+    this.maxTrainSlots = 1;
+    this.islandStamps = new Set();
+    this.capturedMoods = new Set();
+    this.selectedStamp = 'classic';
+    this.highestRank = 1;
+    this.prefs = createDefaultPrefs();
+    this.initBlank();
+  }
+
+  idx(x, z) {
+    return z * this.size + x;
+  }
+
+  inBounds(x, z) {
+    return x >= 0 && x < this.size && z >= 0 && z < this.size;
+  }
+
+  getTile(x, z) {
+    if (!this.inBounds(x, z)) return null;
+    return this.tiles[this.idx(x, z)];
+  }
+
+  initBlank() {
+    this.tiles = Array.from({ length: this.size * this.size }, () => createEmptyTile());
+  }
+
+  snapshotTiles() {
+    return this.tiles.map(cloneTile);
+  }
+
+  pushHistory() {
+    this.undoStack.push(this.snapshotTiles());
+    if (this.undoStack.length > 40) this.undoStack.shift();
+    this.redoStack.length = 0;
+  }
+
+  undo() {
+    if (this.undoStack.length === 0) return false;
+    this.redoStack.push(this.snapshotTiles());
+    this.tiles = this.undoStack.pop();
+    return true;
+  }
+
+  redo() {
+    if (this.redoStack.length === 0) return false;
+    this.undoStack.push(this.snapshotTiles());
+    this.tiles = this.redoStack.pop();
+    return true;
+  }
+
+  /**
+   * 连接相邻两格之间的铁轨（自动处理建筑清理与跨格连续性）
+   */
+  connectTrack(x1, z1, x2, z2) {
+    if (!this.inBounds(x1, z1) || !this.inBounds(x2, z2)) return false;
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    let dir = 0;
+    if (dx === 0 && dz === -1) dir = DIR_N;
+    else if (dx === 1 && dz === 0) dir = DIR_E;
+    else if (dx === 0 && dz === 1) dir = DIR_S;
+    else if (dx === -1 && dz === 0) dir = DIR_W;
+    else return false;
+
+    const t1 = this.getTile(x1, z1);
+    const t2 = this.getTile(x2, z2);
+    const opp = DIR_INFO[dir].opp;
+
+    let changed = false;
+    if ((t1.trackMask & dir) === 0) {
+      t1.trackMask |= dir;
+      changed = true;
+    }
+    if ((t2.trackMask & opp) === 0) {
+      t2.trackMask |= opp;
+      changed = true;
+    }
+
+    // 铁轨格上不放建筑和树木，但保留路（形成道口）
+    if (t1.building) { t1.building = null; changed = true; }
+    if (t1.nature) { t1.nature = null; changed = true; }
+    if (t2.building) { t2.building = null; changed = true; }
+    if (t2.nature) { t2.nature = null; changed = true; }
+
+    return changed;
+  }
+
+  /**
+   * 单点击铺轨：智能接入周围已有的轨格（优先接上 1~2 条相邻轨道）
+   */
+  placeTrackAuto(x, z) {
+    if (!this.inBounds(x, z)) return [];
+    const tile = this.getTile(x, z);
+    const touched = [];
+    let connectedCount = 0;
+
+    // 清理格上障碍
+    if (tile.building || tile.nature) {
+      tile.building = null;
+      tile.nature = null;
+      touched.push([x, z]);
+    }
+
+    // 先检查四周本身就有铁轨的格子，自动顺滑连起来
+    for (const dir of DIRS) {
+      const info = DIR_INFO[dir];
+      const nx = x + info.dx;
+      const nz = z + info.dz;
+      const nb = this.getTile(nx, nz);
+      if (nb && nb.trackMask > 0) {
+        if (this.connectTrack(x, z, nx, nz)) {
+          touched.push([x, z], [nx, nz]);
+        }
+        connectedCount++;
+        if (connectedCount >= 2 && (tile.trackMask & (tile.trackMask - 1)) !== 0) break;
+      }
+    }
+
+    // 如果孤立一格还没方向，默认沿东西向起一段标准铁轨（接通任意一侧邻居只给起点段或直线）
+    if (tile.trackMask === 0) {
+      tile.trackMask = DIR_E | DIR_W;
+      touched.push([x, z]);
+    }
+
+    return touched;
+  }
+
+  /**
+   * 移除一格上的铁轨（同时清除相邻格子指向本格的接口，防止死接口）
+   */
+  removeTrackAt(x, z) {
+    const tile = this.getTile(x, z);
+    if (!tile || tile.trackMask === 0) return [];
+    const touched = [[x, z]];
+    tile.trackMask = 0;
+    tile.switchIdx = 0;
+
+    for (const dir of DIRS) {
+      const info = DIR_INFO[dir];
+      const nx = x + info.dx;
+      const nz = z + info.dz;
+      const nb = this.getTile(nx, nz);
+      if (nb && (nb.trackMask & info.opp)) {
+        nb.trackMask &= ~info.opp;
+        touched.push([nx, nz]);
+      }
+    }
+    return touched;
+  }
+
+  /**
+   * 加载预设微景图
+   */
+  loadPreset(name = 'starter') {
+    this.presetName = name;
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+    this.initBlank();
+
+    if (name === 'blank') {
+      // 中央留一小块可起手的岛屿礁石，左右保留球门入/出短轨引线
+      for (let z = 5; z <= 8; z++) {
+        for (let x = 5; x <= 8; x++) {
+          this.getTile(x, z).level = 1;
+        }
+      }
+      this.getTile(6, 5).nature = { type: 'sakura', seed: 12 };
+      this.getTile(7, 7).nature = { type: 'pine', seed: 34 };
+      this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask = DIR_W | DIR_E;
+      this.getTile(1, 6).trackMask = DIR_W;
+      this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask = DIR_W | DIR_E;
+      this.getTile(12, 6).trackMask = DIR_E;
+      return;
+    }
+
+    if (name === 'valley') {
+      // 樱花溪谷：圆形玻璃球边界，中间一道曲折碧海溪谷，左右保留天际球门短轨
+      for (let z = 0; z < this.size; z++) {
+        for (let x = 0; x < this.size; x++) {
+          if (!isInsideBottle(x, z)) continue;
+          const t = this.getTile(x, z);
+          const riverZ = 6.5 + Math.sin(x * 0.45) * 1.8;
+          const distRiver = Math.abs(z - riverZ);
+          if (distRiver < 1.15) {
+            t.level = 0;
+          } else if (z <= 2 || z >= 11 || (x >= 10 && z <= 4)) {
+            t.level = (z === 1 || z === 12) ? 3 : 2;
+          } else {
+            t.level = 1;
+          }
+        }
+      }
+      const decor = [
+        [3, 3, 'sakura'], [4, 2, 'sakura'], [10, 3, 'maple'], [11, 3, 'pine'],
+        [2, 9, 'sakura'], [3, 10, 'flowers'], [9, 10, 'sakura'], [10, 10, 'maple'],
+      ];
+      for (const [x, z, type] of decor) {
+        if (isInsideBottle(x, z)) this.getTile(x, z).nature = { type, seed: x * 31 + z * 17 };
+      }
+      this.getTile(5, 3).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+      this.getTile(8, 10).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+      this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask = DIR_W | DIR_E;
+      this.getTile(1, 6).trackMask = DIR_W;
+      this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask = DIR_W | DIR_E;
+      this.getTile(12, 6).trackMask = DIR_E;
+      return;
+    }
+
+    if (name === 'bottle') {
+      // 「瓶中浮空站台」：圆形岛屿 + 穿球东西贯通天际铁道（跨海栈桥、樱花道口、穿山隧道、双站台）
+      for (let z = 2; z <= 10; z++) {
+        for (let x = 2; x <= 11; x++) {
+          if (!isInsideBottle(x, z)) continue;
+          const dist = Math.hypot(x - 6.5, z - 6.2);
+          if (dist <= 4.75) {
+            this.getTile(x, z).level = 1;
+          }
+        }
+      }
+      // 南侧挖出内海湾，让 (5,8)-(6,8)-(7,8) 铁轨跨海成栈桥，并在南缘留云瀑缺口
+      for (const [sx, sz] of [[5, 8], [6, 8], [7, 8], [5, 9], [6, 9], [7, 9], [6, 10], [5, 10], [7, 10]]) {
+        this.getTile(sx, sz).level = 0;
+      }
+      // 西南海角灯塔礁石岛
+      this.getTile(1, 8).level = 1;
+      this.getTile(2, 8).level = 1;
+
+      // 东北角樱花山丘（铁轨在 z=3, x=8..10 穿过变为红砖拱门隧道）
+      for (const [hx, hz] of [[8, 3], [9, 3], [10, 3], [7, 2], [8, 2], [9, 2], [10, 2], [7, 3]]) {
+        this.getTile(hx, hz).level = 2;
+      }
+      this.getTile(9, 2).level = 3;
+
+      // 贯通西入口 (0,6) -> 东出口 (13,6) 的天际轨道
+      const route = [
+        [0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [4, 7], [4, 8],
+        [5, 8], [6, 8], [7, 8], [8, 8], [8, 7], [8, 6], [8, 5],
+        [8, 4], [8, 3], [9, 3], [10, 3], [10, 4], [10, 5], [10, 6],
+        [11, 6], [12, 6], [13, 6],
+      ];
+      for (let i = 0; i < route.length - 1; i++) {
+        this.connectTrack(route[i][0], route[i][1], route[i + 1][0], route[i + 1][1]);
+      }
+      this.getTile(0, 6).trackMask |= DIR_W;
+      this.getTile(13, 6).trackMask |= DIR_E;
+
+      // 石板散步小路：跨海朱红太鼓桥 -> 樱花道口 -> 商店街 -> 山顶神社石阶
+      const roads = [
+        [1, 7], [2, 7], [3, 7], [3, 6],
+        [5, 6], [5, 7], [6, 6], [7, 6],
+        [7, 4], [6, 4], [5, 4], [4, 4],
+        [7, 3], [8, 2],
+      ];
+      for (const [rx, rz] of roads) {
+        this.getTile(rx, rz).road = true;
+      }
+
+      // 海滨停靠站台与东站台
+      this.getTile(3, 5).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
+      this.getTile(11, 5).building = { type: 'station', color: 'slate', floors: 1, variant: 1 };
+
+      // 町屋商店街
+      this.getTile(5, 5).building = { type: 'house', color: 'slate', floors: 2, variant: 0 };
+      this.getTile(6, 5).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
+      this.getTile(6, 7).building = { type: 'house', color: 'wood', floors: 2, variant: 2 };
+      this.getTile(7, 5).building = { type: 'house', color: 'matcha', floors: 1, variant: 0 };
+
+      // 海景温泉、山顶鸟居与海角灯塔
+      this.getTile(9, 6).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+      this.getTile(9, 2).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+      this.getTile(1, 8).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+
+      // 自然植被
+      const bottleFlora = [
+        [2, 5, 'sakura'],
+        [4, 3, 'sakura'],
+        [6, 3, 'maple'],
+        [9, 4, 'sakura'],
+        [10, 7, 'pine'],
+        [5, 7, 'flowers'],
+        [9, 7, 'sakura'],
+        [11, 4, 'pine'],
+        [8, 2, 'sakura'],
+        [3, 8, 'flowers'],
+      ];
+      for (const [fx, fz, ftype] of bottleFlora) {
+        if (!this.getTile(fx, fz).building && !this.getTile(fx, fz).trackMask) {
+          this.getTile(fx, fz).nature = { type: ftype, seed: fx * 41 + fz * 23 };
+        }
+      }
+      return;
+    }
+
+    // 默认预设：starter —— 「潮音初始小岛」
+    // 1. 雕塑海湾与主岛轮廓（x:3..11, z:2..9 主岛，西南小海角 (1,8)-(2,8) 放灯塔，东北小山丘放隧道和鸟居）
+    for (let z = 2; z <= 9; z++) {
+      for (let x = 3; x <= 11; x++) {
+        this.getTile(x, z).level = 1;
+      }
+    }
+    // 雕刻海岸自然弧度：四角圆润，南侧挖出碧蓝海湾 (x=4..7, z=9) 让海上栈桥横跨！
+    this.getTile(3, 2).level = 0;
+    this.getTile(4, 2).level = 0;
+    this.getTile(11, 2).level = 0;
+    this.getTile(11, 9).level = 0;
+    for (let x = 4; x <= 7; x++) {
+      this.getTile(x, 9).level = 0;
+      this.getTile(x, 8).level = (x === 5 || x === 6) ? 0 : 1;
+    }
+    // 西南海角灯塔礁石岛
+    this.getTile(1, 8).level = 1;
+    this.getTile(1, 7).level = 1;
+
+    // 东北角樱花山丘（铁轨将在 z=3, x=7..9 穿过变成红砖隧道！）
+    const hill2 = [
+      [7, 3], [8, 3], [9, 3],
+      [7, 2], [8, 2], [9, 2], [10, 2],
+      [8, 4], [9, 4],
+    ];
+    for (const [x, z] of hill2) this.getTile(x, z).level = 2;
+    this.getTile(9, 2).level = 3;
+    this.getTile(10, 2).level = 2;
+
+    // 2. 铺设闭合铁道环线
+    const loopPts = [
+      [3, 3], [4, 3], [5, 3], [6, 3], [7, 3], [8, 3], [9, 3], [10, 3],
+      [10, 4], [10, 5], [10, 6], [10, 7], [10, 8], [10, 9],
+      [9, 9], [8, 9], [7, 9], [6, 9], [5, 9], [4, 9], [3, 9],
+      [3, 8], [3, 7], [3, 6], [3, 5], [3, 4],
+    ];
+    for (let i = 0; i < loopPts.length; i++) {
+      const [x1, z1] = loopPts[i];
+      const [x2, z2] = loopPts[(i + 1) % loopPts.length];
+      this.connectTrack(x1, z1, x2, z2);
+    }
+
+    // 3. 石板散步小路：跨海朱红太鼓桥 + 樱花道口 + 商店街 + 通往山顶神社石阶
+    const roads = [
+      [1, 7], [2, 7], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6], [7, 6], [8, 6], [9, 6],
+      [6, 5], [6, 4],
+      [7, 4], [8, 2],
+    ];
+    for (const [x, z] of roads) {
+      this.getTile(x, z).road = true;
+    }
+
+    // 4. 放置特色建筑
+    // 西侧海滨车站 & 东侧山脚小站
+    this.getTile(4, 5).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
+    this.getTile(9, 7).building = { type: 'station', color: 'slate', floors: 1, variant: 1 };
+
+    // 町屋商店街（部分叠建 2 层，自动出现拉面暖帘、咖啡遮阳棚与打盹小猫）
+    this.getTile(4, 7).building = { type: 'house', color: 'slate', floors: 2, variant: 0 };
+    this.getTile(5, 7).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
+    this.getTile(7, 7).building = { type: 'house', color: 'wood', floors: 2, variant: 2 };
+    this.getTile(5, 5).building = { type: 'house', color: 'matcha', floors: 1, variant: 0 };
+
+    // 海景温泉旅馆（靠山近水）
+    this.getTile(8, 5).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+
+    // 东北山顶神社鸟居
+    this.getTile(9, 2).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+
+    // 西南海角灯塔
+    this.getTile(1, 8).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+
+    // 5. 樱花与自然点缀
+    const flora = [
+      [4, 4, 'sakura'],
+      [5, 4, 'sakura'],
+      [7, 5, 'flowers'],
+      [8, 4, 'sakura'],
+      [9, 4, 'maple'],
+      [10, 2, 'pine'],
+      [7, 2, 'sakura'],
+      [8, 7, 'sakura'],
+      [9, 5, 'pine'],
+      [4, 8, 'flowers'],
+      [11, 5, 'pine'],
+      [11, 7, 'sakura'],
+    ];
+    for (const [x, z, type] of flora) {
+      this.getTile(x, z).nature = { type, seed: x * 41 + z * 23 };
+    }
+  }
+
+  mergePrefs(rawPrefs) {
+    const def = createDefaultPrefs();
+    if (!rawPrefs || typeof rawPrefs !== 'object') return def;
+    const merged = {
+      ...def,
+      renderStyle: rawPrefs.renderStyle === 'ss' ? 'ss' : '3d',
+      timeMode: ['day', 'sunset', 'night'].includes(rawPrefs.timeMode) ? rawPrefs.timeMode : def.timeMode,
+      weatherMode: ['clear', 'sakura', 'rain', 'snow'].includes(rawPrefs.weatherMode) ? rawPrefs.weatherMode : def.weatherMode,
+      autoCycle: Boolean(rawPrefs.autoCycle),
+      autoCycleMode: ['both', 'time', 'season'].includes(rawPrefs.autoCycleMode) ? rawPrefs.autoCycleMode : def.autoCycleMode,
+      autoCycleSec: [15, 30, 60].includes(Number(rawPrefs.autoCycleSec)) ? Number(rawPrefs.autoCycleSec) : def.autoCycleSec,
+      trainCount: Math.max(1, Math.min(3, Number(rawPrefs.trainCount) || 1)),
+      currentSkin: typeof rawPrefs.currentSkin === 'string' && rawPrefs.currentSkin ? rawPrefs.currentSkin : def.currentSkin,
+      speedMult: Number.isFinite(Number(rawPrefs.speedMult)) ? Math.max(0, Math.min(2.2, Number(rawPrefs.speedMult))) : def.speedMult,
+      compactMode: Boolean(rawPrefs.compactMode),
+      alwaysOnTop: Boolean(rawPrefs.alwaysOnTop),
+      inkOutline: rawPrefs.inkOutline !== undefined ? Boolean(rawPrefs.inkOutline) : def.inkOutline,
+      audio: {
+        ...def.audio,
+        ...(rawPrefs.audio && typeof rawPrefs.audio === 'object' ? {
+          sfxEnabled: rawPrefs.audio.sfxEnabled !== undefined ? Boolean(rawPrefs.audio.sfxEnabled) : def.audio.sfxEnabled,
+          sfxVol: Number.isFinite(Number(rawPrefs.audio.sfxVol)) ? Math.max(0, Math.min(1, Number(rawPrefs.audio.sfxVol))) : def.audio.sfxVol,
+          ambientEnabled: rawPrefs.audio.ambientEnabled !== undefined ? Boolean(rawPrefs.audio.ambientEnabled) : def.audio.ambientEnabled,
+          ambientVol: Number.isFinite(Number(rawPrefs.audio.ambientVol)) ? Math.max(0, Math.min(1, Number(rawPrefs.audio.ambientVol))) : def.audio.ambientVol,
+          musicEnabled: rawPrefs.audio.bgmV2Migrated
+            ? (rawPrefs.audio.musicEnabled !== undefined ? Boolean(rawPrefs.audio.musicEnabled) : def.audio.musicEnabled)
+            : true,
+          musicVol: Number.isFinite(Number(rawPrefs.audio.musicVol)) ? Math.max(0, Math.min(1, Number(rawPrefs.audio.musicVol))) : def.audio.musicVol,
+          bgmV2Migrated: true,
+        } : {}),
+      },
+    };
+    return merged;
+  }
+
+  serialize() {
+    // 确保所有已完成心愿均同步解锁旅人绘本明信片
+    for (const wid of this.completedWishes) {
+      this.unlockedTravelerCards.add(wid);
+    }
+    return {
+      schemaVersion: 3,
+      version: 3,
+      updatedAt: Date.now(),
+      presetName: this.presetName,
+      tiles: this.tiles.map(cloneTile),
+      discovered: [...this.discovered],
+      completedWishes: [...this.completedWishes],
+      unlockedTravelerCards: [...this.unlockedTravelerCards],
+      unlockedSkins: [...this.unlockedSkins],
+      activeWishIdx: this.activeWishIdx,
+      totalTrips: this.totalTrips,
+      maxTrainSlots: this.maxTrainSlots,
+      islandStamps: [...this.islandStamps],
+      capturedMoods: [...this.capturedMoods],
+      selectedStamp: this.selectedStamp,
+      highestRank: this.highestRank,
+      prefs: {
+        ...this.prefs,
+        audio: { ...(this.prefs?.audio || createDefaultPrefs().audio) },
+      },
+    };
+  }
+
+  deserialize(data) {
+    if (!data || !Array.isArray(data.tiles) || data.tiles.length !== this.size * this.size) {
+      return false;
+    }
+    this.tiles = data.tiles.map(t => ({
+      level: Math.max(0, Math.min(3, Number(t.level) || 0)),
+      trackMask: Number(t.trackMask) & 15,
+      switchIdx: Number(t.switchIdx) || 0,
+      road: Boolean(t.road),
+      building: t.building ? { ...t.building } : null,
+      nature: t.nature ? { ...t.nature } : null,
+    }));
+    this.presetName = data.presetName || 'custom';
+    this.discovered = new Set(Array.isArray(data.discovered) ? data.discovered : []);
+    this.completedWishes = Array.isArray(data.completedWishes) ? [...new Set(data.completedWishes)] : [];
+    const cardSet = new Set(Array.isArray(data.unlockedTravelerCards) ? data.unlockedTravelerCards : []);
+    for (const wid of this.completedWishes) cardSet.add(wid);
+    this.unlockedTravelerCards = cardSet;
+    this.unlockedSkins = new Set(
+      Array.isArray(data.unlockedSkins)
+        ? data.unlockedSkins
+        : TRAIN_SKINS.filter(s => s.unlockedByDefault).map(s => s.id)
+    );
+    this.activeWishIdx = Number(data.activeWishIdx) || 0;
+    this.totalTrips = Math.max(0, Number(data.totalTrips) || 0);
+    // 向后兼容老存档：若之前已经完成过对应心愿，也自动补发槽位
+    let inferredSlots = Math.max(1, Math.min(3, Number(data.maxTrainSlots) || 1));
+    if (this.completedWishes.includes('wish_first_switch')) inferredSlots = Math.max(inferredSlots, 2);
+    if (this.completedWishes.includes('wish_dual_loop')) inferredSlots = Math.max(inferredSlots, 3);
+    this.maxTrainSlots = inferredSlots;
+    this.islandStamps = new Set(Array.isArray(data.islandStamps) ? data.islandStamps : []);
+    this.capturedMoods = new Set(Array.isArray(data.capturedMoods) ? data.capturedMoods : []);
+    this.selectedStamp = data.selectedStamp || 'classic';
+    this.highestRank = Math.max(1, Number(data.highestRank) || 1);
+    this.prefs = this.mergePrefs(data.prefs);
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+    return true;
+  }
+
+  saveToLocalStorage() {
+    const payload = this.serialize();
+    // 若本地已开启桌面端桥接，同时触发磁盘持久化（异步落盘不阻塞渲染帧）
+    DesktopBridge.saveData(payload, this.postcards);
+    return true;
+  }
+
+  async saveUnifiedAsync() {
+    const payload = this.serialize();
+    return DesktopBridge.saveData(payload, this.postcards);
+  }
+
+  loadFromLocalStorage() {
+    try {
+      const bundle = DesktopBridge.readUnifiedLocalStorage();
+      if (!bundle || !bundle.save) return false;
+      const ok = this.deserialize(bundle.save);
+      if (ok && Array.isArray(bundle.postcards)) {
+        this.postcards = bundle.postcards;
+      }
+      if (ok && bundle.migratedFromLegacy) {
+        this.saveToLocalStorage();
+      }
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  async loadFromDesktopAsync() {
+    const bundle = await DesktopBridge.loadSave();
+    if (!bundle || !bundle.save) return false;
+    const ok = this.deserialize(bundle.save);
+    if (ok && Array.isArray(bundle.postcards)) {
+      this.postcards = bundle.postcards;
+    }
+    return ok ? bundle : false;
+  }
+}

@@ -1,0 +1,300 @@
+import { WISHES } from './constants.js';
+import {
+  getTravelerMeta,
+  getTravelerAvatarUrl,
+  getTravelerPostcardUrl,
+  renderTravelerPostcardAsync,
+} from './travelerArt.js';
+import { downloadDataUrl } from './postcard.js';
+
+export const TIME_CYCLE_SEQ = ['day', 'sunset', 'night'];
+export const WEATHER_CYCLE_SEQ = ['sakura', 'clear', 'rain', 'snow'];
+
+export const TIME_LABELS = {
+  day: '🌤️ 晴晨光影',
+  sunset: '🌇 橘子海黄昏',
+  night: '🌙 银河星夜',
+};
+
+export const WEATHER_LABELS = {
+  clear: '☀️ 晴朗微风',
+  sakura: '🌸 樱吹雪',
+  rain: '🌧️ 治愈微雨',
+  snow: '❄️ 冬日轻雪',
+};
+
+export function computeNextCycleStep(curTime, curWeather, cycleMode = 'both') {
+  let nextTime = curTime;
+  let nextWeather = curWeather;
+
+  if (cycleMode === 'time') {
+    const ti = TIME_CYCLE_SEQ.indexOf(curTime);
+    nextTime = TIME_CYCLE_SEQ[(ti + 1) % TIME_CYCLE_SEQ.length];
+  } else if (cycleMode === 'season') {
+    const wi = WEATHER_CYCLE_SEQ.indexOf(curWeather);
+    nextWeather = WEATHER_CYCLE_SEQ[(wi + 1) % WEATHER_CYCLE_SEQ.length];
+  } else {
+    // 日夜 + 四季联动：每轮走完 昼->暮->夜 后切入下一季节的清晨
+    const ti = TIME_CYCLE_SEQ.indexOf(curTime);
+    const nextTi = (ti + 1) % TIME_CYCLE_SEQ.length;
+    nextTime = TIME_CYCLE_SEQ[nextTi];
+    if (nextTi === 0) {
+      const wi = WEATHER_CYCLE_SEQ.indexOf(curWeather);
+      nextWeather = WEATHER_CYCLE_SEQ[(wi + 1) % WEATHER_CYCLE_SEQ.length];
+    }
+  }
+
+  return {
+    timeMode: nextTime,
+    weatherMode: nextWeather,
+    timeChanged: nextTime !== curTime,
+    weatherChanged: nextWeather !== curWeather,
+  };
+}
+
+export function renderTravelerAvatar(el, wishId, style = '3d') {
+  if (!el) return;
+  const url = getTravelerAvatarUrl(wishId, style);
+  el.textContent = '';
+  el.classList.toggle('pixel-art', style === 'ss');
+  let img = el.querySelector('img');
+  if (!img) {
+    img = document.createElement('img');
+    img.className = 'traveler-avatar-img';
+    img.alt = getTravelerMeta(wishId).traveler;
+    el.appendChild(img);
+  }
+  img.src = url;
+  img.alt = getTravelerMeta(wishId).traveler;
+}
+
+export function renderWishListContent(wishTab, opts) {
+  const { wishStatuses, state, currentStyle, onLocateWish, onOpenCard } = opts;
+  wishTab.innerHTML = '';
+  for (const ch of [1, 2, 3]) {
+    const chList = wishStatuses.filter(w => w.chapter === ch);
+    if (chList.length === 0) continue;
+    const block = document.createElement('div');
+    block.className = 'chapter-block';
+    block.innerHTML = `<div class="chapter-header">${chList[0].chapterName}</div>`;
+    for (const w of chList) {
+      const wIdx = wishStatuses.findIndex(x => x.id === w.id);
+      const unlockedCard = w.completed || state.unlockedTravelerCards?.has(w.id);
+      const avUrl = getTravelerAvatarUrl(w.id, currentStyle);
+      const row = document.createElement('div');
+      row.className = 'wish-row-card' + (w.completed ? ' done' : '');
+      row.innerHTML = `
+        <div class="wish-row-main">
+          <img class="wish-row-avatar ${currentStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
+          <div>
+            <strong>${w.title}</strong>（${w.traveler}）
+            <div style="color:var(--ink-soft);margin-top:2px;">${w.hint} · <span style="color:var(--accent-warm);">${w.rewardText}</span></div>
+          </div>
+        </div>
+        <div class="wish-row-actions">
+          ${w.completed ? '<span class="done-tag">✔ 已达成</span>' : (w.ready ? '<span class="chap-tag">可寄出!</span>' : '')}
+          ${unlockedCard ? '<button class="chip-btn btn-open-card" title="欣赏双画风明信片">🖼️ 明信片</button>' : ''}
+          <button class="chip-btn btn-locate-wish">定位</button>
+        </div>
+      `;
+      row.querySelector('.btn-locate-wish').addEventListener('click', () => onLocateWish(wIdx));
+      const cardBtn = row.querySelector('.btn-open-card');
+      if (cardBtn) {
+        cardBtn.addEventListener('click', () => onOpenCard(w.id));
+      }
+      block.appendChild(row);
+    }
+    wishTab.appendChild(block);
+  }
+}
+
+export function renderPostcardsCollection(cardWrap, opts) {
+  const {
+    state,
+    galleryStyle,
+    onChangeGalleryStyle,
+    onOpenCard,
+  } = opts;
+
+  cardWrap.innerHTML = '';
+
+  const unlockedSet = new Set(state.completedWishes || []);
+  if (state.unlockedTravelerCards) {
+    for (const wid of state.unlockedTravelerCards) unlockedSet.add(wid);
+  }
+
+  // 1. 旅人绘本明信片收藏册区域
+  const header = document.createElement('div');
+  header.className = 'collection-head-row';
+  header.innerHTML = `
+    <div>
+      <strong>📮 旅人双画风明信片收藏（${unlockedSet.size} / ${WISHES.length}）</strong>
+      <div class="collection-sub">任一模式达成心愿即同时解锁 3D 绘本版 & 像素切片版双画风明信片</div>
+    </div>
+    <div class="style-toggle-pills">
+      <button class="chip-btn ${galleryStyle === '3d' ? 'active' : ''}" data-gstyle="3d">🎨 3D 绘本画风</button>
+      <button class="chip-btn ${galleryStyle === 'ss' ? 'active' : ''}" data-gstyle="ss">🧱 像素切片画风</button>
+    </div>
+  `;
+  header.querySelectorAll('button[data-gstyle]').forEach(btn => {
+    btn.addEventListener('click', () => onChangeGalleryStyle(btn.dataset.gstyle));
+  });
+  cardWrap.appendChild(header);
+
+  const tGrid = document.createElement('div');
+  tGrid.className = 'traveler-card-grid';
+  for (const w of WISHES) {
+    const unlocked = unlockedSet.has(w.id);
+    const meta = getTravelerMeta(w.id);
+    const avUrl = getTravelerAvatarUrl(w.id, galleryStyle);
+    const item = document.createElement('div');
+    item.className = 'traveler-collect-card' + (unlocked ? ' unlocked' : ' locked');
+
+    if (unlocked) {
+      const cardUrl = getTravelerPostcardUrl(w.id, galleryStyle);
+      item.innerHTML = `
+        <img class="collect-thumb" src="${cardUrl}" alt="${meta.cardTitle}" />
+        <div class="collect-card-foot">
+          <img class="collect-av ${galleryStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
+          <div class="collect-meta-text">
+            <strong>${meta.cardTitle}</strong>
+            <span>${w.traveler} · 点击放大/切换画风</span>
+          </div>
+        </div>
+      `;
+      const thumbEl = item.querySelector('.collect-thumb');
+      renderTravelerPostcardAsync(w.id, galleryStyle).then(renderedUrl => {
+        if (thumbEl && thumbEl.isConnected) thumbEl.src = renderedUrl;
+      }).catch(() => {});
+      item.addEventListener('click', () => onOpenCard(w.id, galleryStyle));
+    } else {
+      item.innerHTML = `
+        <div class="collect-locked-art">
+          <img class="collect-locked-av ${galleryStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
+          <span class="collect-lock-badge">🔒 待寄出心愿</span>
+        </div>
+        <div class="collect-card-foot">
+          <div class="collect-meta-text">
+            <strong>${w.traveler} · ${w.title}</strong>
+            <span>${w.hint}</span>
+          </div>
+        </div>
+      `;
+    }
+    tGrid.appendChild(item);
+  }
+  cardWrap.appendChild(tGrid);
+
+  // 2. 自由拍照留影明信片区域
+  const snapHead = document.createElement('div');
+  snapHead.className = 'sub-heading';
+  snapHead.style.marginTop = '16px';
+  snapHead.textContent = `📷 我的微缩箱拍照留影 (${state.postcards.length})`;
+  cardWrap.appendChild(snapHead);
+
+  if (state.postcards.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'color:var(--ink-soft);padding:14px 4px;font-size:12.5px;';
+    empty.textContent = '还没有保存过实景留影，点右上角 📷（或按 P）随时拍一张沙盘明信片吧！';
+    cardWrap.appendChild(empty);
+  } else {
+    const sGrid = document.createElement('div');
+    sGrid.className = 'postcard-grid';
+    for (const pc of state.postcards) {
+      const el = document.createElement('div');
+      el.className = 'saved-card';
+      el.innerHTML = `
+        <img src="${pc.dataUrl}" alt="${pc.title}" />
+        <div class="saved-card-meta">
+          <span>${pc.title}</span>
+          <button class="chip-btn">下载</button>
+        </div>
+      `;
+      el.querySelector('button').addEventListener('click', () => downloadDataUrl(pc.dataUrl, `shiooto-${pc.id}.png`));
+      sGrid.appendChild(el);
+    }
+    cardWrap.appendChild(sGrid);
+  }
+}
+
+export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
+  const modal = document.getElementById('modal-traveler-card');
+  if (!modal) return;
+  let activeStyle = initialStyle === 'ss' ? 'ss' : '3d';
+  let renderToken = 0;
+  const meta = getTravelerMeta(wishId);
+
+  const imgEl = document.getElementById('tc-card-img');
+  const avEl = document.getElementById('tc-avatar-img');
+  const titleEl = document.getElementById('tc-title');
+  const quoteEl = document.getElementById('tc-quote');
+  const btn3d = document.getElementById('tc-btn-3d');
+  const btnSs = document.getElementById('tc-btn-ss');
+  const btnDl = document.getElementById('tc-btn-download');
+  const btnSnap = document.getElementById('tc-btn-snapshot');
+
+  const refreshView = () => {
+    const token = ++renderToken;
+    const styleSnap = activeStyle;
+    const quickUrl = getTravelerPostcardUrl(wishId, styleSnap);
+    const avUrl = getTravelerAvatarUrl(wishId, styleSnap);
+    imgEl.src = quickUrl;
+    imgEl.classList.remove('pixel-art');
+    avEl.src = avUrl;
+    avEl.classList.toggle('pixel-art', styleSnap === 'ss');
+    titleEl.textContent = `${meta.traveler} · ${meta.cardTitle}`;
+    quoteEl.textContent = meta.quote;
+    btn3d.classList.toggle('active', styleSnap === '3d');
+    btnSs.classList.toggle('active', styleSnap === 'ss');
+
+    renderTravelerPostcardAsync(wishId, styleSnap).then(renderedUrl => {
+      if (token !== renderToken) return;
+      imgEl.src = renderedUrl;
+    }).catch(() => {});
+  };
+
+  btn3d.onclick = () => { activeStyle = '3d'; refreshView(); };
+  btnSs.onclick = () => { activeStyle = 'ss'; refreshView(); };
+  btnDl.onclick = async () => {
+    const url = await renderTravelerPostcardAsync(wishId, activeStyle);
+    downloadDataUrl(url, `shiooto-${wishId}-${activeStyle}.png`);
+  };
+  if (opts.onTakeSnapshot) {
+    btnSnap.classList.remove('hidden');
+    btnSnap.onclick = () => {
+      modal.classList.add('hidden');
+      opts.onTakeSnapshot();
+    };
+  } else {
+    btnSnap.classList.add('hidden');
+  }
+
+  refreshView();
+  modal.classList.remove('hidden');
+}
+
+export function syncCycleControlsUi(prefs) {
+  const on = Boolean(prefs.autoCycle);
+  const btnMain = document.getElementById('btn-auto-cycle');
+  const btnCompact = document.getElementById('btn-compact-cycle');
+  if (btnMain) {
+    btnMain.classList.toggle('active', on);
+    btnMain.classList.toggle('spinning', on);
+  }
+  if (btnCompact) {
+    btnCompact.classList.toggle('active', on);
+  }
+  const chk = document.getElementById('chk-auto-cycle');
+  const selMode = document.getElementById('sel-cycle-mode');
+  const selSec = document.getElementById('sel-cycle-sec');
+  if (chk) chk.checked = on;
+  if (selMode) selMode.value = prefs.autoCycleMode || 'both';
+  if (selSec) selSec.value = String(prefs.autoCycleSec || 30);
+}
+
+export function updateSpacePillUi(held) {
+  const pill = document.getElementById('space-mode-pill');
+  if (pill) pill.classList.toggle('hidden', !held);
+  const interactBtn = document.querySelector('#tool-list .tool-btn[data-tool="interact"]');
+  if (interactBtn) interactBtn.classList.toggle('temp-space', held);
+}

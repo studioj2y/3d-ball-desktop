@@ -1,0 +1,13 @@
+# Exclude build scripts, local launchers, and raw/generated desktop artifacts from Vercel static upload
+__pycache__/
+build_pyinstaller/
+dist/
+diorama_3d_standalone.html
+sprite_stack_standalone.html
+assets/bgm/*.mp3
+assets/intro/
+assets/traveler_art/
+*.py
+*.bat
+README.md
+.git/

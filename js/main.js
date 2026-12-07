@@ -1,0 +1,2441 @@
+import * as THREE from 'three';
+import { OrbitControls } from '../vendor/OrbitControls.js';
+import {
+  GRID_SIZE,
+  TILE_SIZE,
+  LEVEL_H,
+  WATER_Y,
+  DIR_W,
+  DIR_E,
+  TOOLS,
+  PALETTES,
+  TRAIN_SKINS,
+  TRAIN_SKIN_MAP,
+  DISCOVERIES,
+  WISHES,
+  POSTCARD_STAMPS,
+  MOOD_BADGES,
+} from './constants.js';
+import { WorldState } from './worldState.js';
+import {
+  gridToWorld,
+  worldToGrid,
+  isSwitchTile,
+  isTunnelTile,
+  maskToDirs,
+  isInsideBottle,
+  PORTAL_WEST,
+  PORTAL_EAST,
+} from './railGraph.js';
+import {
+  SceneAssets,
+  createDioramaBase,
+  buildTileGroup,
+  buildStaticWorldBatch,
+  disposeStaticWorldBatch,
+  disposeTileGroup,
+} from './meshBuilder.js';
+import { TrainAndLifeSystem } from './trainSystem.js';
+import { AtmosphereSystem } from './atmosphere.js';
+import { InkPostPipeline } from './inkRenderer.js';
+import { MOTION_EASE, AdaptiveQualityGovernor } from './motionAndQuality.js';
+import {
+  computeHoverPreview,
+  pickSampleFromTile,
+  createIdlePowerLimiter,
+  syncTopBannerBodyClass,
+} from './uxHelpers.js';
+import { encodeShareCode, decodeShareCode } from './shareCodec.js';
+import { planThemedTown } from './townGrower.js';
+import { AudioEngine } from './audioEngine.js';
+import { scanDiscoveriesAndWishes } from './discoveryAndWishes.js';
+import { captureCanvasPostcardDataUrl, downloadDataUrl } from './postcard.js';
+import { DesktopBridge } from './desktopBridge.js';
+import {
+  initIntroScreen,
+  openIntroScreen,
+  closeIntroScreenSilently,
+  refreshIntroSummary,
+  isIntroScreenOpen,
+} from './introScreen.js';
+import {
+  TIME_LABELS,
+  WEATHER_LABELS,
+  computeNextCycleStep,
+  renderTravelerAvatar,
+  renderWishListContent,
+  renderPostcardsCollection,
+  showTravelerCardModal,
+  syncCycleControlsUi,
+  updateSpacePillUi,
+} from './sharedUi.js';
+
+class DioramaApp {
+  constructor() {
+    this.state = new WorldState();
+    this.audio = new AudioEngine();
+
+    this.currentTool = 'interact';
+    this.currentColor = PALETTES[0].id;
+    this.currentSkin = 'enoden';
+    this.trainCount = 1;
+
+    this.followCam = false;
+    this.followCabView = false;
+    this.tunnelCamBlend = 0;
+    this._lastBannerInTunnel = false;
+    this.roamMode = false;
+    this.roamKeys = new Set();
+    this.roamSpots = [];
+    this.roamSpotIdx = 0;
+    this.growJob = null;
+    this.growStepTimer = 0;
+    this.staticBatchGroup = null;
+    this.batchTimer = 0;
+    this.qualityGov = new AdaptiveQualityGovernor({ initialTier: 3, compactMode: false });
+    this.powerLimiter = createIdlePowerLimiter();
+    this.camTween = null;
+    this._shadowFrame = 0;
+    this._pendingHoverEvent = null;
+    this._seaOrbitActive = false;
+    this._skipNextPointerDown = false;
+
+    this.wishCollapsed = false;
+    this.spaceInteractHeld = false;
+    this.autoCycleElapsed = 0;
+    this.galleryStyle = '3d';
+    this._isSwitchingStyle = false;
+    this._stopped = false;
+    this.lastSavedTimer = null;
+    this.lastPostcardUrl = '';
+    this.pendingWishRewardId = null;
+    this.lastScanResult = null;
+
+    this.tileGroups = new Array(GRID_SIZE * GRID_SIZE).fill(null);
+    this.animatingTiles = new Map(); // idx -> age
+    this.dynamicRefs = {
+      crossings: [],
+      lighthouses: [],
+      onsens: [],
+      trees: [],
+      cats: [],
+    };
+
+    // 交互指针状态
+    this.raycaster = new THREE.Raycaster();
+    this.pointerNDC = new THREE.Vector2();
+    this.isDrawing = false;
+    this.drawModeAction = 'apply';
+    this.lastPaintCell = null;
+    this.pointerDownPos = { x: 0, y: 0 };
+    this.pointerDownBtn = -1;
+    this.strokeHistoryPushed = false;
+
+    this.initScene();
+    this.initUI();
+    this.bootWorld();
+    initIntroScreen(this._buildIntroOpts());
+    this.bindEvents();
+    this.hydrateDesktopAsync();
+
+    this.clock = new THREE.Clock();
+    this.elapsedTime = 0;
+    setTimeout(() => {
+      if (!this._stopped) requestAnimationFrame(() => this.animate());
+    }, 30);
+  }
+
+  initScene() {
+    const wrap = document.getElementById('canvas-wrap');
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      preserveDrawingBuffer: false,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    wrap.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(42, window.innerWidth / window.innerHeight, 0.1, 120);
+    this.camera.position.set(-14.6, 7.6, 20.2);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 4.5;
+    this.controls.maxDistance = 36;
+    this.controls.maxPolarAngle = Math.PI * 0.64;
+    this.controls.minPolarAngle = 0.2;
+    this.controls.target.set(0, -0.8, 0);
+
+    this.assets = new SceneAssets();
+    this.baseRig = createDioramaBase(this.scene, this.assets);
+    this.atmosphere = new AtmosphereSystem(this.scene, this.assets, this.baseRig.waterMat);
+    this.worldRoot = new THREE.Group();
+    this.scene.add(this.worldRoot);
+
+    this.trainSys = new TrainAndLifeSystem(this.scene);
+
+    // 悬停网格指示框（语义描边 + 半透明着色填充）
+    const boxGeo = new THREE.BoxGeometry(0.98, 0.08, 0.98);
+    const edges = new THREE.EdgesGeometry(boxGeo);
+    this.hoverBox = new THREE.LineSegments(
+      edges,
+      new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.94 })
+    );
+    this.hoverFill = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.94, 0.94),
+      new THREE.MeshBasicMaterial({
+        color: '#76c468',
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      })
+    );
+    this.hoverFill.rotation.x = -Math.PI / 2;
+    this.hoverFill.position.y = -0.02;
+    this.hoverBox.add(this.hoverFill);
+    this.hoverBox.visible = false;
+    this.scene.add(this.hoverBox);
+
+    this.savedCameraPos = this.camera.position.clone();
+    this.savedCameraTarget = this.controls.target.clone();
+    this.inkPipeline = new InkPostPipeline(this.renderer, window.innerWidth, window.innerHeight);
+    this.tunnelLight = new THREE.PointLight('#ffd28a', 0, 3.8, 1.8);
+    this.tunnelLight.castShadow = false;
+    this.scene.add(this.tunnelLight);
+    this.applyQualityProfile(this.qualityGov.getProfile());
+  }
+
+  renderSceneFrame() {
+    const nightAmt = this.atmosphere?.currentNightAmt || 0;
+    const tMode = this.atmosphere?.timeMode || 'day';
+    const sunsetAmt = tMode === 'sunset' ? 1.0 : 0.0;
+    const camDist = this.camera.position.distanceTo(this.controls.target);
+    this.inkPipeline.render(this.scene, this.camera, {
+      nightAmt,
+      sunsetAmt,
+      cameraDist: camDist,
+    });
+  }
+
+  applyQualityProfile(profile) {
+    if (!profile) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, profile.dprCap);
+    this.renderer.setPixelRatio(dpr);
+    this.inkPipeline?.setSize(window.innerWidth, window.innerHeight, dpr, Boolean(profile.halfResInk));
+    const el = document.getElementById('quality-status-readout');
+    if (el) el.textContent = `画质：自适应 · ${profile.label}`;
+  }
+
+  bootWorld() {
+    const loaded = this.state.loadFromLocalStorage();
+    if (!loaded) {
+      this.state.loadPreset('bottle');
+    }
+    this.applyLoadedStateAndPrefs(false);
+  }
+
+  _buildIntroOpts() {
+    return {
+      currentStyle: '3d',
+      initialCompact: Boolean(this.state.prefs.compactMode),
+      getSummary: () => {
+        const curRank = this.lastScanResult?.progression?.curRank;
+        const unlockedCards = new Set([...this.state.completedWishes, ...this.state.unlockedTravelerCards]).size;
+        const hasProgress = Boolean(
+          this.state.completedWishes.length > 0 ||
+          this.state.unlockedTravelerCards.size > 0 ||
+          this.state.totalTrips > 0 ||
+          this.state.postcards.length > 0
+        );
+        return {
+          hasProgress,
+          rankIcon: curRank?.icon || '🌊',
+          rankName: curRank ? `Lv.${curRank.rank} ${curRank.title}` : 'Lv.1 寂静海湾',
+          unlockedCards,
+          discoveredCount: this.state.discovered.size,
+        };
+      },
+      onEnter: ({ style, compact }) => {
+        this.audio.unlock();
+        this.audio.playStationChime();
+        if (compact) this.applyCompactMode(true, true);
+        if (style !== '3d') {
+          this.switchToRenderStyle(style);
+          return;
+        }
+        this.scheduleAutoSave();
+      },
+    };
+  }
+
+  async hydrateDesktopAsync() {
+    const syncDesktopOnlyButtons = isDesktop => {
+      document.getElementById('btn-open-save-dir')?.classList.toggle('hidden', !isDesktop);
+      document.getElementById('btn-always-on-top')?.classList.toggle('hidden', !isDesktop);
+      document.getElementById('btn-compact-top')?.classList.toggle('hidden', !isDesktop);
+    };
+    DesktopBridge.onReady(info => {
+      if (info?.isDesktop) syncDesktopOnlyButtons(true);
+      if (info?.introDismissed && isIntroScreenOpen()) {
+        closeIntroScreenSilently();
+      }
+    });
+    const info = await DesktopBridge.init();
+    syncDesktopOnlyButtons(Boolean(info?.isDesktop));
+    if (info?.introDismissed && isIntroScreenOpen()) {
+      closeIntroScreenSilently();
+    }
+    const bundle = await this.state.loadFromDesktopAsync();
+    if (bundle && bundle.save) {
+      // 桌面端启动时原生窗体已由 Python 按存档恢复尺寸与置顶状态，水合仅同步前端样式与控制状态
+      this.applyLoadedStateAndPrefs(false);
+      if (this.state.prefs.compactMode && isIntroScreenOpen()) {
+        closeIntroScreenSilently();
+      } else {
+        refreshIntroSummary();
+      }
+    } else if (info?.isDesktop && typeof info.compact === 'boolean') {
+      this.applyCompactMode(Boolean(info.compact), false);
+      this.applyAlwaysOnTop(Boolean(info.alwaysOnTop), false);
+      if (info.compact && isIntroScreenOpen()) closeIntroScreenSilently();
+    }
+  }
+
+  syncPrefsToState(styleOverride = null) {
+    const p = this.state.prefs;
+    p.renderStyle = styleOverride || '3d';
+    p.timeMode = this.atmosphere.timeMode;
+    p.weatherMode = this.atmosphere.weatherMode;
+    p.trainCount = this.trainCount;
+    p.currentSkin = this.currentSkin;
+    p.speedMult = this.trainSys.speedMultiplier;
+    p.compactMode = document.body.classList.contains('compact-mode');
+    p.inkOutline = this.inkPipeline ? this.inkPipeline.enabled : Boolean(p.inkOutline !== false);
+    p.audio = { ...this.audio.settings };
+  }
+
+  applyLoadedStateAndPrefs(syncNativeWindow = false) {
+    const p = this.state.prefs;
+    this.trainCount = Math.max(1, Math.min(p.trainCount || 1, this.state.maxTrainSlots || 1));
+    this.currentSkin = this.state.unlockedSkins.has(p.currentSkin) ? p.currentSkin : 'enoden';
+    this.trainSys.speedMultiplier = Number.isFinite(p.speedMult) ? p.speedMult : 1.0;
+
+    this.rebuildAllTiles();
+    this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
+    this.trainSys.revalidateAllTrains(this.state);
+    this.trainSys.rebuildCritters(this.state);
+
+    this.setTimeMode(p.timeMode || 'day', false);
+    this.setWeatherMode(p.weatherMode || 'sakura', false);
+    this.setAudioUiFromPrefs(p.audio);
+
+    const spEl = document.getElementById('train-speed');
+    if (spEl) {
+      spEl.value = String(this.trainSys.speedMultiplier);
+      document.getElementById('speed-readout').textContent =
+        this.trainSys.speedMultiplier === 0 ? '暂停' : `${this.trainSys.speedMultiplier.toFixed(1)}x`;
+    }
+
+    syncCycleControlsUi(p);
+    const inkOn = p.inkOutline !== false;
+    this.inkPipeline?.setEnabled(inkOn);
+    document.getElementById('btn-ink-toggle')?.classList.toggle('active', inkOn);
+    this.applyCompactMode(Boolean(p.compactMode), syncNativeWindow);
+    this.applyAlwaysOnTop(Boolean(p.alwaysOnTop), syncNativeWindow);
+
+    this.syncDiscoveryAndWishes(true);
+    this.refreshSkinSelect();
+    document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+  }
+
+  setAudioUiFromPrefs(aud) {
+    if (!aud) return;
+    for (const [k, v] of Object.entries(aud)) {
+      this.audio.setSetting(k, v);
+    }
+    const chkSfx = document.getElementById('chk-sfx');
+    const rngSfx = document.getElementById('rng-sfx');
+    const chkAmb = document.getElementById('chk-amb');
+    const rngAmb = document.getElementById('rng-amb');
+    const chkMus = document.getElementById('chk-mus');
+    const rngMus = document.getElementById('rng-mus');
+    if (chkSfx) chkSfx.checked = Boolean(aud.sfxEnabled);
+    if (rngSfx) rngSfx.value = String(aud.sfxVol ?? 0.72);
+    if (chkAmb) chkAmb.checked = Boolean(aud.ambientEnabled);
+    if (rngAmb) rngAmb.value = String(aud.ambientVol ?? 0.38);
+    if (chkMus) chkMus.checked = Boolean(aud.musicEnabled);
+    if (rngMus) rngMus.value = String(aud.musicVol ?? 0.35);
+  }
+
+  setTimeMode(mode, saveNow = true) {
+    this.atmosphere.setTimeMode(mode);
+    this.audio.setTimeMode(mode);
+    this.state.prefs.timeMode = mode;
+    this.requestShadowRefresh();
+    document.querySelectorAll('#time-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.time === mode));
+    if (saveNow) this.scheduleAutoSave();
+  }
+
+  setWeatherMode(mode, saveNow = true) {
+    this.atmosphere.setWeatherMode(mode);
+    this.audio.setWeather(mode);
+    this.state.prefs.weatherMode = mode;
+    this.requestShadowRefresh();
+    document.querySelectorAll('#weather-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.weather === mode));
+    if (saveNow) this.scheduleAutoSave();
+  }
+
+  applyCompactMode(enabled, callNative = true) {
+    this.state.prefs.compactMode = Boolean(enabled);
+    document.body.classList.toggle('compact-mode', Boolean(enabled));
+    document.getElementById('btn-compact-mode')?.classList.toggle('active', Boolean(enabled));
+    this.powerLimiter?.setCompact(Boolean(enabled));
+    if (callNative) {
+      DesktopBridge.setViewMode(enabled ? 'compact' : 'full');
+    }
+    const qp = this.qualityGov?.setCompactMode(Boolean(enabled));
+    if (qp?.changed) this.applyQualityProfile(qp);
+    this.onWindowResize();
+  }
+
+  requestShadowRefresh() {
+    if (this.renderer?.shadowMap) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+  }
+
+  applyAlwaysOnTop(enabled, callNative = true) {
+    this.state.prefs.alwaysOnTop = Boolean(enabled);
+    document.getElementById('btn-always-on-top')?.classList.toggle('active', Boolean(enabled));
+    document.getElementById('btn-compact-top')?.classList.toggle('active', Boolean(enabled));
+    if (callNative) {
+      DesktopBridge.setAlwaysOnTop(Boolean(enabled));
+    }
+  }
+
+  onWindowResize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const aspect = w / Math.max(1, h);
+    // 陪伴小窗模式下（偏正方形或窄窗），自动放宽视野角确保玻璃球不被裁切
+    this.camera.fov = aspect < 1.25 ? Math.min(55, 42 * (1.28 / Math.max(0.75, aspect))) : 42;
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+    const prof = this.qualityGov?.getProfile();
+    const dpr = Math.min(window.devicePixelRatio || 1, prof?.dprCap || 1.5);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h);
+    this.inkPipeline?.setSize(w, h, dpr, Boolean(prof?.halfResInk));
+  }
+
+  refreshStaticWorldBatch() {
+    if (this.batchTimer) {
+      clearTimeout(this.batchTimer);
+      this.batchTimer = 0;
+    }
+    if (this.staticBatchGroup) {
+      disposeStaticWorldBatch(this.staticBatchGroup);
+      this.staticBatchGroup = null;
+    }
+    const excluded = new Set(this.animatingTiles.keys());
+    const batch = buildStaticWorldBatch(this.tileGroups, excluded);
+    this.staticBatchGroup = batch;
+    this.scene.add(batch);
+  }
+
+  scheduleBatchRefresh() {
+    if (this.batchTimer) clearTimeout(this.batchTimer);
+    this.batchTimer = setTimeout(() => {
+      this.batchTimer = 0;
+      if (!this._stopped) this.refreshStaticWorldBatch();
+    }, 200);
+  }
+
+  rebuildAllTiles() {
+    if (this.staticBatchGroup) {
+      disposeStaticWorldBatch(this.staticBatchGroup);
+      this.staticBatchGroup = null;
+    }
+    for (const g of this.tileGroups) {
+      if (g) disposeTileGroup(g);
+    }
+    while (this.worldRoot.children.length > 0) {
+      this.worldRoot.remove(this.worldRoot.children[0]);
+    }
+    this.tileGroups.fill(null);
+    this.resetDynamicRefs();
+
+    for (let z = 0; z < GRID_SIZE; z++) {
+      for (let x = 0; x < GRID_SIZE; x++) {
+        this.rebuildSingleTile(x, z, false);
+      }
+    }
+    this.recollectDynamicRefs();
+    this.refreshStaticWorldBatch();
+    this.requestShadowRefresh();
+  }
+
+  resetDynamicRefs() {
+    this.dynamicRefs.crossings = [];
+    this.dynamicRefs.lighthouses = [];
+    this.dynamicRefs.onsens = [];
+    this.dynamicRefs.trees = [];
+    this.dynamicRefs.cats = [];
+  }
+
+  /**
+   * 局部刷新指定坐标集合及它们四向邻居（保证海岸白浪、隧道口、石阶、铁道衔接实时同步）
+   */
+  rebuildAffectedRegion(coords, animateCoords = [], deferBatch = false) {
+    if (this.staticBatchGroup) {
+      disposeStaticWorldBatch(this.staticBatchGroup);
+      this.staticBatchGroup = null;
+    }
+    const dirtySet = new Set();
+    const addCoord = (x, z) => {
+      if (this.state.inBounds(x, z)) dirtySet.add(`${x},${z}`);
+    };
+    for (const [x, z] of coords) {
+      addCoord(x, z);
+      addCoord(x + 1, z);
+      addCoord(x - 1, z);
+      addCoord(x, z + 1);
+      addCoord(x, z - 1);
+    }
+
+    const animSet = new Set(animateCoords.map(([x, z]) => `${x},${z}`));
+    for (const key of dirtySet) {
+      const [gx, gz] = key.split(',').map(Number);
+      this.rebuildSingleTile(gx, gz, animSet.has(key));
+    }
+    // 局部刷新时重新统计动态引用列表（确保道口/灯塔/温泉引用无残留或缺失）
+    this.recollectDynamicRefs();
+    this.requestShadowRefresh();
+    if (!deferBatch) {
+      this.scheduleBatchRefresh();
+    }
+  }
+
+  recollectDynamicRefs() {
+    // 简化且零残留做法：快速在所有已有 tileGroup 或全量遍历？由于 196 格全建极快 (<6ms)，
+    // 只要不是连续几十次/帧，对 crossings/lighthouses/onsens/trees/cats 可以每次区域变化重建
+    // 但为了保留道口当前抬落角度等状态，把各 tile 的动态列表存在 tileGroup.userData.dyn 即可！
+    const next = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+    for (const grp of this.tileGroups) {
+      if (!grp || !grp.userData.dyn) continue;
+      next.crossings.push(...grp.userData.dyn.crossings);
+      next.lighthouses.push(...grp.userData.dyn.lighthouses);
+      next.onsens.push(...grp.userData.dyn.onsens);
+      next.trees.push(...grp.userData.dyn.trees);
+      next.cats.push(...grp.userData.dyn.cats);
+    }
+    this.dynamicRefs = next;
+  }
+
+  rebuildSingleTile(gx, gz, withPopAnim = false) {
+    const idx = this.state.idx(gx, gz);
+    const old = this.tileGroups[idx];
+    if (old) {
+      disposeTileGroup(old);
+      this.worldRoot.remove(old);
+    }
+    const localDyn = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+    const grp = buildTileGroup(this.state, gx, gz, this.assets, localDyn);
+    grp.userData.dyn = localDyn;
+    this.tileGroups[idx] = grp;
+    this.worldRoot.add(grp);
+
+    if (withPopAnim) {
+      grp.scale.set(0.2, 0.2, 0.2);
+      this.animatingTiles.set(idx, 0);
+    }
+  }
+
+  initUI() {
+    // 1. 建造工具栏
+    const toolList = document.getElementById('tool-list');
+    TOOLS.forEach(t => {
+      const btn = document.createElement('button');
+      btn.className = 'tool-btn' + (t.id === this.currentTool ? ' active' : '');
+      btn.dataset.tool = t.id;
+      btn.title = `${t.name} (${t.key})`;
+      btn.innerHTML = `<span class="key-hint">${t.key}</span>${t.icon}<span>${t.name}</span>`;
+      btn.addEventListener('click', () => this.selectTool(t.id));
+      toolList.appendChild(btn);
+    });
+
+    // 2. 色板
+    const pBar = document.getElementById('palette-bar');
+    PALETTES.forEach(p => {
+      const dot = document.createElement('button');
+      dot.className = 'color-dot' + (p.id === this.currentColor ? ' active' : '');
+      dot.style.background = p.hex;
+      dot.title = p.name;
+      dot.dataset.color = p.id;
+      dot.addEventListener('click', () => {
+        this.currentColor = p.id;
+        pBar.querySelectorAll('.color-dot').forEach(el => el.classList.toggle('active', el.dataset.color === p.id));
+      });
+      pBar.appendChild(dot);
+    });
+
+    this.selectTool(this.currentTool);
+  }
+
+  selectColor(colorId) {
+    this.currentColor = colorId;
+    document.querySelectorAll('#palette-bar .color-dot').forEach(el => {
+      el.classList.toggle('active', el.dataset.color === colorId);
+    });
+  }
+
+  selectTool(toolId) {
+    this.currentTool = toolId;
+    const toolDef = TOOLS.find(t => t.id === toolId) || TOOLS[0];
+    document.querySelectorAll('#tool-list .tool-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.tool === toolId);
+    });
+    document.getElementById('palette-bar').classList.toggle('hidden', !toolDef.hasColor);
+    document.getElementById('tool-tip').textContent = toolDef.tip;
+
+    this.refreshInteractControls();
+  }
+
+  isInteractEffective() {
+    return this.currentTool === 'interact' || this.spaceInteractHeld || this.roamMode;
+  }
+
+  _hideHoverUi() {
+    this.hoverBox.visible = false;
+    document.getElementById('hover-badge')?.classList.add('hidden');
+  }
+
+  refreshInteractControls() {
+    // 互动模式下，左键和右键均可旋转视角；建造模式下，左键留给绘制，右键旋转/短按拆除
+    if (this.isInteractEffective()) {
+      this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+      this._hideHoverUi();
+    } else {
+      this.controls.mouseButtons.LEFT = null;
+    }
+    this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+  }
+
+  enterSpaceInteract() {
+    if (this.spaceInteractHeld) return;
+    this.spaceInteractHeld = true;
+    this.isDrawing = false;
+    this.lastPaintCell = null;
+    this.strokeHistoryPushed = false;
+    this.refreshInteractControls();
+    updateSpacePillUi(true);
+  }
+
+  releaseSpaceInteract() {
+    if (!this.spaceInteractHeld) return;
+    this.spaceInteractHeld = false;
+    this.isDrawing = false;
+    this.lastPaintCell = null;
+    this.strokeHistoryPushed = false;
+    this.refreshInteractControls();
+    updateSpacePillUi(false);
+  }
+
+  async switchToRenderStyle(targetStyle) {
+    if (this._isSwitchingStyle) return;
+    this._isSwitchingStyle = true;
+    this._stopped = true;
+    if (this.lastSavedTimer) clearTimeout(this.lastSavedTimer);
+    this.syncPrefsToState(targetStyle);
+    await this.state.saveUnifiedAsync();
+    DesktopBridge.switchStyle(targetStyle);
+  }
+
+  toggleAutoCycle(forceVal) {
+    const next = typeof forceVal === 'boolean' ? forceVal : !this.state.prefs.autoCycle;
+    this.state.prefs.autoCycle = next;
+    this.autoCycleElapsed = 0;
+    syncCycleControlsUi(this.state.prefs);
+    this.scheduleAutoSave();
+    this.showToast('🔄', next ? `已开启自动轮转（每 ${this.state.prefs.autoCycleSec} 秒切换）` : '已暂停自动四季与日夜轮转');
+  }
+
+  refreshSkinSelect() {
+    const sel = document.getElementById('train-skin-select');
+    sel.innerHTML = '';
+    for (const skin of TRAIN_SKINS) {
+      const unlocked = this.state.unlockedSkins.has(skin.id);
+      const opt = document.createElement('option');
+      opt.value = skin.id;
+      opt.disabled = !unlocked;
+      opt.textContent = unlocked ? `🚃 ${skin.name}` : `🔒 ${skin.name}`;
+      if (skin.id === this.currentSkin) opt.selected = true;
+      sel.appendChild(opt);
+    }
+  }
+
+  bindEvents() {
+    const dom = this.renderer.domElement;
+
+    window.addEventListener('resize', () => this.onWindowResize());
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => this.onWindowResize());
+      ro.observe(document.getElementById('canvas-wrap'));
+    }
+    window.addEventListener('blur', () => {
+      this._seaOrbitActive = false;
+      this.isDrawing = false;
+      this.refreshInteractControls();
+      this.releaseSpaceInteract();
+      this.roamKeys.clear();
+      this.powerLimiter.setBlurred(true);
+      this._hideHoverUi();
+    });
+    window.addEventListener('focus', () => {
+      this.powerLimiter.setBlurred(false);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.releaseSpaceInteract();
+        this.roamKeys.clear();
+        this.powerLimiter.setBlurred(true);
+        this._hideHoverUi();
+      } else {
+        this.powerLimiter.setBlurred(false);
+      }
+    });
+    const cleanShutdown = () => {
+      this.audio.dispose();
+      if (this._isSwitchingStyle) return;
+      this.syncPrefsToState('3d');
+      DesktopBridge.writeUnifiedLocalStorage(this.state.serialize(), this.state.postcards);
+    };
+    window.addEventListener('pagehide', cleanShutdown);
+    window.addEventListener('beforeunload', cleanShutdown);
+
+    // 禁止画布右键菜单
+    dom.addEventListener('contextmenu', e => e.preventDefault());
+
+    // 捕获阶段处理：唤醒节能限帧、中断自动运镜、Alt 吸管取样、以及「拖海转球，拖岛建造」
+    dom.addEventListener('pointerdown', e => this._onCanvasPointerDownCapture(e), true);
+    dom.addEventListener('pointerdown', e => this.onPointerDown(e));
+    dom.addEventListener('pointermove', e => {
+      this.powerLimiter.markActive();
+      this.onPointerMove(e);
+    });
+    dom.addEventListener('pointerleave', () => {
+      this._pendingHoverEvent = null;
+      this._hideHoverUi();
+    });
+    dom.addEventListener('wheel', () => {
+      this.powerLimiter.markActive();
+      this.camTween = null;
+    }, { passive: true });
+    dom.addEventListener('dblclick', e => this._onCanvasDoubleClick(e));
+    window.addEventListener('pointerup', e => this.onPointerUp(e));
+
+    // 撤销 / 重做
+    document.getElementById('btn-undo').addEventListener('click', () => this.performUndo());
+    document.getElementById('btn-redo').addEventListener('click', () => this.performRedo());
+
+    // 无缝切换至像素切片版
+    document.getElementById('btn-switch-style').addEventListener('click', () => this.switchToRenderStyle('ss'));
+    document.getElementById('btn-compact-style').addEventListener('click', () => this.switchToRenderStyle('ss'));
+
+    // 陪伴小窗 & 置顶独立开关
+    document.getElementById('btn-compact-mode').addEventListener('click', () => {
+      const next = !this.state.prefs.compactMode;
+      this.applyCompactMode(next, true);
+      this.scheduleAutoSave();
+      const onMsg = DesktopBridge.isDesktop ? '已切换至桌面陪伴小窗模式' : '已切换至精简陪伴视图（双击画布可恢复）';
+      this.showToast('🪟', next ? onMsg : '已恢复全分辨率视图');
+    });
+    document.getElementById('btn-compact-expand').addEventListener('click', () => {
+      this.applyCompactMode(false, true);
+      this.scheduleAutoSave();
+    });
+    const toggleTop = () => {
+      if (!DesktopBridge.isDesktop) {
+        this.showToast('📌', '窗口置顶仅在 Windows 桌面版可用');
+        return;
+      }
+      const next = !this.state.prefs.alwaysOnTop;
+      this.applyAlwaysOnTop(next, true);
+      this.scheduleAutoSave();
+      this.showToast('📌', next ? '窗口已固定在最上层（置顶）' : '已取消窗口置顶');
+    };
+    document.getElementById('btn-always-on-top').addEventListener('click', toggleTop);
+    document.getElementById('btn-compact-top').addEventListener('click', toggleTop);
+    document.getElementById('btn-compact-cycle').addEventListener('click', () => this.toggleAutoCycle());
+    document.getElementById('btn-compact-horn').addEventListener('click', () => this.triggerHorn());
+
+    // 昼夜与天气
+    document.querySelectorAll('#time-seg .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.autoCycleElapsed = 0;
+        this.setTimeMode(btn.dataset.time, true);
+        this.audio.unlock();
+      });
+    });
+
+    document.querySelectorAll('#weather-seg .seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.autoCycleElapsed = 0;
+        this.setWeatherMode(btn.dataset.weather, true);
+        this.audio.unlock();
+      });
+    });
+
+    // 自动四季 / 日夜轮转控制
+    const cyclePop = document.getElementById('cycle-popover');
+    document.getElementById('btn-auto-cycle').addEventListener('click', () => this.toggleAutoCycle());
+    document.getElementById('btn-cycle-cfg').addEventListener('click', e => {
+      e.stopPropagation();
+      audioPop.classList.add('hidden');
+      cyclePop.classList.toggle('hidden');
+    });
+    document.getElementById('chk-auto-cycle').addEventListener('change', e => this.toggleAutoCycle(e.target.checked));
+    document.getElementById('sel-cycle-mode').addEventListener('change', e => {
+      this.state.prefs.autoCycleMode = e.target.value;
+      this.autoCycleElapsed = 0;
+      this.scheduleAutoSave();
+    });
+    document.getElementById('sel-cycle-sec').addEventListener('change', e => {
+      this.state.prefs.autoCycleSec = Number(e.target.value) || 30;
+      this.autoCycleElapsed = 0;
+      this.scheduleAutoSave();
+    });
+
+    // 音频弹层
+    const audioPop = document.getElementById('audio-popover');
+    document.getElementById('btn-audio-pop').addEventListener('click', e => {
+      e.stopPropagation();
+      cyclePop.classList.add('hidden');
+      this.audio.unlock();
+      audioPop.classList.toggle('hidden');
+    });
+    document.addEventListener('click', e => {
+      if (!audioPop.contains(e.target) && e.target.id !== 'btn-audio-pop') {
+        audioPop.classList.add('hidden');
+      }
+      if (!cyclePop.contains(e.target) && e.target.id !== 'btn-cycle-cfg') {
+        cyclePop.classList.add('hidden');
+      }
+    });
+    document.getElementById('chk-sfx').addEventListener('change', e => { this.audio.setSetting('sfxEnabled', e.target.checked); this.scheduleAutoSave(); });
+    document.getElementById('rng-sfx').addEventListener('input', e => { this.audio.setSetting('sfxVol', Number(e.target.value)); this.scheduleAutoSave(); });
+    document.getElementById('chk-amb').addEventListener('change', e => { this.audio.setSetting('ambientEnabled', e.target.checked); this.scheduleAutoSave(); });
+    document.getElementById('rng-amb').addEventListener('input', e => { this.audio.setSetting('ambientVol', Number(e.target.value)); this.scheduleAutoSave(); });
+    document.getElementById('chk-mus').addEventListener('change', e => { this.audio.setSetting('musicEnabled', e.target.checked); this.scheduleAutoSave(); });
+    document.getElementById('rng-mus').addEventListener('input', e => { this.audio.setSetting('musicVol', Number(e.target.value)); this.scheduleAutoSave(); });
+
+    // 铁道控制器
+    const speedSlider = document.getElementById('train-speed');
+    speedSlider.addEventListener('input', () => {
+      const val = Number(speedSlider.value);
+      this.trainSys.speedMultiplier = val;
+      document.getElementById('speed-readout').textContent = val === 0 ? '暂停' : `${val.toFixed(1)}x`;
+      this.audio.unlock();
+      this.scheduleAutoSave();
+    });
+    document.getElementById('btn-horn').addEventListener('click', () => this.triggerHorn());
+    document.getElementById('btn-reverse').addEventListener('click', () => {
+      this.trainSys.flipTrains(this.state);
+      this.audio.playSwitchClick();
+      this.showToast('🔁', '电车已温柔掉头驶往反方向');
+    });
+    document.getElementById('btn-follow').addEventListener('click', () => this.toggleFollowCam());
+    document.getElementById('btn-exit-follow').addEventListener('click', () => this.toggleFollowCam(false));
+    document.getElementById('btn-follow-cab')?.addEventListener('click', () => {
+      this.followCabView = !this.followCabView;
+      document.getElementById('btn-follow-cab')?.classList.toggle('active', this.followCabView);
+      const lbl = document.getElementById('follow-banner-text');
+      if (lbl && !this._lastBannerInTunnel) {
+        lbl.textContent = this.followCabView ? '🚂 驾驶室车头第一视角' : '🎥 正在随小电车巡游';
+      }
+      if (this.followCam) {
+        const tr = this.trainSys.getActiveTrain();
+        if (tr?.active && tr.phase !== 'wait') this._snapFollowCamera(tr);
+      }
+    });
+    document.getElementById('btn-follow-horn').addEventListener('click', () => this.triggerHorn());
+    document.getElementById('btn-follow-next').addEventListener('click', () => {
+      if (this.trainSys.trains.length > 0) {
+        this.trainSys.activeTrainIdx = (this.trainSys.activeTrainIdx + 1) % this.trainSys.trains.length;
+      }
+    });
+
+    // 低空/站台自由漫游 & 性格化主题生长控制
+    document.getElementById('btn-roam')?.addEventListener('click', () => this.toggleRoamMode());
+    document.getElementById('btn-exit-roam')?.addEventListener('click', () => this.toggleRoamMode(false));
+    document.getElementById('btn-roam-horn')?.addEventListener('click', () => this.triggerHorn());
+    document.getElementById('btn-roam-spot')?.addEventListener('click', () => this.jumpToNextRoamSpot());
+    document.getElementById('btn-grow-finish')?.addEventListener('click', () => this.finishGrowThemedTown(true));
+
+    // 手绘墨线与纸纹质感开关
+    document.getElementById('btn-ink-toggle')?.addEventListener('click', () => {
+      const next = !(this.inkPipeline ? this.inkPipeline.enabled : true);
+      this.inkPipeline?.setEnabled(next);
+      this.state.prefs.inkOutline = next;
+      document.getElementById('btn-ink-toggle')?.classList.toggle('active', next);
+      this.scheduleAutoSave();
+      this.showToast('🖋️', next ? '已开启吉卜力手绘墨线与纸纹质感' : '已切换为纯净柔和 PBR 渲染');
+    });
+
+    document.getElementById('train-skin-select').addEventListener('change', e => {
+      this.currentSkin = e.target.value;
+      this.trainSys.setAllTrainsSkin(this.currentSkin);
+      this.triggerHorn();
+      this.scheduleAutoSave();
+    });
+
+    document.getElementById('btn-train-plus').addEventListener('click', () => {
+      if (this.trainCount >= (this.state.maxTrainSlots || 1)) {
+        const hint = this.state.maxTrainSlots === 1
+          ? '完成第一章「第一条分岔支线」心愿可解锁第 2 列电车位！'
+          : (this.state.maxTrainSlots === 2
+            ? '完成第三章「双车灯火环城线」心愿可解锁第 3 列电车位！'
+            : '已达到最大 3 列编组规模');
+        this.showToast('🚃', hint);
+        return;
+      }
+      this.trainCount++;
+      this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
+      document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+      this.audio.playBuildPop('build');
+      this.syncDiscoveryAndWishes(false);
+      this.scheduleAutoSave();
+    });
+    document.getElementById('btn-train-minus').addEventListener('click', () => {
+      if (this.trainCount > 1) {
+        this.trainCount--;
+        this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
+        document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+        this.audio.playBuildPop('erase');
+        this.syncDiscoveryAndWishes(true);
+        this.scheduleAutoSave();
+      }
+    });
+
+    // 心愿卡片交互
+    document.getElementById('btn-toggle-wish').addEventListener('click', () => {
+      this.wishCollapsed = !this.wishCollapsed;
+      document.getElementById('wish-card').classList.toggle('hidden', this.wishCollapsed);
+    });
+    document.getElementById('btn-wish-prev').addEventListener('click', () => {
+      this.state.activeWishIdx = (this.state.activeWishIdx - 1 + WISHES.length) % WISHES.length;
+      this.syncDiscoveryAndWishes(true);
+    });
+    document.getElementById('btn-wish-next').addEventListener('click', () => {
+      this.state.activeWishIdx = (this.state.activeWishIdx + 1) % WISHES.length;
+      this.syncDiscoveryAndWishes(true);
+    });
+    document.getElementById('btn-claim-wish').addEventListener('click', () => this.claimActiveWish());
+
+    // 隐藏 / 恢复 UI
+    document.getElementById('btn-hide-ui').addEventListener('click', () => document.body.classList.add('ui-hidden'));
+    document.getElementById('btn-show-ui').addEventListener('click', () => document.body.classList.remove('ui-hidden'));
+
+    // 等级与图鉴 & 相册弹窗
+    document.getElementById('btn-rank-pill').addEventListener('click', () => this.openAlbumModal('overview'));
+    document.getElementById('btn-open-album').addEventListener('click', () => this.openAlbumModal('discoveries'));
+    document.querySelectorAll('#modal-album .tab-btn').forEach(btn => {
+      btn.addEventListener('click', () => this.switchAlbumTab(btn.dataset.tab));
+    });
+
+    // 明信片拍照弹窗
+    document.getElementById('btn-postcard').addEventListener('click', () => this.openPostcardPreview());
+    document.getElementById('btn-rerender-card').addEventListener('click', () => this.renderPostcardIntoPreview());
+    document.getElementById('btn-save-album').addEventListener('click', () => {
+      if (!this.lastPostcardUrl) return;
+      this.state.postcards.unshift({
+        id: Date.now(),
+        title: document.getElementById('postcard-title-input').value || '潮音町纪念',
+        timeStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        dataUrl: this.lastPostcardUrl,
+      });
+      this.state.capturedMoods.add(`time_${this.atmosphere.timeMode}`);
+      this.state.capturedMoods.add(`weather_${this.atmosphere.weatherMode}`);
+      this.scheduleAutoSave();
+      this.syncDiscoveryAndWishes(true);
+      this.showToast('🖼️', '明信片已收录到图鉴相册，并记录此刻光影印记！');
+      document.getElementById('modal-postcard').classList.add('hidden');
+    });
+    document.getElementById('btn-download-card').addEventListener('click', () => {
+      if (this.lastPostcardUrl) {
+        downloadDataUrl(this.lastPostcardUrl, `shiooto-${Date.now()}.png`);
+      }
+    });
+
+    // 预设与存档弹窗
+    document.getElementById('btn-world-menu').addEventListener('click', () => {
+      document.getElementById('modal-world').classList.remove('hidden');
+    });
+    document.querySelectorAll('.preset-card').forEach(card => {
+      card.addEventListener('click', () => {
+        this.state.loadPreset(card.dataset.preset);
+        this.trainCount = Math.max(1, Math.min(this.trainCount, this.state.maxTrainSlots || 1));
+        this.rebuildAllTiles();
+        this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
+        document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+        this.trainSys.rebuildCritters(this.state);
+        this.syncDiscoveryAndWishes(true);
+        this.scheduleAutoSave();
+        document.getElementById('modal-world').classList.add('hidden');
+        this.audio.playDiscoveryChime();
+        this.showToast('🗺️', `已前往「${card.querySelector('strong').textContent}」，收集进度已为你保留！`);
+      });
+    });
+    document.getElementById('btn-save-now').addEventListener('click', async () => {
+      this.syncPrefsToState('3d');
+      await this.state.saveUnifiedAsync();
+      this.showToast('💾', DesktopBridge.isDesktop ? '已保存至系统 %APPDATA% 公共存档（升级不丢档）' : '当前微缩生态箱与设置已保存');
+    });
+    document.getElementById('btn-replay-intro')?.addEventListener('click', () => {
+      document.getElementById('modal-world')?.classList.add('hidden');
+      openIntroScreen(this._buildIntroOpts());
+    });
+    document.querySelectorAll('.grow-theme-btn[data-grow-theme]').forEach(btn => {
+      btn.addEventListener('click', () => this.startGrowThemedTown(btn.dataset.growTheme));
+    });
+    document.getElementById('btn-copy-share')?.addEventListener('click', async () => {
+      this.syncPrefsToState('3d');
+      const code = encodeShareCode(this.state);
+      const inputEl = document.getElementById('input-share-code');
+      if (inputEl) {
+        inputEl.value = code;
+        inputEl.select();
+      }
+      if (navigator.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(code);
+        } catch {
+          // 回退手动选取文本框
+        }
+      }
+      this.audio.playDiscoveryChime();
+      this.showToast('🔗', `已生成电车岛分享码（${code.length} 字符）`);
+    });
+    document.getElementById('btn-import-share')?.addEventListener('click', () => {
+      const inputEl = document.getElementById('input-share-code');
+      const res = decodeShareCode(inputEl?.value || '');
+      if (!res.ok) {
+        this.showToast('⚠️', res.error || '分享码格式不正确');
+        return;
+      }
+      if (this.growJob) this.finishGrowThemedTown(false);
+      this.state.pushHistory();
+      this.state.tiles = res.tiles;
+      this.state.presetName = res.presetName;
+      this.state.prefs.timeMode = res.timeMode;
+      this.state.prefs.weatherMode = res.weatherMode;
+      this.applyLoadedStateAndPrefs(false);
+      this.scheduleAutoSave();
+      document.getElementById('modal-world')?.classList.add('hidden');
+      this.audio.playDiscoveryChime();
+      this.showToast('📥', '已成功载入分享的电车岛！');
+    });
+    document.getElementById('btn-open-save-dir')?.addEventListener('click', () => {
+      DesktopBridge.openSaveFolder();
+    });
+    document.getElementById('btn-export-json').addEventListener('click', () => {
+      this.syncPrefsToState('3d');
+      const json = JSON.stringify(this.state.serialize(), null, 2);
+      DesktopBridge.exportJsonText(json, `shiooto-world-${Date.now()}.json`);
+    });
+    document.getElementById('input-import-json').addEventListener('change', e => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const obj = JSON.parse(String(reader.result));
+          if (this.state.deserialize(obj)) {
+            this.applyLoadedStateAndPrefs(true);
+            this.scheduleAutoSave();
+            document.getElementById('modal-world').classList.add('hidden');
+            this.showToast('📥', '成功载入沙盘存档！');
+          } else {
+            this.showToast('⚠️', '存档格式好像不太对哦');
+          }
+        } catch {
+          this.showToast('⚠️', '读取存档文件失败');
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    });
+
+    // 关闭所有弹窗
+    document.querySelectorAll('.modal-close').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById(btn.dataset.close)?.classList.add('hidden');
+      });
+    });
+    document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
+      backdrop.addEventListener('click', e => {
+        if (e.target === backdrop) backdrop.classList.add('hidden');
+      });
+    });
+
+    // 键盘快捷键：按住 Space 强制切入互动观赏模式（防误建）
+    window.addEventListener('keydown', e => {
+      this.powerLimiter.markActive();
+      if (isIntroScreenOpen()) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        if (!e.repeat) this.enterSpaceInteract();
+        return;
+      }
+      if (this.roamMode && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyR', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        this.roamKeys.add(e.code);
+        this.camTween = null;
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) this.performRedo();
+        else this.performUndo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && k === 'y') {
+        e.preventDefault();
+        this.performRedo();
+        return;
+      }
+      if (k === 'home') {
+        this.resetDefaultCamera();
+        return;
+      }
+      if (k === 'q') {
+        this.triggerHorn();
+        return;
+      }
+      if (k === 'i') {
+        document.getElementById('btn-ink-toggle')?.click();
+        return;
+      }
+      if (k === 'v') {
+        this.toggleRoamMode();
+        return;
+      }
+      if (k === 'c') {
+        this.applyCompactMode(!this.state.prefs.compactMode, true);
+        this.scheduleAutoSave();
+        return;
+      }
+      if (k === 'f') {
+        this.toggleFollowCam();
+        return;
+      }
+      if (k === 'escape' && (this.followCam || this.roamMode)) {
+        if (this.followCam) this.toggleFollowCam(false);
+        if (this.roamMode) this.toggleRoamMode(false);
+        return;
+      }
+      if (k === 'p') {
+        this.openPostcardPreview();
+        return;
+      }
+      if (k === 'h') {
+        document.body.classList.toggle('ui-hidden');
+        return;
+      }
+      const matched = TOOLS.find(t => t.key.toLowerCase() === k);
+      if (matched) this.selectTool(matched.id);
+    });
+
+    window.addEventListener('keyup', e => {
+      if (this.roamKeys.has(e.code)) {
+        this.roamKeys.delete(e.code);
+      }
+      if (e.code === 'Space' || e.key === ' ') {
+        this.releaseSpaceInteract();
+      }
+    });
+  }
+
+  updatePointerNDC(e) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+  }
+
+  raycastGrid(e) {
+    this.updatePointerNDC(e);
+    this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+    // 先检测当前全部建筑/地形实体（含跨格合批网格），再回退到基准海平面
+    const targets = [this.worldRoot, this.staticBatchGroup, this.baseRig.hitPlane].filter(Boolean);
+    const hits = this.raycaster.intersectObjects(targets, true);
+    if (hits.length === 0) return null;
+    const p = hits[0].point;
+    const { gx, gz } = worldToGrid(p.x, p.z);
+    if (!this.state.inBounds(gx, gz)) return null;
+    return { gx, gz, point: p, hitObject: hits[0].object };
+  }
+
+  raycastInteractable(e) {
+    this.updatePointerNDC(e);
+    this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+    const targets = [...this.trainSys.trains.map(t => t.root), this.worldRoot];
+    const hits = this.raycaster.intersectObjects(targets, true);
+    for (const h of hits) {
+      if (h.object?.userData?.interactType) {
+        return { userData: h.object.userData, point: h.point };
+      }
+    }
+    return null;
+  }
+
+  _onCanvasPointerDownCapture(e) {
+    this.powerLimiter.markActive();
+    this.camTween = null;
+    this._skipNextPointerDown = false;
+    if (e.button !== 0 || this.isInteractEffective() || this.followCam) return;
+
+    const hit = this.raycastGrid(e);
+    if (e.altKey) {
+      if (hit && isInsideBottle(hit.gx, hit.gz)) {
+        const sample = pickSampleFromTile(this.state.getTile(hit.gx, hit.gz));
+        if (sample) {
+          this.selectTool(sample.toolId);
+          if (sample.colorId) this.selectColor(sample.colorId);
+          this.audio.playPickSample();
+          this.showToast('🎨', `已吸取「${sample.label}」`);
+        }
+      }
+      this._skipNextPointerDown = true;
+      e.stopPropagation();
+      return;
+    }
+
+    // 「拖海转球，拖岛建造」：建造模式下点在玻璃球外海域/天空，直接交由 OrbitControls 旋转视角
+    if (!hit || !isInsideBottle(hit.gx, hit.gz)) {
+      this._seaOrbitActive = true;
+      this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+    }
+  }
+
+  _onCanvasDoubleClick(e) {
+    if (this.state.prefs.compactMode) {
+      this.applyCompactMode(false, true);
+      this.scheduleAutoSave();
+      return;
+    }
+    if (this.followCam || this.roamMode) return;
+    const hit = this.raycastGrid(e);
+    if (!hit || !isInsideBottle(hit.gx, hit.gz)) {
+      this.resetDefaultCamera();
+    }
+  }
+
+  startCameraTween(toPos, toTarget, duration = 0.45) {
+    this.camTween = {
+      fromPos: this.camera.position.clone(),
+      fromTarget: this.controls.target.clone(),
+      toPos: toPos.clone(),
+      toTarget: toTarget.clone(),
+      age: 0,
+      duration: Math.max(0.12, duration),
+    };
+  }
+
+  resetDefaultCamera() {
+    if (this.followCam) this.toggleFollowCam(false);
+    if (this.roamMode) this.toggleRoamMode(false);
+    this.startCameraTween(new THREE.Vector3(-14.6, 7.6, 20.2), new THREE.Vector3(0, -0.8, 0), 0.48);
+    this.showToast('🔭', '已复位至最佳观赏视角');
+  }
+
+  _updateHoverPreview(e) {
+    if (this.followCam || this.isInteractEffective() || this._seaOrbitActive) {
+      this._hideHoverUi();
+      return;
+    }
+    const hit = this.raycastGrid(e);
+    if (hit && isInsideBottle(hit.gx, hit.gz)) {
+      const preview = computeHoverPreview(this.state, hit.gx, hit.gz, this.currentTool, this.currentColor);
+      const { wx, wz } = gridToWorld(hit.gx, hit.gz);
+      const topY = (preview?.topY ?? WATER_Y) + 0.025;
+      this.hoverBox.position.set(wx, topY, wz);
+      if (preview) {
+        this.hoverBox.material.color.set(preview.colorHex);
+        this.hoverFill.material.color.set(preview.colorHex);
+      }
+      this.hoverBox.visible = true;
+
+      const badge = document.getElementById('hover-badge');
+      if (badge && preview?.badgeText) {
+        badge.textContent = preview.badgeText;
+        badge.style.left = `${Math.max(12, Math.min(window.innerWidth - 190, e.clientX + 16))}px`;
+        badge.style.top = `${Math.max(12, Math.min(window.innerHeight - 44, e.clientY + 18))}px`;
+        badge.classList.remove('hidden');
+      }
+    } else {
+      this._hideHoverUi();
+    }
+  }
+
+  onPointerDown(e) {
+    this.audio.unlock();
+    this.powerLimiter.markActive();
+    this.camTween = null;
+    this.pointerDownPos = { x: e.clientX, y: e.clientY };
+    this.pointerDownBtn = e.button;
+
+    if (this._skipNextPointerDown) {
+      this._skipNextPointerDown = false;
+      return;
+    }
+    if (this.followCam || this._seaOrbitActive) return;
+
+    if (!this.isInteractEffective() && e.button === 0) {
+      const hit = this.raycastGrid(e);
+      if (hit && isInsideBottle(hit.gx, hit.gz)) {
+        this.isDrawing = true;
+        this.drawModeAction = 'apply';
+        this.strokeHistoryPushed = false;
+        this.lastPaintCell = null;
+        this.applyToolAtCell(hit.gx, hit.gz, 'apply', true);
+      }
+    }
+  }
+
+  onPointerMove(e) {
+    if (this.followCam || this.isInteractEffective() || this._seaOrbitActive) {
+      this._pendingHoverEvent = null;
+      this._hideHoverUi();
+      return;
+    }
+    this._pendingHoverEvent = { clientX: e.clientX, clientY: e.clientY };
+
+    if (this.isDrawing) {
+      const hit = this.raycastGrid(e);
+      if (hit) this.applyToolStrokeTo(hit.gx, hit.gz);
+    }
+  }
+
+  onPointerUp(e) {
+    if (this._seaOrbitActive) {
+      this._seaOrbitActive = false;
+      this.refreshInteractControls();
+      return;
+    }
+    const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+
+    if (this.isDrawing) {
+      this.isDrawing = false;
+      this.lastPaintCell = null;
+      this.strokeHistoryPushed = false;
+      return;
+    }
+
+    // 互动模式下（含按住空格键时）左键短按触发彩蛋互动
+    if (this.isInteractEffective() && this.pointerDownBtn === 0 && moved < 5) {
+      const inter = this.raycastInteractable(e);
+      if (inter) this.handleToyInteraction(inter.userData, inter.point);
+      return;
+    }
+
+    // 建造模式下右键短按 -> 快速拆/降地形（长按右键留给了旋转视角）
+    if (!this.isInteractEffective() && this.pointerDownBtn === 2 && moved < 5) {
+      const hit = this.raycastGrid(e);
+      if (hit) {
+        this.strokeHistoryPushed = false;
+        this.lastPaintCell = null;
+        this.applyToolAtCell(hit.gx, hit.gz, 'erase', true);
+      }
+    }
+  }
+
+  handleToyInteraction(ud, point) {
+    const t = ud.interactType;
+    if (t === 'train') {
+      this.trainSys.bounceTrain(ud.trainId);
+      const tr = this.trainSys.trains[ud.trainId];
+      this.audio.playHorn(Boolean(tr?.skin?.isSteam));
+      this.showToast('🚃', `${tr?.skin?.name || '小电车'}：呜——鸣笛出发！`);
+    } else if (t === 'switch') {
+      const tile = this.state.getTile(ud.gx, ud.gz);
+      if (tile && isSwitchTile(tile)) {
+        tile.switchIdx = (tile.switchIdx + 1) % Math.max(1, maskToDirs(tile.trackMask).length - 1);
+        this.rebuildAffectedRegion([[ud.gx, ud.gz]], [[ud.gx, ud.gz]]);
+        this.audio.playSwitchClick();
+        this.scheduleAutoSave();
+        this.showToast('🔀', '咔哒！已切换前方铁道道岔方向');
+      }
+    } else if (t === 'sakura') {
+      const tr = this.dynamicRefs.trees.find(item => item.gx === ud.gx && item.gz === ud.gz);
+      if (tr) tr.shakeTimer = 0.5;
+      this.atmosphere.burstPetals(point.x, point.y + 0.15, point.z, 18);
+      this.audio.playBuildPop('build');
+    } else if (t === 'cat') {
+      const cat = this.dynamicRefs.cats.find(c => c.gx === ud.gx && c.gz === ud.gz);
+      if (cat) cat.bounceTimer = 0.4;
+      this.audio.playMeow();
+      this.showToast('🐈', '屋顶打盹的小橘猫：喵呜～');
+    } else if (t === 'onsen') {
+      for (let i = 0; i < 6; i++) {
+        this.atmosphere.spawnSteam(point.x, point.y + 0.1, point.z, 1.35);
+      }
+      this.audio.playBuildPop('build');
+      this.showToast('♨️', '热腾腾的温泉池冒起了暖雾～');
+    } else if (t === 'crossing') {
+      this.audio.playCrossingBell();
+    }
+  }
+
+  /**
+   * 拖拽画线时自动对快速跨格做曼哈顿一步步插值，确保铁轨/道路连贯不断裂
+   */
+  applyToolStrokeTo(gx, gz) {
+    if (!this.lastPaintCell) {
+      this.applyToolAtCell(gx, gz, this.drawModeAction, true);
+      return;
+    }
+    let cx = this.lastPaintCell.gx;
+    let cz = this.lastPaintCell.gz;
+    if (cx === gx && cz === gz) return;
+
+    // 只允许 drag-paint 的工具：terrain, track, road, nature, erase
+    const dragAllowed = ['terrain', 'track', 'road', 'nature', 'erase'].includes(this.currentTool);
+    if (!dragAllowed) return;
+
+    let steps = 0;
+    while ((cx !== gx || cz !== gz) && steps < 20) {
+      steps++;
+      if (Math.abs(gx - cx) >= Math.abs(gz - cz)) {
+        cx += Math.sign(gx - cx);
+      } else {
+        cz += Math.sign(gz - cz);
+      }
+      this.applyToolAtCell(cx, cz, this.drawModeAction, false);
+    }
+  }
+
+  ensureStrokeHistory() {
+    if (!this.strokeHistoryPushed) {
+      this.state.pushHistory();
+      this.strokeHistoryPushed = true;
+    }
+  }
+
+  applyToolAtCell(gx, gz, mode, isSingleClick) {
+    if (this.isInteractEffective()) return;
+    if (this.growJob) this.finishGrowThemedTown(false);
+    if (!isInsideBottle(gx, gz)) return;
+    const tile = this.state.getTile(gx, gz);
+    if (!tile) return;
+
+    const prevCell = this.lastPaintCell;
+    const isSameCell = prevCell && prevCell.gx === gx && prevCell.gz === gz;
+    if (!isSingleClick && isSameCell) return;
+
+    const touched = [];
+    const animCells = [];
+    let changed = false;
+    let soundKind = 'build';
+
+    // 右键或橡皮擦模式
+    if (mode === 'erase' || this.currentTool === 'erase') {
+      soundKind = 'erase';
+      if (tile.building) {
+        this.ensureStrokeHistory();
+        tile.building = null;
+        changed = true;
+      } else if (tile.nature) {
+        this.ensureStrokeHistory();
+        tile.nature = null;
+        changed = true;
+      } else if (tile.trackMask > 0) {
+        this.ensureStrokeHistory();
+        touched.push(...this.state.removeTrackAt(gx, gz));
+        // 保护东西两处穿球入口门环自身向外连接位
+        if (gx === PORTAL_WEST.gx && gz === PORTAL_WEST.gz) tile.trackMask |= DIR_W;
+        if (gx === PORTAL_EAST.gx && gz === PORTAL_EAST.gz) tile.trackMask |= DIR_E;
+        changed = true;
+      } else if (tile.road) {
+        this.ensureStrokeHistory();
+        tile.road = false;
+        changed = true;
+      } else if (mode === 'erase' && this.currentTool === 'terrain' && tile.level > 0) {
+        this.ensureStrokeHistory();
+        tile.level--;
+        if (tile.level === 0) { tile.building = null; tile.nature = null; }
+        changed = true;
+      }
+      if (changed) {
+        touched.push([gx, gz]);
+        animCells.push([gx, gz]);
+      }
+    } else if (this.currentTool === 'terrain') {
+      this.ensureStrokeHistory();
+      if (isSingleClick) {
+        // 点击：在 0->1->2->3 间抬升；若已到 3 顶部且再点击则保持或需右键降
+        if (tile.level < 3) {
+          tile.level++;
+          changed = true;
+        }
+      } else {
+        // 拖拽默认把海面抬成海岛平地，防止误拖拽全飙到 3 级山峰
+        if (tile.level === 0) {
+          tile.level = 1;
+          changed = true;
+        }
+      }
+      if (changed) {
+        touched.push([gx, gz]);
+        animCells.push([gx, gz]);
+      }
+    } else if (this.currentTool === 'track') {
+      if (prevCell && Math.abs(prevCell.gx - gx) + Math.abs(prevCell.gz - gz) === 1) {
+        this.ensureStrokeHistory();
+        if (this.state.connectTrack(prevCell.gx, prevCell.gz, gx, gz)) {
+          touched.push([prevCell.gx, prevCell.gz], [gx, gz]);
+          animCells.push([gx, gz]);
+          changed = true;
+        }
+      } else if (isSingleClick) {
+        this.ensureStrokeHistory();
+        const res = this.state.placeTrackAuto(gx, gz);
+        if (res.length > 0) {
+          touched.push(...res);
+          animCells.push([gx, gz]);
+          changed = true;
+        }
+      }
+    } else if (this.currentTool === 'road') {
+      if (!tile.road) {
+        this.ensureStrokeHistory();
+        tile.road = true;
+        if (tile.building) tile.building = null;
+        if (tile.nature) tile.nature = null;
+        touched.push([gx, gz]);
+        animCells.push([gx, gz]);
+        changed = true;
+      }
+    } else if (['station', 'house', 'onsen', 'shrine', 'lighthouse'].includes(this.currentTool)) {
+      this.ensureStrokeHistory();
+      // 若在海面直接点击放建筑，温柔自动帮他先浮出一块岛屿地面！零挫败！
+      if (tile.level === 0) tile.level = 1;
+      tile.nature = null;
+      if (tile.trackMask > 0) {
+        touched.push(...this.state.removeTrackAt(gx, gz));
+      }
+      tile.road = false;
+
+      if (this.currentTool === 'house' && tile.building?.type === 'house') {
+        // 再次点击町屋：叠高 2 层 ↔ 变1层 & 切小店样式！
+        if ((tile.building.floors || 1) === 1) {
+          tile.building.floors = 2;
+        } else {
+          tile.building.floors = 1;
+          tile.building.variant = (tile.building.variant + 1) % 3;
+        }
+        tile.building.color = this.currentColor;
+      } else {
+        tile.building = {
+          type: this.currentTool,
+          color: this.currentColor,
+          floors: 1,
+          variant: (gx + gz) % 3,
+        };
+      }
+      touched.push([gx, gz]);
+      animCells.push([gx, gz]);
+      changed = true;
+    } else if (this.currentTool === 'nature') {
+      this.ensureStrokeHistory();
+      if (tile.level === 0) tile.level = 1;
+      if (tile.trackMask > 0) touched.push(...this.state.removeTrackAt(gx, gz));
+      tile.building = null;
+      tile.road = false;
+
+      const order = ['sakura', 'maple', 'pine', 'flowers'];
+      if (isSingleClick && tile.nature) {
+        const nextIdx = (order.indexOf(tile.nature.type) + 1) % order.length;
+        tile.nature = { type: order[nextIdx], seed: gx * 37 + gz * 19 };
+      } else {
+        tile.nature = { type: 'sakura', seed: gx * 37 + gz * 19 };
+      }
+      touched.push([gx, gz]);
+      animCells.push([gx, gz]);
+      changed = true;
+    }
+
+    this.lastPaintCell = { gx, gz };
+
+    if (changed) {
+      const { wx, wz } = gridToWorld(gx, gz);
+      const topY = tile.level === 0 ? WATER_Y : tile.level * LEVEL_H;
+      this.atmosphere.burstDust(wx, topY, wz);
+      this.audio.playBuildPop(soundKind);
+      this.rebuildAffectedRegion(touched, animCells);
+      this.trainSys.revalidateAllTrains(this.state);
+      this.trainSys.rebuildCritters(this.state);
+      this.syncDiscoveryAndWishes(false);
+      this.scheduleAutoSave();
+    }
+  }
+
+  performUndo() {
+    if (this.state.undo()) {
+      this.rebuildAllTiles();
+      this.trainSys.revalidateAllTrains(this.state);
+      this.trainSys.rebuildCritters(this.state);
+      this.syncDiscoveryAndWishes(true);
+      this.audio.playBuildPop('erase');
+      this.scheduleAutoSave();
+      this.showToast('↩️', '已撤销上一步搭建');
+    }
+  }
+
+  performRedo() {
+    if (this.state.redo()) {
+      this.rebuildAllTiles();
+      this.trainSys.revalidateAllTrains(this.state);
+      this.trainSys.rebuildCritters(this.state);
+      this.syncDiscoveryAndWishes(true);
+      this.audio.playBuildPop('build');
+      this.scheduleAutoSave();
+      this.showToast('↪️', '已重做搭建');
+    }
+  }
+
+  triggerHorn() {
+    const tr = this.trainSys.getActiveTrain();
+    if (tr) {
+      tr.bounceTimer = 0.3;
+      this.audio.playHorn(Boolean(tr.skin?.isSteam));
+    } else {
+      this.audio.playHorn(false);
+    }
+  }
+
+  toggleFollowCam(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.followCam;
+    if (next && !this.trainSys.getActiveTrain()?.active) {
+      this.showToast('🛤️', '先铺一段铁轨放上小电车再跟车巡游吧！');
+      return;
+    }
+    if (next && this.roamMode) {
+      this.toggleRoamMode(false);
+    }
+    if (next && !this.followCam) {
+      this.savedCameraPos.copy(this.camera.position);
+      this.savedCameraTarget.copy(this.controls.target);
+    } else if (!next && this.followCam) {
+      this.camera.position.copy(this.savedCameraPos);
+      this.controls.target.copy(this.savedCameraTarget);
+    }
+    this.followCam = next;
+    this.controls.enabled = !next;
+    if (next) {
+      this.camera.near = 0.05;
+      this.camera.updateProjectionMatrix();
+      const tr = this.trainSys.getActiveTrain();
+      this.tunnelCamBlend = this._sampleTunnelFactor(tr);
+      this._lastBannerInTunnel = this.tunnelCamBlend > 0.55;
+      this.audio.setTunnelMuffle(this._lastBannerInTunnel ? 1 : 0);
+      const lbl = document.getElementById('follow-banner-text');
+      if (lbl) {
+        lbl.textContent = this._lastBannerInTunnel
+          ? '🚇 正在穿越山腹红砖隧道…'
+          : (this.followCabView ? '🚂 驾驶室车头第一视角' : '🎥 正在随小电车巡游');
+      }
+      if (tr?.active && tr.phase !== 'wait') this._snapFollowCamera(tr);
+    } else {
+      this.tunnelCamBlend = 0;
+      this._lastBannerInTunnel = false;
+      this.audio.setTunnelMuffle(0);
+      if (this.tunnelLight) this.tunnelLight.intensity = 0;
+      this.camera.near = 0.1;
+      this.onWindowResize();
+    }
+    document.getElementById('follow-banner').classList.toggle('hidden', !next);
+    document.getElementById('btn-follow').classList.toggle('active', next);
+    syncTopBannerBodyClass();
+    if (!next) {
+      this.atmosphere.setShadowFocus(0, 0, 8.4);
+      this.requestShadowRefresh();
+      this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.42);
+    } else {
+      this.requestShadowRefresh();
+    }
+  }
+
+  collectRoamSpots() {
+    const spots = [];
+    for (let gz = 0; gz < GRID_SIZE; gz++) {
+      for (let gx = 0; gx < GRID_SIZE; gx++) {
+        if (!isInsideBottle(gx, gz)) continue;
+        const tile = this.state.getTile(gx, gz);
+        if (!tile) continue;
+        const { wx, wz } = gridToWorld(gx, gz);
+        const y = tile.level * LEVEL_H;
+        if (tile.building?.type === 'station') {
+          spots.push({ priority: 1, label: '站台月台', gx, gz, wx, wz, y });
+        } else if (tile.trackMask > 0 && tile.road) {
+          spots.push({ priority: 2, label: '电车道口', gx, gz, wx, wz, y });
+        } else if (tile.building?.type === 'onsen') {
+          spots.push({ priority: 3, label: '海风温泉', gx, gz, wx, wz, y });
+        } else if (tile.building?.type === 'lighthouse') {
+          spots.push({ priority: 3, label: '守望灯塔', gx, gz, wx, wz, y });
+        } else if (tile.building?.type === 'shrine') {
+          spots.push({ priority: 3, label: '林间神社', gx, gz, wx, wz, y });
+        }
+      }
+    }
+    spots.sort((a, b) => a.priority - b.priority);
+    if (spots.length === 0) {
+      const { wx, wz } = gridToWorld(6, 6);
+      spots.push({ priority: 9, label: '海岛中心', gx: 6, gz: 6, wx, wz, y: LEVEL_H });
+    }
+    return spots;
+  }
+
+  toggleRoamMode(forceState) {
+    const next = typeof forceState === 'boolean' ? forceState : !this.roamMode;
+    if (next === this.roamMode) return;
+    if (next) {
+      if (this.followCam) this.toggleFollowCam(false);
+      this.savedCameraPos.copy(this.camera.position);
+      this.savedCameraTarget.copy(this.controls.target);
+      this.roamMode = true;
+      this.controls.enabled = true;
+      this.controls.minDistance = 1.2;
+      this.controls.maxDistance = 12.0;
+      this.roamSpots = this.collectRoamSpots();
+      this.jumpToNextRoamSpot(true);
+    } else {
+      this.roamMode = false;
+      this.roamKeys.clear();
+      this.controls.minDistance = 4.5;
+      this.controls.maxDistance = 36.0;
+      this.atmosphere.setShadowFocus(0, 0, 8.4);
+      this.requestShadowRefresh();
+      this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.45);
+    }
+    document.getElementById('roam-banner')?.classList.toggle('hidden', !this.roamMode);
+    document.getElementById('btn-roam')?.classList.toggle('active', this.roamMode);
+    syncTopBannerBodyClass();
+    this.refreshInteractControls();
+  }
+
+  jumpToNextRoamSpot(isFirst = false) {
+    if (!this.roamSpots || this.roamSpots.length === 0) {
+      this.roamSpots = this.collectRoamSpots();
+    }
+    if (isFirst) {
+      this.roamSpotIdx = 0;
+    } else {
+      this.roamSpotIdx = (this.roamSpotIdx + 1) % this.roamSpots.length;
+    }
+    const spot = this.roamSpots[this.roamSpotIdx];
+    const targetY = Math.max(0.2, Math.min(5.5, spot.y + 0.55));
+    const toTarget = new THREE.Vector3(spot.wx, targetY, spot.wz);
+
+    // 将镜头置于略向南偏西的站台/街道视线高度，限制在玻璃球内部 radius <= 7.6
+    const offsetX = spot.wx >= 0 ? -2.2 : 2.2;
+    const offsetZ = spot.wz >= 0 ? -1.8 : 2.1;
+    let cx = spot.wx + offsetX;
+    let cz = spot.wz + offsetZ;
+    const r = Math.hypot(cx, cz);
+    if (r > 7.6) {
+      const s = 7.6 / r;
+      cx *= s;
+      cz *= s;
+    }
+    const cy = Math.max(0.95, Math.min(6.8, spot.y + 1.45));
+    this.startCameraTween(new THREE.Vector3(cx, cy, cz), toTarget, 0.45);
+    this.atmosphere.setShadowFocus(spot.wx, spot.wz, 5.0);
+    this.requestShadowRefresh();
+
+    const lbl = document.getElementById('roam-banner-text');
+    if (lbl) {
+      lbl.textContent = `🕊️ 自由漫游 · ${spot.label}（WASD/方向键移动 · E/R 升降 · 拖拽环视）`;
+    }
+  }
+
+  updateRoamCamera(dt) {
+    if (this.roamKeys.size > 0) {
+      const fwd = new THREE.Vector3();
+      this.camera.getWorldDirection(fwd);
+      fwd.y = 0;
+      if (fwd.lengthSq() > 1e-6) fwd.normalize();
+      else fwd.set(0, 0, -1);
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x).normalize();
+
+      const move = new THREE.Vector3();
+      if (this.roamKeys.has('KeyW') || this.roamKeys.has('ArrowUp')) move.add(fwd);
+      if (this.roamKeys.has('KeyS') || this.roamKeys.has('ArrowDown')) move.sub(fwd);
+      if (this.roamKeys.has('KeyD') || this.roamKeys.has('ArrowRight')) move.add(right);
+      if (this.roamKeys.has('KeyA') || this.roamKeys.has('ArrowLeft')) move.sub(right);
+      if (this.roamKeys.has('KeyE')) move.y += 0.75;
+      if (this.roamKeys.has('KeyR')) move.y -= 0.75;
+
+      if (move.lengthSq() > 0) {
+        move.normalize().multiplyScalar(4.2 * dt);
+        this.camera.position.add(move);
+        this.controls.target.add(move);
+
+        const camR = Math.hypot(this.camera.position.x, this.camera.position.z);
+        if (camR > 7.8) {
+          const s = 7.8 / camR;
+          this.camera.position.x *= s;
+          this.camera.position.z *= s;
+        }
+        this.camera.position.y = Math.max(0.95, Math.min(6.8, this.camera.position.y));
+
+        const tgtR = Math.hypot(this.controls.target.x, this.controls.target.z);
+        if (tgtR > 7.5) {
+          const s = 7.5 / tgtR;
+          this.controls.target.x *= s;
+          this.controls.target.z *= s;
+        }
+        this.controls.target.y = Math.max(0.2, Math.min(5.5, this.controls.target.y));
+      }
+    }
+    this.controls.update();
+  }
+
+  startGrowThemedTown(themeId) {
+    if (this.growJob) this.finishGrowThemedTown(false);
+    document.getElementById('modal-world')?.classList.add('hidden');
+    const plan = planThemedTown(themeId);
+    this.state.pushHistory();
+
+    // 先重置瓶内格为澄澈海面，随后逐批演出性格化小镇生长
+    for (let gz = 0; gz < GRID_SIZE; gz++) {
+      for (let gx = 0; gx < GRID_SIZE; gx++) {
+        if (!isInsideBottle(gx, gz)) continue;
+        const t = this.state.getTile(gx, gz);
+        t.level = 0;
+        t.trackMask = 0;
+        t.switchIdx = 0;
+        t.road = false;
+        t.building = null;
+        t.nature = null;
+      }
+    }
+    this.state.presetName = plan.character.id;
+    this.setTimeMode(plan.character.timeMode || 'day', false);
+    this.setWeatherMode(plan.character.weatherMode || 'sakura', false);
+    this.rebuildAllTiles();
+
+    this.growJob = { plan, cursor: 0, total: plan.steps.length, batchTick: 0 };
+    this.growStepTimer = 0;
+    document.getElementById('grow-banner')?.classList.remove('hidden');
+    syncTopBannerBodyClass();
+    const txtEl = document.getElementById('grow-banner-text');
+    if (txtEl) txtEl.textContent = `🌱 正在生长「${plan.character.name}」… 0%`;
+    this.showToast(plan.character.icon, `开始按「${plan.character.name}」脉络延时生长小镇`);
+  }
+
+  _applyGrowPatch(cur, patch) {
+    if (!cur || !patch) return;
+    if (patch.level !== undefined) cur.level = patch.level;
+    if (patch.trackMask !== undefined) cur.trackMask = patch.trackMask;
+    if (patch.switchIdx !== undefined) cur.switchIdx = patch.switchIdx;
+    if (patch.road !== undefined) cur.road = patch.road;
+    if (patch.building !== undefined) cur.building = patch.building ? { ...patch.building } : null;
+    if (patch.nature !== undefined) cur.nature = patch.nature ? { ...patch.nature } : null;
+  }
+
+  updateGrowPlayback(dt) {
+    if (!this.growJob) return;
+    this.growStepTimer += dt;
+    if (this.growStepTimer < 0.065) return;
+    this.growStepTimer = 0;
+
+    const { plan } = this.growJob;
+    const touched = [];
+    const animCells = [];
+    let lastPos = null;
+    for (let i = 0; i < 6 && this.growJob.cursor < plan.steps.length; i++) {
+      const step = plan.steps[this.growJob.cursor++];
+      const cur = this.state.getTile(step.gx, step.gz);
+      if (cur) {
+        this._applyGrowPatch(cur, step.patch);
+        touched.push([step.gx, step.gz]);
+        animCells.push([step.gx, step.gz]);
+        lastPos = { gx: step.gx, gz: step.gz, level: cur.level };
+      }
+    }
+
+    if (touched.length > 0) {
+      this.rebuildAffectedRegion(touched, animCells, true);
+      this.growJob.batchTick++;
+      if (lastPos) {
+        const { wx, wz } = gridToWorld(lastPos.gx, lastPos.gz);
+        const topY = lastPos.level === 0 ? WATER_Y : lastPos.level * LEVEL_H;
+        this.atmosphere.burstDust(wx, topY, wz);
+      }
+      if (this.growJob.batchTick % 2 === 1) {
+        this.audio.playBuildPop('build');
+      }
+    }
+
+    const pct = Math.min(100, Math.round((this.growJob.cursor / Math.max(1, this.growJob.total)) * 100));
+    const txtEl = document.getElementById('grow-banner-text');
+    if (txtEl) txtEl.textContent = `🌱 正在生长「${plan.character.name}」… ${pct}%`;
+
+    if (this.growJob.cursor >= plan.steps.length) {
+      this.finishGrowThemedTown(true);
+    }
+  }
+
+  finishGrowThemedTown(showToast = true) {
+    if (!this.growJob) return;
+    const { plan } = this.growJob;
+    while (this.growJob.cursor < plan.steps.length) {
+      const step = plan.steps[this.growJob.cursor++];
+      const cur = this.state.getTile(step.gx, step.gz);
+      if (cur) {
+        this._applyGrowPatch(cur, step.patch);
+      }
+    }
+    this.growJob = null;
+    document.getElementById('grow-banner')?.classList.add('hidden');
+    syncTopBannerBodyClass();
+    this.rebuildAllTiles();
+    this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
+    this.trainSys.revalidateAllTrains(this.state);
+    this.trainSys.rebuildCritters(this.state);
+    this.syncDiscoveryAndWishes(false);
+    this.scheduleAutoSave();
+    if (showToast) {
+      this.audio.playDiscoveryChime();
+      this.showToast('✨', `「${plan.character.name}」已落成！`);
+    }
+  }
+
+  syncDiscoveryAndWishes(silent) {
+    const activeCnt = this.trainSys.trains.filter(t => t.active).length || this.trainCount;
+    const scan = scanDiscoveriesAndWishes(this.state, silent, activeCnt);
+    this.lastScanResult = scan;
+    const { newlyUnlocked, newlyIslandStamps, newlyRankUp, wishStatuses, progression } = scan;
+
+    document.getElementById('rank-icon').textContent = progression.curRank.icon;
+    document.getElementById('rank-text').textContent = `Lv.${progression.curRank.rank} ${progression.curRank.title}`;
+    document.getElementById('charm-badge').textContent = String(progression.totalCharm);
+    document.getElementById('discovery-badge').textContent = `${this.state.discovered.size}/${DISCOVERIES.length}`;
+    document.getElementById('trip-readout').textContent = `👤 ${this.state.totalTrips}`;
+
+    for (const d of newlyUnlocked) {
+      this.audio.playDiscoveryChime();
+      this.showToast(d.icon, `发现新生态图鉴「${d.title}」！`);
+    }
+    for (const tour of newlyIslandStamps) {
+      this.audio.playDiscoveryChime();
+      this.showToast(tour.icon, `荣获远期纪念章「${tour.title}」！`);
+    }
+    if (newlyRankUp) {
+      this.audio.playDiscoveryChime();
+      this.showToast(newlyRankUp.icon, `小镇荣升 Lv.${newlyRankUp.rank}「${newlyRankUp.title}」，解锁新邮戳！`);
+    }
+
+    // 更新左上角心愿卡片（渲染 3D 绘本旅人头像）
+    const idx = this.state.activeWishIdx % wishStatuses.length;
+    const cur = wishStatuses[idx];
+    document.getElementById('wish-chapter').textContent = cur.chapterName;
+    renderTravelerAvatar(document.getElementById('wish-avatar'), cur.id, '3d');
+    document.getElementById('wish-traveler-name').textContent = cur.traveler;
+    document.getElementById('wish-title').textContent = cur.title;
+    document.getElementById('wish-index').textContent = `${idx + 1}/${wishStatuses.length}`;
+    document.getElementById('wish-desc').textContent = cur.desc;
+    document.getElementById('wish-reward').textContent = cur.rewardText;
+
+    const ul = document.getElementById('wish-checklist');
+    ul.innerHTML = '';
+    for (const item of cur.checklist) {
+      const li = document.createElement('li');
+      li.className = item.ok ? 'ok' : 'todo';
+      li.textContent = `${item.ok ? '✓' : '○'} ${item.label}`;
+      ul.appendChild(li);
+    }
+
+    const readyCount = wishStatuses.filter(w => w.ready && !w.completed).length;
+    const wishBadge = document.getElementById('wish-badge');
+    wishBadge.textContent = readyCount > 0 ? `${readyCount}可寄` : `${this.state.completedWishes.length}/${WISHES.length}`;
+
+    const claimBtn = document.getElementById('btn-claim-wish');
+    const doneTag = document.getElementById('wish-done-tag');
+    claimBtn.classList.toggle('hidden', cur.completed || !cur.ready);
+    claimBtn.classList.toggle('pulse', !cur.completed && cur.ready);
+    doneTag.classList.toggle('hidden', !cur.completed);
+  }
+
+  claimActiveWish() {
+    if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
+    const wishStatuses = this.lastScanResult.wishStatuses;
+    const cur = wishStatuses[this.state.activeWishIdx % wishStatuses.length];
+    if (!cur || !cur.ready || cur.completed) return;
+
+    this.state.completedWishes.push(cur.id);
+    this.state.unlockedTravelerCards.add(cur.id);
+    if (cur.rewardSkin) {
+      this.state.unlockedSkins.add(cur.rewardSkin);
+      this.currentSkin = cur.rewardSkin;
+      this.trainSys.setAllTrainsSkin(this.currentSkin);
+      this.refreshSkinSelect();
+      const skinInfo = TRAIN_SKIN_MAP[cur.rewardSkin];
+      this.showToast('🎁', `解锁新车涂装「${skinInfo?.name || cur.rewardSkin}」，并已收入双画风明信片册！`);
+    } else if (cur.rewardSlot && cur.rewardSlot > this.state.maxTrainSlots) {
+      this.state.maxTrainSlots = cur.rewardSlot;
+      document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+      this.showToast('🚊', `已解锁第 ${cur.rewardSlot} 列电车位，并收录${cur.traveler}双画风明信片！`);
+    } else {
+      this.showToast('📮', `已收到${cur.traveler}的纪念明信片（3D & 像素切片双画风已同步解锁）！`);
+    }
+    this.audio.playDiscoveryChime();
+    this.syncDiscoveryAndWishes(true);
+    this.scheduleAutoSave();
+
+    showTravelerCardModal(cur.id, '3d', {
+      onTakeSnapshot: () => {
+        this.openPostcardPreview(
+          `${cur.title} · 潮音町`,
+          `寄给 ${cur.traveler}：「${cur.desc.slice(0, 26)}…」`
+        );
+      },
+    });
+  }
+
+  switchAlbumTab(tabId) {
+    document.querySelectorAll('#modal-album .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+    for (const id of ['overview', 'wishes', 'discoveries', 'postcards']) {
+      document.getElementById(`tab-${id}`).classList.toggle('hidden', id !== tabId);
+    }
+  }
+
+  openAlbumModal(defaultTab = 'discoveries') {
+    this.syncDiscoveryAndWishes(true);
+    const { wishStatuses, progression } = this.lastScanResult;
+
+    document.getElementById('tab-wish-cnt').textContent = `${this.state.completedWishes.length}/${WISHES.length}`;
+    document.getElementById('tab-disc-count').textContent = `${this.state.discovered.size}/${DISCOVERIES.length}`;
+    const unlockedCardCount = new Set([...this.state.completedWishes, ...this.state.unlockedTravelerCards]).size;
+    document.getElementById('tab-card-count').textContent = `${unlockedCardCount}/9+${this.state.postcards.length}`;
+
+    const ov = document.getElementById('tab-overview');
+    const r = progression.curRank;
+    const nextHint = progression.nextRank
+      ? `距 Lv.${progression.nextRank.rank}「${progression.nextRank.title}」还差 ${progression.nextRank.minCharm - progression.totalCharm} 点魅力值`
+      : '已达到潮音町最高传说等级！';
+    const b = progression.breakdown;
+
+    ov.innerHTML = `
+      <div class="rank-hero">
+        <div class="rank-hero-left">
+          <div class="rank-hero-icon">${r.icon}</div>
+          <div>
+            <div class="rank-hero-title">Lv.${r.rank} · ${r.title}</div>
+            <div class="rank-hero-sub">${nextHint}</div>
+          </div>
+        </div>
+        <div class="charm-bar-wrap">
+          <div style="display:flex;justify-content:space-between;font-size:12px;font-weight:700;">
+            <span>潮音魅力值</span>
+            <span>${progression.totalCharm} 点</span>
+          </div>
+          <div class="charm-bar-track"><div class="charm-bar-fill" style="width:${progression.progressPct}%"></div></div>
+        </div>
+      </div>
+
+      <div class="breakdown-grid">
+        <div class="stat-pill">📖 生态图鉴分<strong>+${b.discoveryScore}</strong></div>
+        <div class="stat-pill">✉️ 旅人心愿分<strong>+${b.wishScore}</strong></div>
+        <div class="stat-pill">🏘️ 小镇造景分<strong>+${b.buildScore} / 220</strong></div>
+        <div class="stat-pill">👤 接待旅人 (${this.state.totalTrips}人)<strong>+${b.tripScore} / 120</strong></div>
+        <div class="stat-pill">🗺️ 三岛巡游章<strong>+${b.tourScore}</strong></div>
+      </div>
+
+      <div class="sub-heading">🏝️ 三岛巡游纪念章 (${this.state.islandStamps.size}/3)</div>
+      <div class="tour-grid">
+        ${progression.tourStatuses.map(t => `
+          <div class="tour-card ${t.unlocked ? 'done' : 'locked'}">
+            <div style="font-weight:700;margin-bottom:4px;">${t.unlocked ? t.icon : '🔒'} ${t.title}</div>
+            <div style="color:var(--ink-soft);line-height:1.45;">${t.hint}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="sub-heading">📷 四季光影明信片收集 (${MOOD_BADGES.filter(m => this.state.capturedMoods.has(m.id)).length}/${MOOD_BADGES.length})</div>
+      <div class="mood-grid">
+        ${MOOD_BADGES.map(m => {
+          const ok = this.state.capturedMoods.has(m.id);
+          return `<span class="mood-chip ${ok ? '' : 'locked'}">${m.icon} ${m.label}${ok ? ' ✓' : ''}</span>`;
+        }).join('')}
+      </div>
+    `;
+
+    // Tab 2: 三章心愿
+    renderWishListContent(document.getElementById('tab-wishes'), {
+      wishStatuses,
+      state: this.state,
+      currentStyle: '3d',
+      onLocateWish: wIdx => {
+        this.state.activeWishIdx = wIdx;
+        this.wishCollapsed = false;
+        document.getElementById('wish-card').classList.remove('hidden');
+        this.syncDiscoveryAndWishes(true);
+        document.getElementById('modal-album').classList.add('hidden');
+      },
+      onOpenCard: wid => showTravelerCardModal(wid, '3d'),
+    });
+
+    // Tab 3: 生态图鉴
+    const discWrap = document.getElementById('tab-discoveries');
+    discWrap.innerHTML = '';
+    for (const d of DISCOVERIES) {
+      const unlocked = this.state.discovered.has(d.id);
+      const card = document.createElement('div');
+      card.className = 'disc-card' + (unlocked ? '' : ' locked');
+      card.innerHTML = `
+        <div class="disc-top">
+          <span class="disc-icon">${unlocked ? d.icon : '❓'}</span>
+          <span>${unlocked ? d.title : '尚未发现的涌现'}</span>
+        </div>
+        <div class="disc-desc">${unlocked ? d.desc : '尝试用铁轨、小路和特色建筑搭配不同地形试试看吧～'}</div>
+      `;
+      discWrap.appendChild(card);
+    }
+
+    // Tab 4: 双画风旅人收藏册 + 实景拍照留影
+    const renderCards = () => {
+      renderPostcardsCollection(document.getElementById('tab-postcards'), {
+        state: this.state,
+        galleryStyle: this.galleryStyle,
+        onChangeGalleryStyle: nextStyle => {
+          this.galleryStyle = nextStyle;
+          renderCards();
+        },
+        onOpenCard: (wid, st) => showTravelerCardModal(wid, st),
+      });
+    };
+    renderCards();
+
+    this.switchAlbumTab(defaultTab);
+    document.getElementById('modal-album').classList.remove('hidden');
+  }
+
+  openPostcardPreview(defaultTitle, defaultCaption) {
+    if (defaultTitle) document.getElementById('postcard-title-input').value = defaultTitle;
+    if (defaultCaption) document.getElementById('postcard-caption-input').value = defaultCaption;
+    this.audio.playShutter();
+    this.renderStampPicker();
+    this.renderPostcardIntoPreview();
+    document.getElementById('modal-postcard').classList.remove('hidden');
+  }
+
+  renderStampPicker() {
+    const curRank = this.lastScanResult?.progression?.curRank?.rank || 1;
+    const wrap = document.getElementById('stamp-picker');
+    wrap.innerHTML = '';
+    for (const st of POSTCARD_STAMPS) {
+      const unlocked = curRank >= st.unlockRank;
+      const btn = document.createElement('button');
+      btn.className = 'stamp-btn' + (this.state.selectedStamp === st.id ? ' active' : '');
+      btn.disabled = !unlocked;
+      btn.textContent = unlocked ? st.name : `🔒 Lv.${st.unlockRank}`;
+      btn.title = unlocked ? st.name : `城镇达到 Lv.${st.unlockRank} 自动解锁`;
+      btn.addEventListener('click', () => {
+        this.state.selectedStamp = st.id;
+        this.renderStampPicker();
+        this.renderPostcardIntoPreview();
+      });
+      wrap.appendChild(btn);
+    }
+  }
+
+  renderPostcardIntoPreview() {
+    const prevHover = this.hoverBox.visible;
+    const badge = document.getElementById('hover-badge');
+    const prevBadgeHidden = badge ? badge.classList.contains('hidden') : true;
+    this.hoverBox.visible = false;
+    badge?.classList.add('hidden');
+    this.requestShadowRefresh();
+    this.renderSceneFrame();
+    const title = document.getElementById('postcard-title-input').value;
+    const caption = document.getElementById('postcard-caption-input').value;
+    this.lastPostcardUrl = captureCanvasPostcardDataUrl(this.renderer.domElement, {
+      title,
+      caption,
+      stampStyle: this.state.selectedStamp,
+    });
+    this.hoverBox.visible = prevHover;
+    if (badge && !prevBadgeHidden) badge.classList.remove('hidden');
+    document.getElementById('postcard-preview-img').src = this.lastPostcardUrl;
+  }
+
+  showToast(icon, text) {
+    const box = document.getElementById('toast-container');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `<span style="font-size:18px;">${icon}</span><span>${text}</span>`;
+    box.appendChild(el);
+    setTimeout(() => {
+      el.style.transition = 'opacity 0.25s ease';
+      el.style.opacity = '0';
+      setTimeout(() => el.remove(), 260);
+    }, 3000);
+  }
+
+  scheduleAutoSave() {
+    this.syncPrefsToState('3d');
+    if (this.lastSavedTimer) clearTimeout(this.lastSavedTimer);
+    this.lastSavedTimer = setTimeout(() => {
+      this.syncPrefsToState('3d');
+      this.state.saveToLocalStorage();
+    }, 450);
+  }
+
+  updatePopAnimations(dt) {
+    for (const [idx, age] of this.animatingTiles.entries()) {
+      const next = age + dt;
+      const dur = 0.42;
+      const grp = this.tileGroups[idx];
+      if (!grp) {
+        this.animatingTiles.delete(idx);
+        continue;
+      }
+      if (next >= dur) {
+        grp.scale.set(1, 1, 1);
+        this.animatingTiles.delete(idx);
+      } else {
+        const p = next / dur;
+        const sPop = MOTION_EASE.pop(p);
+        const sSettle = MOTION_EASE.settle(p);
+        const sXZ = Math.max(0.15, 0.25 + 0.75 * sSettle + (sPop - sSettle) * 0.35);
+        const sY = Math.max(0.15, sPop);
+        grp.scale.set(sXZ, sY, sXZ);
+        this.animatingTiles.set(idx, next);
+      }
+    }
+  }
+
+  _sampleTunnelFactor(tr) {
+    if (!tr || !tr.active || tr.phase !== 'inside') return 0;
+    const fwdX = Math.sin(tr.headYaw);
+    const fwdZ = Math.cos(tr.headYaw);
+    const check = (wx, wz) => {
+      const { gx, gz } = worldToGrid(wx, wz);
+      return isTunnelTile(this.state.getTile(gx, gz));
+    };
+    let w = 0;
+    if (check(tr.headPos.x, tr.headPos.z)) w = 1.0;
+    if (check(tr.headPos.x + fwdX * 0.82, tr.headPos.z + fwdZ * 0.82)) w = 1.0;
+    if (check(tr.headPos.x - fwdX * 0.65, tr.headPos.z - fwdZ * 0.65)) w = Math.max(w, 0.8);
+    return w;
+  }
+
+  _computeFollowPose(tr, tunnelT = 0) {
+    const clampedX = Math.max(-9.2, Math.min(9.2, tr.headPos.x));
+    const fwdX = Math.sin(tr.headYaw);
+    const fwdZ = Math.cos(tr.headYaw);
+    const openPos = this.followCabView
+      ? new THREE.Vector3(clampedX + fwdX * 0.46, tr.headPos.y + 0.58, tr.headPos.z + fwdZ * 0.46)
+      : new THREE.Vector3(clampedX - fwdX * 2.15, tr.headPos.y + 1.25, tr.headPos.z - fwdZ * 2.15);
+    const openLook = this.followCabView
+      ? new THREE.Vector3(clampedX + fwdX * 4.2, tr.headPos.y + 0.46, tr.headPos.z + fwdZ * 4.2)
+      : new THREE.Vector3(clampedX + fwdX * 1.4, tr.headPos.y + 0.35, tr.headPos.z + fwdZ * 1.4);
+    const baseRate = this.followCabView ? 8.5 : 4.5;
+
+    const s = tunnelT * tunnelT * (3 - 2 * tunnelT);
+    if (s > 0.001) {
+      const tunPos = new THREE.Vector3(
+        clampedX + fwdX * 0.44,
+        tr.headPos.y + 0.30,
+        tr.headPos.z + fwdZ * 0.44
+      );
+      const tunLook = new THREE.Vector3(
+        clampedX + fwdX * 2.1,
+        tr.headPos.y + 0.28,
+        tr.headPos.z + fwdZ * 2.1
+      );
+      openPos.lerp(tunPos, s);
+      openLook.lerp(tunLook, s);
+    }
+
+    return {
+      pos: openPos,
+      look: openLook,
+      lerpRate: Math.max(baseRate, 6.5 + s * 6.0),
+    };
+  }
+
+  _snapFollowCamera(tr) {
+    if (!tr || !tr.active) return;
+    const pose = this._computeFollowPose(tr, this.tunnelCamBlend);
+    this.camera.position.copy(pose.pos);
+    this.controls.target.copy(pose.look);
+    this.camera.lookAt(pose.look);
+  }
+
+  updateFollowCamera(dt) {
+    const tr = this.trainSys.getActiveTrain();
+    if (!tr || !tr.active) {
+      this.toggleFollowCam(false);
+      return;
+    }
+    if (tr.phase === 'wait') return;
+
+    const targetTunnel = this._sampleTunnelFactor(tr);
+    const blendRate = targetTunnel > this.tunnelCamBlend ? 7.5 : 4.2;
+    this.tunnelCamBlend += (targetTunnel - this.tunnelCamBlend) * Math.min(1, dt * blendRate);
+
+    const clampedX = Math.max(-9.2, Math.min(9.2, tr.headPos.x));
+    const fwdX = Math.sin(tr.headYaw);
+    const fwdZ = Math.cos(tr.headYaw);
+    if (this.tunnelLight) {
+      this.tunnelLight.position.set(clampedX + fwdX * 0.65, tr.headPos.y + 0.34, tr.headPos.z + fwdZ * 0.65);
+      this.tunnelLight.intensity = this.tunnelCamBlend * 2.4;
+    }
+
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    const baseFov = aspect < 1.25 ? Math.min(55, 42 * (1.28 / Math.max(0.75, aspect))) : 42;
+    const nextFov = baseFov + this.tunnelCamBlend * 8.0;
+    if (Math.abs(this.camera.fov - nextFov) > 0.05) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const inTunnelNow = this.tunnelCamBlend > 0.55;
+    if (inTunnelNow !== this._lastBannerInTunnel) {
+      this._lastBannerInTunnel = inTunnelNow;
+      this.audio.setTunnelMuffle(inTunnelNow ? 1 : 0);
+      const lbl = document.getElementById('follow-banner-text');
+      if (lbl) {
+        lbl.textContent = inTunnelNow
+          ? '🚇 正在穿越山腹红砖隧道…'
+          : (this.followCabView ? '🚂 驾驶室车头第一视角' : '🎥 正在随小电车巡游');
+      }
+    }
+
+    const pose = this._computeFollowPose(tr, this.tunnelCamBlend);
+    const lerpK = Math.min(1, dt * pose.lerpRate);
+    this.camera.position.lerp(pose.pos, lerpK);
+    this.controls.target.lerp(pose.look, lerpK);
+    this.camera.lookAt(this.controls.target);
+  }
+
+  animate() {
+    if (this._stopped) return;
+    requestAnimationFrame(() => this.animate());
+    if (document.hidden) {
+      this.clock.getDelta();
+      return;
+    }
+    const nowMs = performance.now();
+    if (this.powerLimiter.shouldSkipFrame(nowMs)) {
+      return;
+    }
+    const rawDt = this.clock.getDelta();
+    const dt = Math.min(0.05, rawDt);
+    this.elapsedTime += dt;
+
+    if (!this.powerLimiter.isLowPower(nowMs)) {
+      const qp = this.qualityGov.recordFrame(rawDt * 1000);
+      if (qp.changed) {
+        this.applyQualityProfile(qp);
+      }
+    }
+
+    if (this._pendingHoverEvent) {
+      const ev = this._pendingHoverEvent;
+      this._pendingHoverEvent = null;
+      this._updateHoverPreview(ev);
+    }
+
+    this.updateGrowPlayback(dt);
+
+    // 自动四季 / 日夜轮转计时器
+    if (this.state.prefs.autoCycle) {
+      this.autoCycleElapsed += dt;
+      const interval = Math.max(5, Number(this.state.prefs.autoCycleSec) || 30);
+      if (this.autoCycleElapsed >= interval) {
+        this.autoCycleElapsed = 0;
+        const next = computeNextCycleStep(
+          this.atmosphere.timeMode,
+          this.atmosphere.weatherMode,
+          this.state.prefs.autoCycleMode
+        );
+        if (next.timeChanged) this.setTimeMode(next.timeMode, false);
+        if (next.weatherChanged) this.setWeatherMode(next.weatherMode, false);
+        this.scheduleAutoSave();
+        const hint = [
+          next.timeChanged ? TIME_LABELS[next.timeMode] : '',
+          next.weatherChanged ? WEATHER_LABELS[next.weatherMode] : '',
+        ].filter(Boolean).join(' · ');
+        if (hint) this.showToast('🔄', `时序流转：${hint}`);
+      }
+    }
+
+    this.baseRig.updateWater(this.elapsedTime);
+    this.atmosphere.update(dt, this.elapsedTime);
+    this.baseRig.updateBottleAmbient(this.elapsedTime, dt, this.atmosphere.currentNightAmt);
+    this.updatePopAnimations(dt);
+
+    this.trainSys.update(
+      dt,
+      this.elapsedTime,
+      this.state,
+      this.dynamicRefs,
+      this.atmosphere.currentNightAmt,
+      {
+        onRailClack: spd => this.audio.playRailClack(spd),
+        onCrossingBell: () => this.audio.playCrossingBell(),
+        onStationStop: () => {
+          this.audio.playStationChime();
+          this.state.totalTrips += 1;
+          this.syncDiscoveryAndWishes(false);
+          this.scheduleAutoSave();
+        },
+        onSteamPuff: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 0.85),
+        onOnsenSteam: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 1.0),
+      }
+    );
+
+    if (this.followCam) {
+      this.updateFollowCamera(dt);
+      this.atmosphere.setShadowFocus(this.controls.target.x, this.controls.target.z, 5.2);
+    } else if (this.camTween) {
+      this.camTween.age += dt;
+      const p = Math.min(1, this.camTween.age / this.camTween.duration);
+      const k = MOTION_EASE.easeInOut(p);
+      this.camera.position.lerpVectors(this.camTween.fromPos, this.camTween.toPos, k);
+      this.controls.target.lerpVectors(this.camTween.fromTarget, this.camTween.toTarget, k);
+      this.camera.lookAt(this.controls.target);
+      if (p >= 1) this.camTween = null;
+    } else if (this.roamMode) {
+      this.updateRoamCamera(dt);
+      this.atmosphere.setShadowFocus(this.controls.target.x, this.controls.target.z, 5.0);
+    } else {
+      this.controls.update();
+    }
+
+    const shadowStep = Math.max(1, this.qualityGov.getProfile()?.shadowRefreshStep || 1);
+    this._shadowFrame = (this._shadowFrame + 1) % shadowStep;
+    if (this._shadowFrame === 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    this.renderSceneFrame();
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.__dioramaApp = new DioramaApp();
+});

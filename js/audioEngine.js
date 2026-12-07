@@ -1,0 +1,645 @@
+/**
+ * 纯 Web Audio API 程序化治愈音景引擎
+ * 三路独立可控：sfx (建造与玩具音)、ambient (海浪/雨声白噪音)、music (随机八音盒旋律)
+ */
+
+const PENTA_FREQS = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
+const MUSIC_NOTES = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+
+export class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.sfxGain = null;
+    this.ambientGain = null;
+    this.musicGain = null;
+
+    this.settings = {
+      sfxEnabled: true,
+      ambientEnabled: true,
+      musicEnabled: true,
+      sfxVol: 0.72,
+      ambientVol: 0.38,
+      musicVol: 0.36,
+      bgmV2Migrated: true,
+    };
+
+    this.noiseBuffer = null;
+    this.ambientSource = null;
+    this.ambientFilter = null;
+    this.ambientLfo = null;
+
+    this.timeMode = 'day';
+    this.tunnelMuffle = 0;
+    this.bgmFilter = null;
+    this.bgmBuffers = {};
+    this.bgmLoading = {};
+    this.bgmActive = null;
+    this._bgmRequestId = 0;
+    this._bgmTargetMode = null;
+    this._bgmFallbackActive = false;
+    this._disposed = false;
+
+    this.buildStep = 0;
+    this.lastBuildTime = 0;
+    this.lastBellAt = 0;
+    this.musicTimer = null;
+    this.weatherMode = 'sakura';
+  }
+
+  unlock() {
+    this._disposed = false;
+    const isFirstInit = !this.ctx;
+    if (isFirstInit) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.value = 0.85;
+      this.masterGain.connect(this.ctx.destination);
+
+      this.sfxGain = this.ctx.createGain();
+      this.sfxGain.connect(this.masterGain);
+
+      this.ambientGain = this.ctx.createGain();
+      this.ambientGain.connect(this.masterGain);
+
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.connect(this.masterGain);
+
+      this.bgmFilter = this.ctx.createBiquadFilter();
+      this.bgmFilter.type = 'lowpass';
+      this.bgmFilter.frequency.value = 18000;
+      this.bgmFilter.Q.value = 0.7;
+      this.bgmFilter.connect(this.musicGain);
+
+      this.createNoiseBuffer();
+      this.startAmbientLoop();
+      this.applySettings();
+      this.setTunnelMuffle(this.tunnelMuffle);
+    }
+    if (this.ctx && this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if (this.settings.musicEnabled && !this.bgmActive && !this._bgmFallbackActive) {
+      this._switchBgmTrack(this.timeMode, 0.9);
+    }
+  }
+
+  applySettings() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.sfxGain.gain.setTargetAtTime(this.settings.sfxEnabled ? this.settings.sfxVol : 0, now, 0.05);
+    this.ambientGain.gain.setTargetAtTime(this.settings.ambientEnabled ? this.settings.ambientVol : 0, now, 0.25);
+    this.musicGain.gain.setTargetAtTime(this.settings.musicEnabled ? this.settings.musicVol : 0, now, 0.25);
+  }
+
+  setSetting(key, val) {
+    this.settings[key] = val;
+    this.unlock();
+    this.applySettings();
+    if (key === 'musicEnabled') {
+      if (val) {
+        this._switchBgmTrack(this.timeMode, 0.8);
+      } else {
+        this._stopBgmTrack(0.35);
+      }
+    }
+  }
+
+  createNoiseBuffer() {
+    const sr = this.ctx.sampleRate;
+    const len = sr * 3;
+    const buf = this.ctx.createBuffer(1, len, sr);
+    const data = buf.getChannelData(0);
+    let b0 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      // 柔和粉红/棕红噪音近似，听感更温润
+      b0 = (b0 + 0.03 * white) / 1.03;
+      data[i] = b0 * 3.2;
+    }
+    this.noiseBuffer = buf;
+  }
+
+  startAmbientLoop() {
+    if (!this.noiseBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 480;
+
+    // 慢速海浪潮汐呼吸 LFO
+    const waveGain = this.ctx.createGain();
+    waveGain.gain.value = 0.25;
+
+    const lfo = this.ctx.createOscillator();
+    lfo.frequency.value = 0.14; // ~7秒一次温柔海浪
+    const lfoAmp = this.ctx.createGain();
+    lfoAmp.gain.value = 180;
+    lfo.connect(lfoAmp);
+    lfoAmp.connect(filter.frequency);
+    lfo.start();
+
+    src.connect(filter);
+    filter.connect(waveGain);
+    waveGain.connect(this.ambientGain);
+    src.start();
+
+    this.ambientSource = src;
+    this.ambientFilter = filter;
+    this.ambientLfo = lfo;
+  }
+
+  setWeather(weatherMode) {
+    this.weatherMode = weatherMode;
+    if (!this.ctx || !this.ambientFilter) return;
+    const now = this.ctx.currentTime;
+    // 雨天时提高丝丝细雨高频，晴/雪保持深沉海浪声
+    const freq = weatherMode === 'rain' ? 1450 : 480;
+    this.ambientFilter.frequency.setTargetAtTime(freq, now, 0.4);
+  }
+
+  _normalizeBgmMode(mode) {
+    return mode === 'sunset' || mode === 'night' ? mode : 'day';
+  }
+
+  _base64ToArrayBuffer(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    return bytes.buffer;
+  }
+
+  async _loadBgmBuffer(mode) {
+    const key = this._normalizeBgmMode(mode);
+    if (this.bgmBuffers[key]) return this.bgmBuffers[key];
+    if (this.bgmLoading[key]) return this.bgmLoading[key];
+    if (!this.ctx) return null;
+
+    const task = (async () => {
+      try {
+        let ab = null;
+        const embedded = typeof window !== 'undefined' ? window.__SHIOOTO_BGM_DATA__ : null;
+        if (embedded && typeof embedded[key] === 'string' && embedded[key].length > 0) {
+          ab = this._base64ToArrayBuffer(embedded[key]);
+        } else if (typeof fetch === 'function') {
+          const res = await fetch(`./assets/bgm/${key}.m4a`);
+          if (res.ok) ab = await res.arrayBuffer();
+        }
+        if (!ab || !this.ctx || this._disposed) return null;
+        const decoded = await this.ctx.decodeAudioData(ab);
+        this.bgmBuffers[key] = decoded;
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        delete this.bgmLoading[key];
+      }
+    })();
+
+    this.bgmLoading[key] = task;
+    return task;
+  }
+
+  _fadeOutAndReleaseTrack(entry, fadeSec = 0.6) {
+    if (!entry || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const g = entry.gain?.gain;
+    if (g) {
+      try {
+        const curVal = Math.max(0.0001, g.value);
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(curVal, now);
+        g.linearRampToValueAtTime(0.0001, now + Math.max(0.05, fadeSec));
+      } catch {
+        // 忽略已结束节点异常
+      }
+    }
+    setTimeout(() => {
+      try {
+        entry.source.stop();
+      } catch {}
+      try {
+        entry.source.disconnect();
+      } catch {}
+      try {
+        entry.gain.disconnect();
+      } catch {}
+    }, Math.ceil(Math.max(0.08, fadeSec) * 1000) + 80);
+  }
+
+  async _switchBgmTrack(mode, fadeSec = 1.6) {
+    const key = this._normalizeBgmMode(mode);
+    if (!this.ctx || !this.settings.musicEnabled || this._disposed) return;
+    if (this.bgmActive && this.bgmActive.mode === key) return;
+    if (this._bgmTargetMode === key) return;
+
+    this._bgmTargetMode = key;
+    const reqId = ++this._bgmRequestId;
+    const buf = await this._loadBgmBuffer(key);
+    if (reqId !== this._bgmRequestId || !this.ctx || !this.settings.musicEnabled || this._disposed) {
+      if (reqId === this._bgmRequestId) this._bgmTargetMode = null;
+      return;
+    }
+
+    if (!buf) {
+      this._bgmTargetMode = null;
+      if (!this._bgmFallbackActive) {
+        this._bgmFallbackActive = true;
+        this.startMusicLoop();
+      }
+      return;
+    }
+
+    if (this.musicTimer) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+      this._bgmFallbackActive = false;
+    }
+
+    if (this.bgmActive) {
+      this._fadeOutAndReleaseTrack(this.bgmActive, fadeSec);
+      this.bgmActive = null;
+    }
+
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const trackGain = this.ctx.createGain();
+    trackGain.gain.setValueAtTime(0.0001, now);
+    trackGain.gain.linearRampToValueAtTime(1.0, now + Math.max(0.08, fadeSec));
+
+    src.connect(trackGain);
+    trackGain.connect(this.bgmFilter || this.musicGain);
+    src.start(now);
+
+    this.bgmActive = { mode: key, source: src, gain: trackGain };
+    this._bgmTargetMode = null;
+  }
+
+  _stopBgmTrack(fadeSec = 0.35) {
+    this._bgmRequestId++;
+    this._bgmTargetMode = null;
+    if (this.musicTimer) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+      this._bgmFallbackActive = false;
+    }
+    if (this.bgmActive) {
+      this._fadeOutAndReleaseTrack(this.bgmActive, fadeSec);
+      this.bgmActive = null;
+    }
+  }
+
+  setTimeMode(mode) {
+    const key = this._normalizeBgmMode(mode);
+    this.timeMode = key;
+    if (this.ctx && this.settings.musicEnabled) {
+      this._switchBgmTrack(key, 1.6);
+    }
+  }
+
+  setTunnelMuffle(amount) {
+    const a = Math.max(0, Math.min(1, Number(amount) || 0));
+    this.tunnelMuffle = a;
+    if (!this.ctx || !this.bgmFilter) return;
+    const freq = 18000 * Math.pow(750 / 18000, a);
+    this.bgmFilter.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.28);
+  }
+
+  dispose() {
+    this._disposed = true;
+    this._bgmRequestId++;
+    this._bgmTargetMode = null;
+    if (this.musicTimer) {
+      clearInterval(this.musicTimer);
+      this.musicTimer = null;
+      this._bgmFallbackActive = false;
+    }
+    if (this.bgmActive) {
+      try {
+        this.bgmActive.source.stop();
+        this.bgmActive.source.disconnect();
+        this.bgmActive.gain.disconnect();
+      } catch {}
+      this.bgmActive = null;
+    }
+    if (this.ambientSource) {
+      try {
+        this.ambientSource.stop();
+        this.ambientSource.disconnect();
+      } catch {}
+      this.ambientSource = null;
+    }
+    if (this.ambientLfo) {
+      try {
+        this.ambientLfo.stop();
+        this.ambientLfo.disconnect();
+      } catch {}
+      this.ambientLfo = null;
+    }
+    this.ambientFilter = null;
+    this.bgmFilter = null;
+    if (this.ctx) {
+      const closing = this.ctx;
+      this.ctx = null;
+      try {
+        closing.close?.().catch(() => {});
+      } catch {}
+    }
+  }
+
+  startMusicLoop() {
+    if (this.musicTimer) clearInterval(this.musicTimer);
+    let step = 0;
+    const pattern = [0, 2, 4, 2, 3, 5, 4, 1];
+    this.musicTimer = setInterval(() => {
+      if (!this.ctx || !this.settings.musicEnabled || this.ctx.state !== 'running') return;
+      if (Math.random() < 0.18) {
+        step++;
+        return; // 留白呼吸感
+      }
+      const noteIdx = (pattern[step % pattern.length] + (Math.random() < 0.2 ? 1 : 0)) % MUSIC_NOTES.length;
+      const freq = MUSIC_NOTES[noteIdx];
+      this.playMusicBoxNote(freq);
+      step++;
+    }, 680);
+  }
+
+  playMusicBoxNote(freq) {
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const osc2 = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now);
+    osc2.type = 'triangle';
+    osc2.frequency.setValueAtTime(freq * 2, now);
+
+    const g2 = this.ctx.createGain();
+    g2.gain.value = 0.12;
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.18, now + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0008, now + 1.45);
+
+    osc.connect(g);
+    osc2.connect(g2);
+    g2.connect(g);
+    g.connect(this.musicGain);
+
+    osc.start(now);
+    osc2.start(now);
+    osc.stop(now + 1.5);
+    osc2.stop(now + 1.5);
+  }
+
+  /**
+   * 建造卡林巴琴键+木块敲击音（连续拖拽时音高沿五声音阶温柔递增）
+   */
+  playBuildPop(kind = 'build') {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBuildTime < 0.85) {
+      this.buildStep = (this.buildStep + 1) % PENTA_FREQS.length;
+    } else {
+      this.buildStep = 0;
+    }
+    this.lastBuildTime = now;
+
+    const baseFreq = kind === 'erase' ? 210 : PENTA_FREQS[this.buildStep];
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(kind === 'erase' ? baseFreq * 1.1 : baseFreq * 0.85, now);
+    osc.frequency.exponentialRampToValueAtTime(kind === 'erase' ? 130 : baseFreq, now + 0.045);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.24, now + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.2);
+
+    if (kind !== 'erase' && this.buildStep >= 2) {
+      const hOsc = this.ctx.createOscillator();
+      const hGain = this.ctx.createGain();
+      hOsc.type = 'sine';
+      hOsc.frequency.setValueAtTime(baseFreq * 2, now);
+      hGain.gain.setValueAtTime(0.001, now);
+      hGain.gain.linearRampToValueAtTime(0.06, now + 0.015);
+      hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      hOsc.connect(hGain);
+      hGain.connect(this.sfxGain);
+      hOsc.start(now);
+      hOsc.stop(now + 0.16);
+    }
+  }
+
+  /**
+   * 吸管取样清脆两连音提示
+   */
+  playPickSample() {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    const notes = [660, 880];
+    notes.forEach((freq, idx) => {
+      const t = now + idx * 0.055;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
+  }
+
+  /**
+   * 铁轨温柔低沉「哐当」双拍声
+   */
+  playRailClack(speedMult = 1) {
+    if (!this.ctx || !this.settings.sfxEnabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const vol = Math.min(0.11, 0.045 + speedMult * 0.025);
+    for (const offset of [0, 0.085]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(95, now + offset);
+      osc.frequency.exponentialRampToValueAtTime(48, now + offset + 0.055);
+      g.gain.setValueAtTime(0.001, now + offset);
+      g.gain.linearRampToValueAtTime(vol, now + offset + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.07);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.08);
+    }
+  }
+
+  /**
+   * 日系小电车暖萌双音汽笛（叮～呜～）
+   */
+  playHorn(isSteam = false) {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    const freqs = isSteam ? [246.94, 311.13] : [493.88, 622.25];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = isSteam ? 'sawtooth' : 'triangle';
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = isSteam ? 720 : 1600;
+
+      const t0 = now + idx * 0.02;
+      osc.frequency.setValueAtTime(f, t0);
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.14, t0 + 0.05);
+      g.gain.setValueAtTime(0.13, t0 + 0.25);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.55);
+
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t0);
+      osc.stop(t0 + 0.58);
+    });
+  }
+
+  /**
+   * 樱花道口叮当铃（踏切声）
+   */
+  playCrossingBell() {
+    if (!this.ctx || !this.settings.sfxEnabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (now - this.lastBellAt < 0.55) return;
+    this.lastBellAt = now;
+
+    for (const [offset, freq] of [[0, 1046.5], [0.16, 1318.5]]) {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + offset);
+      g.gain.setValueAtTime(0.001, now + offset);
+      g.gain.linearRampToValueAtTime(0.09, now + offset + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + offset + 0.24);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.26);
+    }
+  }
+
+  playStationChime() {
+    if (!this.ctx || !this.settings.sfxEnabled || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      const t = now + i * 0.11;
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.4);
+    });
+  }
+
+  playSwitchClick() {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(380, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.06);
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
+  }
+
+  playMeow() {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.linearRampToValueAtTime(760, now + 0.09);
+    osc.frequency.exponentialRampToValueAtTime(430, now + 0.3);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.16, now + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.34);
+  }
+
+  playDiscoveryChime() {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.08;
+      osc.frequency.setValueAtTime(f, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.56);
+    });
+  }
+
+  playShutter() {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const now = this.ctx.currentTime;
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.28, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
+      src.connect(g);
+      g.connect(this.sfxGain);
+      src.start(now);
+      src.stop(now + 0.08);
+    }
+  }
+}

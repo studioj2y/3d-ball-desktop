@@ -1,0 +1,720 @@
+/**
+ * 双画风互动开场画面（Title Screen）
+ * - 展示浮空玻璃瓶海岛、复古海岸电车、吉卜力水彩 3D ↔ 16-bit 像素切片可拖拽光幕对比
+ * - 展示 9 位旅人双画风明信片手账扇面、桌面陪伴小窗入口与「下次启动跳过」记忆开关
+ */
+
+import { WISHES } from './constants.js';
+import { INTRO_ART_DATA } from './introArtData.js';
+import { TRAVELER_ART_DATA } from './travelerArtData.js';
+import { DesktopBridge } from './desktopBridge.js';
+
+const _INTRO_SESSION_SEEN_KEY = 'shiooto_intro_seen_v1';
+const _INTRO_SKIP_PREF_KEY = 'shiooto_skip_intro_v1';
+const _INTRO_FAN_ITEMS = [
+  { id: 'wish_loop_bridge', label: '01 · 海风栈桥', tilt: '-7deg' },
+  { id: 'wish_crossing_sakura', label: '02 · 落樱道口', tilt: '1deg' },
+  { id: 'wish_onsen_lighthouse', label: '06 · 山海汤灯', tilt: '8deg' },
+];
+
+const _introRuntime = {
+  opts: null,
+  initialized: false,
+  selectedStyle: '3d',
+  splitPct: 62,
+  isDraggingSplit: false,
+  fxRaf: 0,
+  fxParticles: [],
+  fxSprites: null,
+  leaveTimer: 0,
+  revealTimer: 0,
+  boundKeyHandler: null,
+  isOpen: false,
+};
+
+export function isIntroScreenOpen() {
+  const el = document.getElementById('intro-overlay');
+  return Boolean(_introRuntime.isOpen && el && !el.classList.contains('hidden'));
+}
+
+export function shouldAutoShowIntro(opts = {}) {
+  try {
+    const hash = window.location.hash || '';
+    const search = window.location.search || '';
+    if (hash.includes('skipIntro') || search.includes('skipIntro=1')) return false;
+  } catch {
+    // 忽略读取 location 异常
+  }
+  try {
+    if (sessionStorage.getItem(_INTRO_SESSION_SEEN_KEY) === '1') return false;
+  } catch {
+    // 忽略 sessionStorage 异常
+  }
+  try {
+    if (localStorage.getItem(_INTRO_SKIP_PREF_KEY) === '1') return false;
+  } catch {
+    // 忽略 localStorage 异常
+  }
+  if (opts?.initialCompact === true) return false;
+  if (opts?.desktopIntroDismissed === true) return false;
+  return true;
+}
+
+function _introReadSkipPref() {
+  try {
+    return localStorage.getItem(_INTRO_SKIP_PREF_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function _introWriteSkipPref(val) {
+  try {
+    if (val) localStorage.setItem(_INTRO_SKIP_PREF_KEY, '1');
+    else localStorage.removeItem(_INTRO_SKIP_PREF_KEY);
+  } catch {
+    // 忽略存储权限异常
+  }
+}
+
+function _introMarkSessionSeen() {
+  try {
+    sessionStorage.setItem(_INTRO_SESSION_SEEN_KEY, '1');
+  } catch {
+    // 忽略 sessionStorage 异常
+  }
+  DesktopBridge.markIntroDismissed?.();
+}
+
+function _introEnsureDom() {
+  const overlay = document.getElementById('intro-overlay');
+  if (!overlay) return null;
+  if (overlay.dataset.built === '1') return overlay;
+
+  const scene3d = INTRO_ART_DATA?.['3d'] || '';
+  const sceneSs = INTRO_ART_DATA?.ss || '';
+
+  overlay.innerHTML = `
+    <div id="intro-stage" class="intro-stage">
+      <img class="intro-hero-img intro-hero-3d" src="${scene3d}" alt="潮音电车箱 3D 绘本主视觉" draggable="false" />
+      <img class="intro-hero-img intro-hero-ss ${sceneSs ? '' : 'hidden'}" src="${sceneSs}" alt="潮音电车箱 像素切片主视觉" draggable="false" />
+      <canvas id="intro-fx-canvas" class="intro-fx-canvas" aria-hidden="true"></canvas>
+      <div class="intro-scrim" aria-hidden="true"></div>
+
+      <div class="intro-dual-tags" aria-hidden="true">
+        <span class="intro-style-badge tag-3d">🎨 3D 吉卜力绘本</span>
+        <span class="intro-style-badge tag-ss">🧱 16-bit 像素切片</span>
+      </div>
+
+      <div id="intro-prism-bar" class="intro-prism-bar" title="左右拖动对比 3D 绘本与像素切片画风">
+        <div class="intro-prism-glow"></div>
+        <button type="button" id="intro-prism-handle" class="intro-prism-handle" aria-label="左右拖动对比双画风">↔</button>
+      </div>
+
+      <section id="intro-panel" class="intro-panel" role="dialog" aria-label="潮音电车箱开场">
+        <div class="intro-eyebrow">🫧 玻璃瓶里的海滨铁道微缩箱庭 · SHIO-OTO DIORAMA</div>
+
+        <div class="intro-title-row">
+          <h1 class="intro-title">潮音电车箱</h1>
+          <span class="intro-ticket-stamp">潮音駅 · 第 1 班</span>
+        </div>
+
+        <div class="intro-rail-wrap" aria-hidden="true">
+          <div class="intro-rail-track"></div>
+          <div class="intro-mini-tram">
+            <span class="tram-roof"></span>
+            <span class="tram-win"></span>
+            <span class="tram-win"></span>
+            <span class="tram-win"></span>
+            <span class="tram-stripe"></span>
+          </div>
+        </div>
+
+        <p class="intro-tagline">在吉卜力水彩绘本与 16-bit 像素切片之间，搭一座听得见海浪与电车叮当声的桌面小岛。</p>
+
+        <div class="intro-features">
+          <div class="intro-feat-card">
+            <span class="feat-ico">🫧</span>
+            <div>
+              <strong>浮空玻璃瓶海岛</strong>
+              <span>山海栈桥、穿山隧道与温泉神社自由拼接</span>
+            </div>
+          </div>
+          <div class="intro-feat-card">
+            <span class="feat-ico">✨</span>
+            <div>
+              <strong>双画风无感穿梭</strong>
+              <span>3D 绘本 ↔ 像素切片同档实时切换不断档</span>
+            </div>
+          </div>
+          <div class="intro-feat-card">
+            <span class="feat-ico">📮</span>
+            <div>
+              <strong>九位旅人双画风明信片</strong>
+              <span>达成心愿同步收藏水彩与像素手账</span>
+            </div>
+          </div>
+          <div class="intro-feat-card">
+            <span class="feat-ico">🪟</span>
+            <div>
+              <strong>桌面陪伴 · 自动四季</strong>
+              <span>置顶小窗常伴桌角，按住空格安心赏景</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="intro-style-section">
+          <div class="intro-sec-label">选择启程画风 <span class="intro-sec-sub">进入后可随时无缝切换</span></div>
+          <div class="intro-style-picker">
+            <button type="button" id="intro-style-3d" class="intro-style-btn" data-style="3d">
+              <span class="isb-title">🎨 3D 绘本版</span>
+              <span class="isb-sub">手绘光影立体岛</span>
+            </button>
+            <button type="button" id="intro-style-ss" class="intro-style-btn" data-style="ss">
+              <span class="isb-title">🧱 像素切片版</span>
+              <span class="isb-sub">复古叠层星夜盒</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="intro-actions">
+          <button type="button" id="btn-intro-enter" class="intro-enter-btn">
+            <span id="intro-enter-label">🚂 启程进入潮音箱庭</span>
+            <span id="intro-progress-pill" class="intro-progress-pill hidden"></span>
+          </button>
+          <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="直接以桌面置顶小窗样式陪伴">🪟 陪伴小窗进入</button>
+        </div>
+
+        <div class="intro-footer">
+          <label class="intro-skip-label">
+            <input type="checkbox" id="intro-skip-checkbox" />
+            <span>下次启动跳过开场</span>
+          </label>
+          <span class="intro-hint">Enter / Space 启程 · 拖动右侧光幕对比双画风</span>
+        </div>
+      </section>
+
+      <div id="intro-postcard-fan" class="intro-postcard-fan" aria-hidden="true">
+        ${_INTRO_FAN_ITEMS.map((item, idx) => `
+          <div class="intro-mini-card card-${idx + 1}" style="--fan-rot:${item.tilt};" data-wish-id="${item.id}">
+            <img class="intro-mini-thumb" alt="${item.label}" draggable="false" />
+            <div class="intro-mini-cap">${item.label}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+
+  overlay.dataset.built = '1';
+  _introBindEvents(overlay);
+  return overlay;
+}
+
+function _introApplySplit(pct, immediate = false) {
+  const clamped = Math.max(8, Math.min(92, Number(pct) || 62));
+  _introRuntime.splitPct = clamped;
+  const stage = document.getElementById('intro-stage');
+  if (!stage) return;
+  stage.classList.toggle('is-dragging', Boolean(immediate));
+  stage.style.setProperty('--split-x', `${clamped.toFixed(2)}%`);
+}
+
+function _introSyncTheme(style) {
+  const normStyle = style === 'ss' ? 'ss' : '3d';
+  _introRuntime.selectedStyle = normStyle;
+
+  const panel = document.getElementById('intro-panel');
+  const stage = document.getElementById('intro-stage');
+  const btn3d = document.getElementById('intro-style-3d');
+  const btnSs = document.getElementById('intro-style-ss');
+  if (panel) panel.classList.toggle('theme-ss', normStyle === 'ss');
+  if (stage) stage.classList.toggle('focus-ss', normStyle === 'ss');
+  if (btn3d) btn3d.classList.toggle('active', normStyle === '3d');
+  if (btnSs) btnSs.classList.toggle('active', normStyle === 'ss');
+
+  const fanCards = document.querySelectorAll('#intro-postcard-fan .intro-mini-card');
+  fanCards.forEach(card => {
+    const wid = card.dataset.wishId;
+    const img = card.querySelector('.intro-mini-thumb');
+    if (!img || !wid) return;
+    const src = TRAVELER_ART_DATA?.[wid]?.[normStyle]?.scene || '';
+    if (src && img.src !== src) img.src = src;
+    img.classList.toggle('pixel-art', normStyle === 'ss');
+  });
+}
+
+function _introUpdateSummaryUi() {
+  const opts = _introRuntime.opts;
+  const labelEl = document.getElementById('intro-enter-label');
+  const pillEl = document.getElementById('intro-progress-pill');
+  if (!labelEl || !pillEl) return;
+
+  const summary = typeof opts?.getSummary === 'function' ? opts.getSummary() : null;
+  const totalCards = WISHES.length;
+  if (summary && summary.hasProgress) {
+    labelEl.textContent = '🚂 继续我的潮音箱庭';
+    const rankIcon = summary.rankIcon || '🌊';
+    const rankName = summary.rankName || '潮音微缩岛';
+    const cards = Number(summary.unlockedCards) || 0;
+    pillEl.textContent = `${rankIcon} ${rankName} · 明信片 ${cards}/${totalCards}`;
+    pillEl.classList.remove('hidden');
+  } else {
+    labelEl.textContent = '🚂 启程进入潮音箱庭';
+    pillEl.classList.add('hidden');
+  }
+}
+
+function _introWrapCoord(v, minVal, maxVal) {
+  const span = maxVal - minVal;
+  return ((((v - minVal) % span) + span) % span) + minVal;
+}
+
+function _introMakeRadialSprite(size, stops) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const g = c.getContext('2d');
+  const half = size * 0.5;
+  const grad = g.createRadialGradient(half, half, 0, half, half, half);
+  for (const [offset, color] of stops) {
+    grad.addColorStop(offset, color);
+  }
+  g.fillStyle = grad;
+  g.fillRect(0, 0, size, size);
+  return c;
+}
+
+function _introTraceSakuraPetal(g, rx, ry) {
+  g.beginPath();
+  g.moveTo(-rx, 0);
+  g.bezierCurveTo(-rx * 0.55, -ry * 1.05, rx * 0.45, -ry * 1.15, rx, -ry * 0.28);
+  g.lineTo(rx * 0.72, 0);
+  g.lineTo(rx, ry * 0.28);
+  g.bezierCurveTo(rx * 0.45, ry * 1.15, -rx * 0.55, ry * 1.05, -rx, 0);
+  g.closePath();
+}
+
+function _introGetFxSprites() {
+  if (_introRuntime.fxSprites) return _introRuntime.fxSprites;
+
+  const bokehWarm = _introMakeRadialSprite(72, [
+    [0.0, 'rgba(255, 250, 224, 0.92)'],
+    [0.32, 'rgba(255, 236, 178, 0.45)'],
+    [0.68, 'rgba(255, 240, 200, 0.16)'],
+    [0.84, 'rgba(255, 245, 214, 0.24)'],
+    [1.0, 'rgba(255, 245, 214, 0)'],
+  ]);
+
+  const bokehPink = _introMakeRadialSprite(64, [
+    [0.0, 'rgba(255, 234, 244, 0.85)'],
+    [0.42, 'rgba(255, 198, 220, 0.42)'],
+    [0.76, 'rgba(255, 186, 214, 0.14)'],
+    [1.0, 'rgba(255, 186, 214, 0)'],
+  ]);
+
+  const bokehStar = _introMakeRadialSprite(72, [
+    [0.0, 'rgba(255, 248, 206, 0.96)'],
+    [0.24, 'rgba(255, 216, 128, 0.54)'],
+    [0.56, 'rgba(156, 218, 255, 0.22)'],
+    [1.0, 'rgba(156, 218, 255, 0)'],
+  ]);
+
+  // 前景虚化樱瓣（带柔和失焦模糊与暖透光光晕）
+  const petalSoft = document.createElement('canvas');
+  petalSoft.width = 56;
+  petalSoft.height = 56;
+  const psCtx = petalSoft.getContext('2d');
+  psCtx.drawImage(bokehPink, 2, 2, 52, 52);
+  psCtx.save();
+  psCtx.translate(28, 28);
+  if ('filter' in psCtx) psCtx.filter = 'blur(2.4px)';
+  const pGradSoft = psCtx.createLinearGradient(-14, -8, 14, 8);
+  pGradSoft.addColorStop(0, 'rgba(255, 244, 248, 0.92)');
+  pGradSoft.addColorStop(1, 'rgba(255, 182, 208, 0.88)');
+  psCtx.fillStyle = pGradSoft;
+  _introTraceSakuraPetal(psCtx, 13, 7.6);
+  psCtx.fill();
+  psCtx.restore();
+
+  // 中景清透樱瓣（微光晕+粉白渐变花瓣）
+  const petalCrisp = document.createElement('canvas');
+  petalCrisp.width = 40;
+  petalCrisp.height = 40;
+  const pcCtx = petalCrisp.getContext('2d');
+  pcCtx.globalAlpha = 0.62;
+  pcCtx.drawImage(bokehPink, 2, 2, 36, 36);
+  pcCtx.globalAlpha = 1;
+  pcCtx.save();
+  pcCtx.translate(20, 20);
+  if ('filter' in pcCtx) pcCtx.filter = 'blur(0.45px)';
+  const pGradCrisp = pcCtx.createLinearGradient(-10, -6, 10, 6);
+  pGradCrisp.addColorStop(0, 'rgba(255, 248, 250, 0.96)');
+  pGradCrisp.addColorStop(1, 'rgba(255, 188, 214, 0.92)');
+  pcCtx.fillStyle = pGradCrisp;
+  _introTraceSakuraPetal(pcCtx, 9.5, 5.4);
+  pcCtx.fill();
+  pcCtx.restore();
+
+  // 像素切片侧：金辉柔光晕 + 16-bit 十字像素星芒核心
+  const pixelStarGlow = document.createElement('canvas');
+  pixelStarGlow.width = 56;
+  pixelStarGlow.height = 56;
+  const sgCtx = pixelStarGlow.getContext('2d');
+  sgCtx.drawImage(bokehStar, 0, 0, 56, 56);
+  sgCtx.fillStyle = 'rgba(255, 246, 198, 0.95)';
+  sgCtx.fillRect(26, 26, 4, 4);
+  sgCtx.fillStyle = 'rgba(255, 224, 136, 0.85)';
+  sgCtx.fillRect(22, 27, 12, 2);
+  sgCtx.fillRect(27, 22, 2, 12);
+
+  _introRuntime.fxSprites = {
+    bokehWarm,
+    bokehPink,
+    bokehStar,
+    petalSoft,
+    petalCrisp,
+    pixelStarGlow,
+  };
+  return _introRuntime.fxSprites;
+}
+
+function _introStartFx() {
+  _introStopFx();
+  const canvas = document.getElementById('intro-fx-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const sprites = _introGetFxSprites();
+  const resize = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    canvas.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+
+  if (_introRuntime.fxParticles.length === 0 || typeof _introRuntime.fxParticles[0].layer !== 'number') {
+    _introRuntime.fxParticles = [];
+    for (let i = 0; i < 38; i++) {
+      const layer = i < 10 ? 0 : (i < 28 ? 1 : 2);
+      if (layer === 0) {
+        _introRuntime.fxParticles.push({
+          layer: 0,
+          variant: i,
+          x: Math.random(),
+          y: Math.random(),
+          vx: 0.001 + Math.random() * 0.0014,
+          vy: -0.0016 + Math.random() * 0.0028,
+          size: 20 + Math.random() * 18,
+          rot: 0,
+          rotSpd: 0,
+          phase: Math.random() * Math.PI * 2,
+          phaseSpd: 0.75 + Math.random() * 0.55,
+          swayPhase: Math.random() * Math.PI * 2,
+          swayFreq: 0.28 + Math.random() * 0.28,
+          swayAmp: 3 + Math.random() * 6,
+          alpha: 0.22 + Math.random() * 0.16,
+        });
+      } else if (layer === 1) {
+        _introRuntime.fxParticles.push({
+          layer: 1,
+          variant: i,
+          x: Math.random(),
+          y: Math.random(),
+          vx: 0.002 + Math.random() * 0.0024,
+          vy: 0.0026 + Math.random() * 0.003,
+          size: 7.5 + Math.random() * 4.5,
+          rot: Math.random() * Math.PI * 2,
+          rotSpd: (Math.random() - 0.5) * 0.45,
+          phase: Math.random() * Math.PI * 2,
+          phaseSpd: 1.05 + Math.random() * 0.75,
+          swayPhase: Math.random() * Math.PI * 2,
+          swayFreq: 0.45 + Math.random() * 0.5,
+          swayAmp: 6 + Math.random() * 12,
+          alpha: 0.65 + Math.random() * 0.25,
+        });
+      } else {
+        _introRuntime.fxParticles.push({
+          layer: 2,
+          variant: i,
+          x: Math.random(),
+          y: Math.random(),
+          vx: 0.0028 + Math.random() * 0.0026,
+          vy: 0.0034 + Math.random() * 0.0034,
+          size: 13 + Math.random() * 9,
+          rot: Math.random() * Math.PI * 2,
+          rotSpd: (Math.random() - 0.5) * 0.55,
+          phase: Math.random() * Math.PI * 2,
+          phaseSpd: 0.9 + Math.random() * 0.6,
+          swayPhase: Math.random() * Math.PI * 2,
+          swayFreq: 0.5 + Math.random() * 0.45,
+          swayAmp: 10 + Math.random() * 16,
+          alpha: 0.48 + Math.random() * 0.28,
+        });
+      }
+    }
+  }
+
+  let lastTs = performance.now();
+  const frame = ts => {
+    if (!isIntroScreenOpen()) {
+      _introRuntime.fxRaf = 0;
+      return;
+    }
+    const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+    lastTs = ts;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const targetCw = Math.max(1, Math.floor(w * Math.min(window.devicePixelRatio || 1, 1.5)));
+    if (canvas.width !== targetCw) {
+      resize();
+    }
+    ctx.clearRect(0, 0, w, h);
+
+    const splitX = (w * _introRuntime.splitPct) / 100;
+    for (const p of _introRuntime.fxParticles) {
+      p.x = _introWrapCoord(p.x + p.vx * dt, -0.06, 1.06);
+      p.y = _introWrapCoord(p.y + p.vy * dt, -0.06, 1.06);
+      p.rot += p.rotSpd * dt;
+      p.phase += p.phaseSpd * dt;
+      p.swayPhase += p.swayFreq * dt;
+
+      const px = p.x * w + Math.sin(p.swayPhase) * p.swayAmp;
+      const py = p.y * h;
+      const seamDist = Math.abs(px - splitX);
+      const seamBoost = seamDist < 48 ? (1 - seamDist / 48) * 0.24 : 0;
+      const isLeft3d = px < splitX;
+      const breath = 0.68 + 0.32 * Math.sin(p.phase);
+
+      if (p.layer === 0) {
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.globalAlpha = Math.min(0.62, p.alpha * breath + seamBoost * 0.7);
+        const orb = isLeft3d ? (p.variant % 2 === 0 ? sprites.bokehWarm : sprites.bokehPink) : sprites.bokehStar;
+        const d = p.size * 2.1;
+        ctx.drawImage(orb, px - d * 0.5, py - d * 0.5, d, d);
+      } else if (p.layer === 1) {
+        if (isLeft3d) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = Math.min(0.55, 0.28 * breath + seamBoost);
+          const haloD = p.size * 3.1;
+          ctx.drawImage(sprites.bokehPink, px - haloD * 0.5, py - haloD * 0.5, haloD, haloD);
+
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = Math.min(0.95, p.alpha);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(p.rot);
+          const pd = p.size * 2.2;
+          ctx.drawImage(sprites.petalCrisp, -pd * 0.5, -pd * 0.5, pd, pd);
+          ctx.restore();
+        } else {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = Math.min(0.95, p.alpha * (0.55 + 0.45 * Math.abs(Math.sin(p.phase))) + seamBoost);
+          const sd = p.size * 3.2;
+          ctx.drawImage(sprites.pixelStarGlow, px - sd * 0.5, py - sd * 0.5, sd, sd);
+        }
+      } else {
+        if (isLeft3d) {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = Math.min(0.5, 0.24 * breath + seamBoost);
+          const haloD = p.size * 2.8;
+          ctx.drawImage(sprites.bokehWarm, px - haloD * 0.5, py - haloD * 0.5, haloD, haloD);
+
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.globalAlpha = Math.min(0.88, p.alpha);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(p.rot);
+          const pd = p.size * 2.2;
+          ctx.drawImage(sprites.petalSoft, -pd * 0.5, -pd * 0.5, pd, pd);
+          ctx.restore();
+        } else {
+          ctx.globalCompositeOperation = 'lighter';
+          ctx.globalAlpha = Math.min(0.88, p.alpha * breath + seamBoost);
+          const fd = p.size * 2.6;
+          ctx.drawImage(sprites.bokehStar, px - fd * 0.5, py - fd * 0.5, fd, fd);
+          ctx.globalAlpha = Math.min(0.65, p.alpha * 0.72 * breath + seamBoost);
+          ctx.drawImage(sprites.pixelStarGlow, px - fd * 0.42, py - fd * 0.42, fd * 0.84, fd * 0.84);
+        }
+      }
+    }
+
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'source-over';
+    _introRuntime.fxRaf = requestAnimationFrame(frame);
+  };
+  _introRuntime.fxRaf = requestAnimationFrame(frame);
+}
+
+function _introStopFx() {
+  if (_introRuntime.fxRaf) {
+    cancelAnimationFrame(_introRuntime.fxRaf);
+    _introRuntime.fxRaf = 0;
+  }
+}
+
+function _introCommitEnter(compactMode) {
+  const overlay = document.getElementById('intro-overlay');
+  if (!overlay || overlay.classList.contains('hidden')) return;
+  const chosenStyle = _introRuntime.selectedStyle === 'ss' ? 'ss' : '3d';
+  const onEnter = _introRuntime.opts?.onEnter;
+  _introMarkSessionSeen();
+
+  _introRuntime.isOpen = false;
+  _introStopFx();
+  overlay.classList.add('is-leaving');
+  overlay.setAttribute('aria-hidden', 'true');
+
+  if (_introRuntime.leaveTimer) clearTimeout(_introRuntime.leaveTimer);
+  _introRuntime.leaveTimer = setTimeout(() => {
+    overlay.classList.add('hidden');
+    overlay.classList.remove('is-leaving');
+  }, 420);
+
+  if (typeof onEnter === 'function') {
+    onEnter({ style: chosenStyle, compact: Boolean(compactMode) });
+  }
+}
+
+function _introBindEvents(overlay) {
+  const stage = document.getElementById('intro-stage');
+  const prismHandle = document.getElementById('intro-prism-handle');
+  const btn3d = document.getElementById('intro-style-3d');
+  const btnSs = document.getElementById('intro-style-ss');
+  const btnEnter = document.getElementById('btn-intro-enter');
+  const btnCompact = document.getElementById('btn-intro-compact');
+  const skipChk = document.getElementById('intro-skip-checkbox');
+
+  btn3d?.addEventListener('click', () => {
+    _introSyncTheme('3d');
+    _introApplySplit(84, false);
+  });
+
+  btnSs?.addEventListener('click', () => {
+    _introSyncTheme('ss');
+    _introApplySplit(16, false);
+  });
+
+  btnEnter?.addEventListener('click', () => _introCommitEnter(false));
+  btnCompact?.addEventListener('click', () => _introCommitEnter(true));
+
+  skipChk?.addEventListener('change', () => {
+    _introWriteSkipPref(skipChk.checked);
+  });
+
+  const updateFromPointer = e => {
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width) return;
+    const pct = ((e.clientX - rect.left) / rect.width) * 100;
+    _introApplySplit(pct, true);
+  };
+
+  stage?.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    if (e.target.closest('.intro-panel, .intro-postcard-fan')) return;
+    _introRuntime.isDraggingSplit = true;
+    try {
+      stage.setPointerCapture(e.pointerId);
+    } catch {
+      // 忽略不支持指针捕获环境
+    }
+    updateFromPointer(e);
+  });
+
+  prismHandle?.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    _introRuntime.isDraggingSplit = true;
+    try {
+      stage.setPointerCapture(e.pointerId);
+    } catch {
+      // 忽略不支持指针捕获环境
+    }
+    updateFromPointer(e);
+  });
+
+  stage?.addEventListener('pointermove', e => {
+    if (!_introRuntime.isDraggingSplit) return;
+    updateFromPointer(e);
+  });
+
+  const stopSplitDrag = () => {
+    if (!_introRuntime.isDraggingSplit) return;
+    _introRuntime.isDraggingSplit = false;
+    stage?.classList.remove('is-dragging');
+  };
+
+  stage?.addEventListener('pointerup', stopSplitDrag);
+  stage?.addEventListener('pointercancel', stopSplitDrag);
+  window.addEventListener('blur', stopSplitDrag);
+
+  if (!_introRuntime.boundKeyHandler) {
+    _introRuntime.boundKeyHandler = e => {
+      if (!isIntroScreenOpen()) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement?.tagName) && e.key === ' ') {
+        if (document.activeElement?.type === 'checkbox') return;
+      }
+      if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        _introCommitEnter(false);
+      }
+    };
+    window.addEventListener('keydown', _introRuntime.boundKeyHandler, true);
+  }
+}
+
+export function refreshIntroSummary() {
+  if (!document.getElementById('intro-overlay')) return;
+  _introUpdateSummaryUi();
+}
+
+export function closeIntroScreenSilently() {
+  const overlay = document.getElementById('intro-overlay');
+  if (!overlay) return;
+  _introRuntime.isOpen = false;
+  _introStopFx();
+  if (_introRuntime.leaveTimer) clearTimeout(_introRuntime.leaveTimer);
+  if (_introRuntime.revealTimer) clearTimeout(_introRuntime.revealTimer);
+  overlay.classList.add('hidden');
+  overlay.classList.remove('is-leaving');
+  overlay.setAttribute('aria-hidden', 'true');
+}
+
+export function openIntroScreen(optsOverride = null) {
+  if (optsOverride) _introRuntime.opts = { ..._introRuntime.opts, ...optsOverride };
+  const overlay = _introEnsureDom();
+  if (!overlay) return;
+
+  if (_introRuntime.leaveTimer) clearTimeout(_introRuntime.leaveTimer);
+  if (_introRuntime.revealTimer) clearTimeout(_introRuntime.revealTimer);
+
+  const curStyle = _introRuntime.opts?.currentStyle === 'ss' ? 'ss' : '3d';
+  _introSyncTheme(curStyle);
+  _introUpdateSummaryUi();
+
+  const skipChk = document.getElementById('intro-skip-checkbox');
+  if (skipChk) skipChk.checked = _introReadSkipPref();
+
+  overlay.classList.remove('hidden', 'is-leaving');
+  overlay.setAttribute('aria-hidden', 'false');
+  _introRuntime.isOpen = true;
+
+  // 开场由左侧轻扫展露右半区双画风对比光幕
+  _introApplySplit(18, true);
+  const restSplit = curStyle === 'ss' ? 36 : 62;
+  _introRuntime.revealTimer = setTimeout(() => {
+    if (isIntroScreenOpen()) _introApplySplit(restSplit, false);
+  }, 80);
+
+  _introStartFx();
+}
+
+export function initIntroScreen(opts = {}) {
+  _introRuntime.opts = opts;
+  _introRuntime.initialized = true;
+  if (shouldAutoShowIntro(opts)) {
+    openIntroScreen(opts);
+  }
+}

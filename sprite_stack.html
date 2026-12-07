@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="潮音电车箱 · 日系海滨治愈系微缩铁道生态箱（3D 水彩绘本 & 16-bit 像素切片双画风无缝切换）" />
+  <meta name="theme-color" content="#10182b" />
+  <link rel="icon" href="./assets/shiooto.ico" type="image/x-icon" />
+  <title>潮音电车箱 · Sprite Stack 像素切片版</title>
+  <link rel="stylesheet" href="./sprite_stack.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "./vendor/three.module.min.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="intro-overlay" class="intro-overlay hidden" aria-hidden="true"></div>
+  <canvas id="stack-canvas"></canvas>
+  <div id="pixel3d-wrap" class="pixel3d-wrap hidden"></div>
+
+  <button id="btn-show-ui" class="pill-btn hidden-ui-restore" title="显示界面 (H)">👁️ 显示界面 (H)</button>
+
+  <!-- 按住空格互动观赏提示胶囊 -->
+  <div id="space-mode-pill" class="space-mode-pill hidden">🖐️ 按住空格：互动观赏模式（防误建）</div>
+  <div id="hover-badge" class="hover-badge hidden"></div>
+
+  <!-- 陪伴小窗极简控制条（仅陪伴模式下展示） -->
+  <div id="compact-bar" class="compact-bar washi">
+    <button id="btn-compact-expand" class="icon-mini-pill" title="展开全分辨率模式 (C)">🖥️</button>
+    <button id="btn-compact-top" class="icon-mini-pill" title="切换窗口置顶">📌</button>
+    <button id="btn-compact-style" class="icon-mini-pill" title="切换 3D 绘本风格">🧊</button>
+    <button id="btn-compact-cycle" class="icon-mini-pill" title="自动四季与日夜轮转">🔄</button>
+    <button id="btn-compact-horn" class="icon-mini-pill" title="鸣笛 (Q)">📯</button>
+  </div>
+
+  <!-- 顶部像素透视跟车控制条 -->
+  <div id="follow-banner" class="follow-banner hidden">
+    <span id="follow-banner-text">🎥 像素跟车巡游</span>
+    <button id="btn-follow-cab" class="mini-pill">🚂 车头视角</button>
+    <button id="btn-follow-horn" class="mini-pill">📯 鸣笛</button>
+    <button id="btn-follow-next" class="mini-pill">🔄 换车</button>
+    <button id="btn-exit-follow" class="mini-pill primary">退出跟车 (ESC / F)</button>
+  </div>
+
+  <!-- 顶部一键生长主题岛演播条 -->
+  <div id="grow-banner" class="follow-banner hidden">
+    <span id="grow-banner-text">🌱 正在为您生长主题电车岛...</span>
+    <button id="btn-grow-finish" class="mini-pill primary">⚡ 立即完成</button>
+  </div>
+
+  <!-- 顶部站台漫游提示条 -->
+  <div id="roam-banner" class="follow-banner hidden">
+    <span id="roam-banner-text">🕊️ 像素第一人称漫游（WASD 移动 · E/R 升降 · 拖拽环视）</span>
+    <button id="btn-roam-spot" class="mini-pill">🚏 切换景点</button>
+    <button id="btn-roam-horn" class="mini-pill">📯 鸣笛</button>
+    <button id="btn-exit-roam" class="mini-pill primary">退出漫游 (ESC / V)</button>
+  </div>
+
+  <!-- 左上角：城镇等级 + 手账 + 心愿折叠卡 -->
+  <div id="ui-top-left" class="hud top-left">
+    <div class="top-left-pills">
+      <button id="btn-rank-pill" class="pill-btn rank-pill" title="查看城镇等级与远期目标">
+        <span id="rank-icon">🌊</span>
+        <span id="rank-text">Lv.1 寂静海湾</span>
+        <span id="charm-badge" class="badge warm">0</span>
+      </button>
+      <button id="btn-open-journal" class="pill-btn" title="打开潮音手账">
+        <span>📖</span>
+        <span>手账</span>
+        <span id="disc-badge" class="badge">0/12</span>
+      </button>
+      <button id="btn-toggle-wish" class="pill-btn" title="展开/收起旅人心愿卡">
+        <span>✉️</span>
+        <span>心愿</span>
+        <span id="wish-badge" class="badge accent">0</span>
+      </button>
+      <button id="btn-switch-style" class="pill-btn link-3d" title="无缝切换到 Three.js 3D 绘本版">🧊 3D绘本版</button>
+    </div>
+
+    <div id="wish-card" class="washi wish-card">
+      <div class="wish-chap-row">
+        <span id="wish-chapter" class="chap-tag">第一章 · 海风初遇</span>
+        <div class="wish-nav">
+          <button id="btn-wish-prev" class="icon-mini" title="上一条心愿">‹</button>
+          <span id="wish-idx" class="wish-idx">1/9</span>
+          <button id="btn-wish-next" class="icon-mini" title="下一条心愿">›</button>
+        </div>
+      </div>
+      <div class="wish-head">
+        <span id="wish-avatar" class="wish-avatar">🎒</span>
+        <div>
+          <div id="wish-traveler" class="wish-traveler">背包客小凪</div>
+          <div id="wish-title" class="wish-title">坐着电车听海浪</div>
+        </div>
+      </div>
+      <p id="wish-desc" class="wish-desc"></p>
+      <ul id="wish-checklist" class="wish-checklist"></ul>
+      <div class="wish-footer">
+        <span id="wish-reward" class="wish-reward"></span>
+        <button id="btn-claim-wish" class="action-btn hidden">📷 寄出明信片</button>
+        <span id="wish-done-tag" class="done-tag hidden">✔ 已寄出</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 右上角：昼夜、天气、音频调节、拍照、地图存档、隐藏UI -->
+  <div id="ui-top-right" class="hud top-right">
+    <div class="washi control-strip">
+      <div class="seg-group" id="time-seg" title="切换昼夜光线">
+        <button class="seg-btn" data-time="day" title="胶片晴晨">🌤️</button>
+        <button class="seg-btn" data-time="sunset" title="蓝调暮霞">🌇</button>
+        <button class="seg-btn active" data-time="night" title="银河星夜">🌙</button>
+      </div>
+      <div class="divider"></div>
+      <div class="seg-group" id="weather-seg" title="切换天气氛围">
+        <button class="seg-btn" data-weather="clear" title="晴朗微风">☀️</button>
+        <button class="seg-btn active" data-weather="sakura" title="樱吹雪">🌸</button>
+        <button class="seg-btn" data-weather="rain" title="治愈微雨">🌧️</button>
+        <button class="seg-btn" data-weather="snow" title="冬日轻雪">❄️</button>
+      </div>
+      <div class="cycle-wrap">
+        <button id="btn-auto-cycle" class="icon-btn" title="自动四季与日夜轮转">🔄</button>
+        <button id="btn-cycle-cfg" class="mini-caret-btn" title="设置轮转节奏与范围">▾</button>
+      </div>
+      <div class="divider"></div>
+      <button id="btn-compact-mode" class="icon-btn" title="全分辨率 / 陪伴小窗切换 (C)">🪟</button>
+      <button id="btn-always-on-top" class="icon-btn" title="窗口固定在最上层（置顶）">📌</button>
+      <div class="divider"></div>
+      <button id="btn-audio-pop" class="icon-btn" title="治愈音景调节">🔊</button>
+      <button id="btn-postcard" class="icon-btn" title="拍明信片 (P)">📷</button>
+      <button id="btn-world-menu" class="icon-btn" title="三岛地图与存档">🗺️</button>
+      <button id="btn-hide-ui" class="icon-btn" title="纯享赏景隐藏界面 (H)">👁️</button>
+    </div>
+
+    <!-- 自动轮转配置弹层 -->
+    <div id="cycle-popover" class="washi popover hidden">
+      <div class="pop-title">🔄 自动四季与日夜轮转</div>
+      <label class="cycle-check-row">
+        <input type="checkbox" id="chk-auto-cycle" />
+        <span>开启定时自动轮转</span>
+      </label>
+      <label class="cycle-select-row">
+        <span>轮转范围</span>
+        <select id="sel-cycle-mode" class="full-select">
+          <option value="both">日夜 + 四季联动</option>
+          <option value="time">仅日夜光影轮转</option>
+          <option value="season">仅四季天气轮转</option>
+        </select>
+      </label>
+      <label class="cycle-select-row">
+        <span>切换节奏</span>
+        <select id="sel-cycle-sec" class="full-select">
+          <option value="15">每 15 秒切一段</option>
+          <option value="30" selected>每 30 秒切一段</option>
+          <option value="60">每 60 秒切一段</option>
+        </select>
+      </label>
+    </div>
+
+    <!-- 三路音频微调弹层 -->
+    <div id="audio-popover" class="washi popover hidden">
+      <div class="pop-title">🎵 治愈音景调节</div>
+      <label class="audio-row">
+        <span><input type="checkbox" id="chk-sfx" checked /> 建造与铁道音效</span>
+        <input type="range" id="rng-sfx" min="0" max="1" step="0.05" value="0.72" />
+      </label>
+      <label class="audio-row">
+        <span><input type="checkbox" id="chk-amb" checked /> 海浪 / 微雨白噪音</span>
+        <input type="range" id="rng-amb" min="0" max="1" step="0.05" value="0.38" />
+      </label>
+      <label class="audio-row">
+        <span><input type="checkbox" id="chk-mus" checked /> 海滨昼夜 BGM</span>
+        <input type="range" id="rng-mus" min="0" max="1" step="0.05" value="0.36" />
+      </label>
+    </div>
+  </div>
+
+  <!-- 右侧：桌面铁道手把 & 可折叠切片视图调节 -->
+  <div id="ui-right" class="hud right-panel">
+    <div class="washi panel-box">
+      <div class="panel-header-row">
+        <span class="panel-title">🚃 桌面铁道控制</span>
+        <span id="trip-readout" class="trip-tag" title="电车停站累计接待旅人">👤 0</span>
+      </div>
+
+      <label class="slider-row">
+        <span>车速 <b id="lbl-speed">1.0x</b></span>
+        <input type="range" id="rng-speed" min="0" max="2.2" step="0.1" value="1.0" />
+      </label>
+
+      <div class="btn-grid">
+        <button id="btn-horn" class="chip-btn" title="鸣笛 (Q)">📯 鸣笛</button>
+        <button id="btn-reverse" class="chip-btn">🔁 换向</button>
+        <button id="btn-chase" class="chip-btn" title="像素透视跟车 / 车头驾驶室 (F)">🎥 跟车</button>
+        <button id="btn-roam" class="chip-btn" title="像素第一人称自由漫游 (V)">🕊️ 漫游</button>
+      </div>
+
+      <div class="train-row">
+        <select id="skin-select" class="full-select" title="切换电车涂装"></select>
+        <div class="train-count-ctrl" title="增减同时运行电车数（完成心愿解锁更多编组位）">
+          <button id="btn-train-minus" class="count-btn">−</button>
+          <span id="train-count-label">1/1列</span>
+          <button id="btn-train-plus" class="count-btn">＋</button>
+        </div>
+      </div>
+
+      <div class="panel-sep"></div>
+
+      <button id="btn-toggle-lab" class="lab-toggle">
+        <span>🧪 切片视图调节</span>
+        <span id="lab-arrow">▾</span>
+      </button>
+
+      <div id="lab-body" class="lab-body">
+        <div class="toggle-row">
+          <button id="btn-auto-spin" class="chip-btn">🔄 自动慢转</button>
+          <button id="btn-pixel-mode" class="chip-btn">🎨 高清切片</button>
+        </div>
+        <label class="slider-row">
+          <span>俯视倾角 <b id="lbl-tilt">0.56</b></span>
+          <input type="range" id="rng-tilt" min="0.42" max="0.88" step="0.02" value="0.56" />
+        </label>
+        <label class="slider-row">
+          <span>层高间距 <b id="lbl-step">1.00</b></span>
+          <input type="range" id="rng-step" min="0.40" max="1.50" step="0.02" value="1.00" />
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部中央：极简建造浮岛 -->
+  <div id="ui-bottom-center" class="hud-bottom">
+    <div id="palette-bar" class="washi palette-bar hidden"></div>
+    <div class="washi toolbar-wrap">
+      <div id="tool-list" class="tool-list"></div>
+      <div class="divider"></div>
+      <button id="btn-undo" class="tool-btn small" title="撤销 (Ctrl+Z)">↩️<span>撤销</span></button>
+      <button id="btn-redo" class="tool-btn small" title="重做 (Ctrl+Y)">↪️<span>重做</span></button>
+    </div>
+    <div id="tool-tip" class="tool-tip">提示：左键拖拽旋转桌面，滚轮缩放，试试铺轨扩建分岔解锁第 2 列车位！</div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- 弹窗 1：潮音手账（远期成长 / 三章心愿 / 生态图鉴 / 四季明信片册） -->
+  <div id="modal-journal" class="modal-backdrop hidden">
+    <div class="modal-box washi">
+      <div class="modal-head">
+        <div class="modal-tabs" id="journal-tabs">
+          <button class="tab-btn active" data-tab="overview">🌟 远期成长</button>
+          <button class="tab-btn" data-tab="wishes">✉️ 三章心愿 (<span id="tab-wish-cnt">0/9</span>)</button>
+          <button class="tab-btn" data-tab="discoveries">📖 生态图鉴 (<span id="tab-disc-cnt">0/12</span>)</button>
+          <button class="tab-btn" data-tab="postcards">🖼️ 明信片册 (<span id="tab-card-cnt">0</span>)</button>
+        </div>
+        <button class="modal-close" data-close="modal-journal">✕</button>
+      </div>
+      <div id="tab-overview" class="modal-body"></div>
+      <div id="tab-wishes" class="modal-body hidden"></div>
+      <div id="tab-discoveries" class="modal-body grid-cards hidden"></div>
+      <div id="tab-postcards" class="modal-body hidden"></div>
+    </div>
+  </div>
+
+  <!-- 弹窗 1B：旅人绘本 / 像素明信片大图收藏鉴赏 -->
+  <div id="modal-traveler-card" class="modal-backdrop hidden">
+    <div class="modal-box washi traveler-lightbox-box">
+      <div class="modal-head">
+        <div class="tc-head-left">
+          <img id="tc-avatar-img" class="tc-head-avatar" alt="旅人头像" />
+          <div>
+            <h3 id="tc-title" style="margin:0;font-size:15px;">旅人明信片</h3>
+            <div id="tc-quote" style="font-size:12px;color:var(--ink-soft);margin-top:2px;"></div>
+          </div>
+        </div>
+        <button class="modal-close" data-close="modal-traveler-card">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="tc-style-bar">
+          <span>切换欣赏画风（任一模式解锁即双画风永久收录）：</span>
+          <div class="style-toggle-pills">
+            <button id="tc-btn-3d" class="chip-btn">🎨 3D 绘本版</button>
+            <button id="tc-btn-ss" class="chip-btn active">🧱 像素切片版</button>
+          </div>
+        </div>
+        <img id="tc-card-img" class="postcard-img" alt="旅人收藏明信片" />
+        <div class="postcard-actions">
+          <button id="tc-btn-snapshot" class="action-btn secondary hidden">📷 再拍一张当前沙盘留影</button>
+          <button id="tc-btn-download" class="action-btn">💾 下载纪念明信片 PNG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 2：复古明信片预览、邮戳选择与导出 -->
+  <div id="modal-postcard" class="modal-backdrop hidden">
+    <div class="modal-box washi postcard-preview-box">
+      <div class="modal-head">
+        <h3>📷 潮音明信片留影</h3>
+        <button class="modal-close" data-close="modal-postcard">✕</button>
+      </div>
+      <div class="modal-body">
+        <img id="postcard-preview-img" class="postcard-img" alt="明信片预览" />
+        <div class="stamp-picker-row">
+          <span class="stamp-label">选择邮戳：</span>
+          <div id="stamp-picker" class="stamp-picker"></div>
+        </div>
+        <div class="postcard-form">
+          <input type="text" id="postcard-title-input" maxlength="24" placeholder="明信片标题" value="潮音町 · 海风电车记" />
+          <input type="text" id="postcard-caption-input" maxlength="44" placeholder="写一句今日心情..." value="听着海浪与哐当声，把一整座慢时光微缩进桌面里。" />
+          <button id="btn-rerender-card" class="chip-btn">🔄 刷新预览</button>
+        </div>
+        <div class="postcard-actions">
+          <button id="btn-save-album" class="action-btn secondary">📥 存入相册（记录光影）</button>
+          <button id="btn-download-card" class="action-btn">💾 下载高清 PNG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 3：三岛底座切换与存档备份 -->
+  <div id="modal-world" class="modal-backdrop hidden">
+    <div class="modal-box washi world-menu-box">
+      <div class="modal-head">
+        <h3>🗺️ 三岛巡游与存档备份</h3>
+        <button class="modal-close" data-close="modal-world">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="section-title">切换微缩沙盘底座（跨岛图鉴、心愿、涂装、巡游章及明信片将永久保留）</div>
+        <div id="preset-grid" class="preset-grid"></div>
+
+        <div class="section-title" style="margin-top: 16px;">🎲 一键生长主题电车岛（带性格规划 · 现场延时生长演播）</div>
+        <div class="grow-theme-grid">
+          <button class="grow-theme-btn" data-grow-theme="random">🎲 随机性格</button>
+          <button class="grow-theme-btn" data-grow-theme="sakura_bay">🌸 樱花海湾线</button>
+          <button class="grow-theme-btn" data-grow-theme="onsen_valley">♨️ 山谷温泉铁道</button>
+          <button class="grow-theme-btn" data-grow-theme="lighthouse_harbor">🗼 灯塔渔港环线</button>
+          <button class="grow-theme-btn" data-grow-theme="starry_grand">✨ 云端繁华电车镇</button>
+        </div>
+
+        <div class="section-title" style="margin-top: 16px;">
+          <span>🔗 电车岛短码分享与存档备份（自动保存在 %APPDATA%，升级不丢档）</span>
+          <span id="quality-status-readout" class="quality-pill">画质：自适应 · 高清切片</span>
+        </div>
+        <div class="share-code-row">
+          <button id="btn-copy-share" class="action-btn secondary">📋 生成并复制分享码</button>
+          <input type="text" id="input-share-code" class="share-code-input" placeholder="粘贴 SH1-... 电车岛分享码以导入或交换" />
+          <button id="btn-import-share" class="action-btn">📥 载入短码</button>
+        </div>
+        <div class="save-actions">
+          <button id="btn-save-now" class="action-btn secondary">💾 立即保存</button>
+          <button id="btn-replay-intro" class="action-btn secondary">🎬 重看开场</button>
+          <button id="btn-open-save-dir" class="action-btn secondary hidden">📂 打开存档文件夹</button>
+          <button id="btn-export-json" class="action-btn secondary">📤 导出存档 JSON</button>
+          <label class="action-btn secondary file-label">
+            📥 导入存档 JSON
+            <input type="file" id="input-import-json" accept=".json,application/json" hidden />
+          </label>
+        </div>
+        <div class="help-notes">
+          <strong>快捷操作指南：</strong><br />
+          • <b>按住 <code>Space</code> 空格键</b>：无论当前选中什么建造工具，按下期间强制进入「互动观赏」防止误建！<br />
+          • 互动模式：左键点击电车/道岔/樱花树/屋顶小猫/温泉互动，拖拽旋转视角，右键平移。<br />
+          • 建造模式：左键点击或拖拽绘制（町屋再次点击可叠建 2 层），右键短按快拆，右键长按旋转。<br />
+          • 快捷键：<code>1~0 / X</code> 切工具，<code>Ctrl+Z/Y</code> 撤回/重做，<code>Q</code> 鸣笛，<code>F</code> 追焦，<code>V</code> 漫游（<code>WASD</code> 移动），<code>C</code> 陪伴小窗，<code>P</code> 拍照，<code>H</code> 纯净赏景。
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/spriteStack/main.js"></script>
+</body>
+</html>
