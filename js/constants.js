@@ -2,6 +2,7 @@
  * 核心常量、工具清单、色板、电车涂装、涌现图鉴与明信片心愿元数据
  */
 
+export const ENABLE_SPRITE_STACK = false; // 主力开发 3D 绘本版，置为 true 可重新开启双画风切片切换
 export const GRID_SIZE = 14;
 export const TILE_SIZE = 1.0;
 export const HALF_GRID = (GRID_SIZE - 1) / 2;

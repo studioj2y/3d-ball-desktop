@@ -7,7 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from build_standalone import build as build_standalone_htmls
+from build_standalone import build as build_standalone_htmls, build_3d as build_3d_standalone
+from desktop_app import ENABLE_SPRITE_STACK
 from make_icon import generate_icon
 
 
@@ -15,8 +16,11 @@ BASE_DIR = Path(__file__).resolve().parent
 
 
 def main() -> int:
-    print("1/3 正在生成 3D 与像素切片最新单文件前端...")
-    build_standalone_htmls()
+    print("1/3 正在生成最新单文件前端...")
+    if ENABLE_SPRITE_STACK:
+        build_standalone_htmls()
+    else:
+        build_3d_standalone()
 
     print("2/3 正在生成多尺寸 Windows 应用图标...")
     icon_path = generate_icon(BASE_DIR / "assets" / "shiooto.ico")
@@ -49,8 +53,7 @@ def main() -> int:
         str(spec_dir),
         "--add-data",
         f"{BASE_DIR / 'diorama_3d_standalone.html'};web_bundle",
-        "--add-data",
-        f"{BASE_DIR / 'sprite_stack_standalone.html'};web_bundle",
+        *(["--add-data", f"{BASE_DIR / 'sprite_stack_standalone.html'};web_bundle"] if ENABLE_SPRITE_STACK else []),
         "--add-data",
         f"{icon_path};assets",
         "--collect-all",

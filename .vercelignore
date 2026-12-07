@@ -7,6 +7,9 @@ sprite_stack_standalone.html
 assets/bgm/*.mp3
 assets/intro/
 assets/traveler_art/
+sprite_stack.html
+sprite_stack.css
+js/spriteStack/
 *.py
 *.bat
 README.md

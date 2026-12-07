@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="潮音电车箱 · 日系海滨治愈系微缩铁道生态箱（3D 水彩绘本 & 16-bit 像素切片双画风无缝切换）" />
+  <meta name="description" content="潮音电车箱 · 日系海滨治愈系 3D 水彩微缩铁道生态箱（自由搭建、电车穿山越海、旅人明信片与海滨昼夜 BGM）" />
   <meta name="theme-color" content="#10182b" />
   <link rel="icon" href="./assets/shiooto.ico" type="image/x-icon" />
   <title>潮音电车箱 · Shio-oto Diorama</title>
@@ -32,7 +32,7 @@
   <div id="compact-bar" class="compact-bar washi-card">
     <button id="btn-compact-expand" class="icon-mini-pill" title="退出沉浸模式，恢复工具栏 (C)">🖥️</button>
     <button id="btn-compact-top" class="icon-mini-pill" title="切换窗口置顶">📌</button>
-    <button id="btn-compact-style" class="icon-mini-pill" title="切换像素切片风格">🧱</button>
+    <button id="btn-compact-style" class="icon-mini-pill hidden" title="切换像素切片风格">🧱</button>
     <button id="btn-compact-cycle" class="icon-mini-pill" title="自动四季与日夜轮转">🔄</button>
     <button id="btn-compact-horn" class="icon-mini-pill" title="鸣笛 (Q)">📯</button>
   </div>
@@ -78,7 +78,7 @@
         <span>旅人心愿</span>
         <span id="wish-badge" class="badge accent">1</span>
       </button>
-      <button id="btn-switch-style" class="pill-btn" title="无缝切换到 Sprite Stack 像素切片画风">🧱 像素切片版</button>
+      <button id="btn-switch-style" class="pill-btn hidden" title="无缝切换到 Sprite Stack 像素切片画风">🧱 像素切片版</button>
     </div>
 
     <div id="wish-card" class="washi-card wish-card">
@@ -264,7 +264,7 @@
         <button class="modal-close" data-close="modal-traveler-card">✕</button>
       </div>
       <div class="modal-body">
-        <div class="tc-style-bar">
+        <div class="tc-style-bar hidden">
           <span>切换欣赏画风（任一模式解锁即双画风永久收录）：</span>
           <div class="style-toggle-pills">
             <button id="tc-btn-3d" class="chip-btn active">🎨 3D 绘本版</button>

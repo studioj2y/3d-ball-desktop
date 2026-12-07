@@ -24,6 +24,8 @@ APP_TITLE = "潮音电车箱 · Shio-oto Diorama"
 APP_VERSION = "3.0.1"
 CURRENT_SCHEMA_VERSION = 3
 
+ENABLE_SPRITE_STACK = False
+
 HTML_BY_STYLE = {
     "3d": "diorama_3d_standalone.html",
     "ss": "sprite_stack_standalone.html",
@@ -329,7 +331,8 @@ class DesktopApi:
         if not self._window:
             return {"ok": False}
         self._intro_dismissed = True
-        target_name = HTML_BY_STYLE.get("ss" if style == "ss" else "3d", HTML_BY_STYLE["3d"])
+        use_ss = ENABLE_SPRITE_STACK and style == "ss"
+        target_name = HTML_BY_STYLE.get("ss" if use_ss else "3d", HTML_BY_STYLE["3d"])
         html_path = self.bundle_dir / target_name
         if not html_path.exists():
             return {"ok": False, "error": f"Missing {html_path}"}
@@ -361,7 +364,8 @@ class DesktopApi:
 
 def run_self_test() -> int:
     bundle_dir = get_bundle_dir()
-    missing = [name for name in HTML_BY_STYLE.values() if not (bundle_dir / name).exists()]
+    required_styles = ("3d", "ss") if ENABLE_SPRITE_STACK else ("3d",)
+    missing = [HTML_BY_STYLE[k] for k in required_styles if not (bundle_dir / HTML_BY_STYLE[k]).exists()]
     if missing:
         _log(f"[SELF-TEST FAIL] 缺少内嵌网页资源: {missing}", err=True)
         return 1
@@ -404,7 +408,7 @@ def run_self_test() -> int:
             return 3
 
     _log(
-        f"[SELF-TEST PASS] bundle_dir={bundle_dir}, html_ok={list(HTML_BY_STYLE.values())}, "
+        f"[SELF-TEST PASS] bundle_dir={bundle_dir}, html_ok={[HTML_BY_STYLE[k] for k in required_styles]}, "
         f"default_save_dir={get_default_save_dir()}"
     )
     return 0
@@ -459,22 +463,25 @@ def run_ui_smoke_test() -> int:
                     result.update(code=11, msg="3D page or pywebview.api missing")
                     return
 
-                # 0. 验证首次开启展示互动开场画面，切换画风并点击启程后顺利关闭
+                # 0. 验证首次开启展示开场画面并顺利点击启程进入 3D 主版
                 intro_vis = win.evaluate_js("(() => { const o = document.getElementById('intro-overlay'); return Boolean(o && !o.classList.contains('hidden')); })()")
                 if not intro_vis:
                     result.update(code=19, msg="Opening intro screen did not appear on fresh launch")
                     return
-                win.evaluate_js("document.getElementById('intro-style-ss').click()")
-                time.sleep(0.35)
-                ss_theme_ok = win.evaluate_js("Boolean(document.getElementById('intro-panel')?.classList.contains('theme-ss'))")
-                win.evaluate_js("document.getElementById('intro-style-3d').click()")
-                time.sleep(0.35)
+                if ENABLE_SPRITE_STACK:
+                    win.evaluate_js("document.getElementById('intro-style-ss').click()")
+                    time.sleep(0.35)
+                    style_ok = win.evaluate_js("Boolean(document.getElementById('intro-panel')?.classList.contains('theme-ss'))")
+                    win.evaluate_js("document.getElementById('intro-style-3d').click()")
+                    time.sleep(0.35)
+                else:
+                    style_ok = win.evaluate_js("Boolean(document.querySelector('.intro-style-section')?.classList.contains('hidden'))")
                 win.evaluate_js("document.getElementById('btn-intro-enter').click()")
                 time.sleep(0.65)
                 intro_closed = win.evaluate_js("Boolean(document.getElementById('intro-overlay')?.classList.contains('hidden'))")
-                _log(f"[0/5] Intro check: vis={intro_vis}, ssTheme={ss_theme_ok}, closed={intro_closed}")
-                if not (ss_theme_ok and intro_closed):
-                    result.update(code=19, msg=f"Intro interaction failed: ssTheme={ss_theme_ok}, closed={intro_closed}")
+                _log(f"[0/5] Intro check: vis={intro_vis}, styleCheck={style_ok}, closed={intro_closed}")
+                if not (style_ok and intro_closed):
+                    result.update(code=19, msg=f"Intro interaction failed: styleCheck={style_ok}, closed={intro_closed}")
                     return
 
                 # 1. 验证 3D 下点击陪伴模式真缩放
@@ -508,6 +515,25 @@ def run_ui_smoke_test() -> int:
                 _log(f"[2/5] TopMost check: on={top_on}, off={top_off}")
                 if not (top_on and top_off):
                     result.update(code=14, msg=f"TopMost toggle failed: on={top_on}, off={top_off}")
+                    return
+
+                if not ENABLE_SPRITE_STACK:
+                    switch_hidden = win.evaluate_js("Boolean(document.getElementById('btn-switch-style')?.classList.contains('hidden'))")
+                    win.evaluate_js("document.getElementById('btn-horn').click()")
+                    win.evaluate_js("document.getElementById('btn-follow').click()")
+                    time.sleep(0.45)
+                    follow_on = win.evaluate_js("Boolean(window.__dioramaApp?.followCam)")
+                    win.evaluate_js("document.getElementById('btn-exit-follow').click()")
+                    time.sleep(0.45)
+                    follow_off = win.evaluate_js("Boolean(window.__dioramaApp && !window.__dioramaApp.followCam)")
+                    _log(f"[3/3] 3D-primary check: switchHidden={switch_hidden}, followOn={follow_on}, followOff={follow_off}")
+                    if not (switch_hidden and follow_on and follow_off):
+                        result.update(code=16, msg=f"3D-primary follow/hide check failed: switchHidden={switch_hidden}, followOn={follow_on}, followOff={follow_off}")
+                        return
+                    result.update(
+                        code=0,
+                        msg=f"[UI-SMOKE PASS] intro=ok 3D_compact={int(cw_ratio)}x{int(ch_ratio)} 3D_full={int(fw_ratio)} topMost=ok ss_hidden=ok follow=ok",
+                    )
                     return
 
                 # 3. 切换至 SS 版，等待 loaded 信号后再验证拖拽、二次点击及开场不重复弹出
@@ -593,7 +619,7 @@ def launch_desktop() -> None:
     store = SaveStore(get_default_save_dir())
     prefs = store.read_prefs()
 
-    style = "ss" if prefs.get("renderStyle") == "ss" else "3d"
+    style = "ss" if (ENABLE_SPRITE_STACK and prefs.get("renderStyle") == "ss") else "3d"
     compact = bool(prefs.get("compactMode", False))
     on_top = bool(prefs.get("alwaysOnTop", False))
 

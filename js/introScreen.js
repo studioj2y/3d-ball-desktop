@@ -4,7 +4,7 @@
  * - 展示 9 位旅人双画风明信片手账扇面、桌面陪伴小窗入口与「下次启动跳过」记忆开关
  */
 
-import { WISHES } from './constants.js';
+import { ENABLE_SPRITE_STACK, WISHES } from './constants.js';
 import { INTRO_ART_DATA } from './introArtData.js';
 import { TRAVELER_ART_DATA } from './travelerArtData.js';
 import { DesktopBridge } from './desktopBridge.js';
@@ -93,20 +93,21 @@ function _introEnsureDom() {
 
   const scene3d = INTRO_ART_DATA?.['3d'] || '';
   const sceneSs = INTRO_ART_DATA?.ss || '';
+  const dual = Boolean(ENABLE_SPRITE_STACK);
 
   overlay.innerHTML = `
-    <div id="intro-stage" class="intro-stage">
+    <div id="intro-stage" class="intro-stage ${dual ? '' : 'single-style'}">
       <img class="intro-hero-img intro-hero-3d" src="${scene3d}" alt="潮音电车箱 3D 绘本主视觉" draggable="false" />
-      <img class="intro-hero-img intro-hero-ss ${sceneSs ? '' : 'hidden'}" src="${sceneSs}" alt="潮音电车箱 像素切片主视觉" draggable="false" />
+      <img class="intro-hero-img intro-hero-ss ${dual && sceneSs ? '' : 'hidden'}" src="${sceneSs}" alt="潮音电车箱 像素切片主视觉" draggable="false" />
       <canvas id="intro-fx-canvas" class="intro-fx-canvas" aria-hidden="true"></canvas>
       <div class="intro-scrim" aria-hidden="true"></div>
 
-      <div class="intro-dual-tags" aria-hidden="true">
+      <div class="intro-dual-tags ${dual ? '' : 'hidden'}" aria-hidden="true">
         <span class="intro-style-badge tag-3d">🎨 3D 吉卜力绘本</span>
         <span class="intro-style-badge tag-ss">🧱 16-bit 像素切片</span>
       </div>
 
-      <div id="intro-prism-bar" class="intro-prism-bar" title="左右拖动对比 3D 绘本与像素切片画风">
+      <div id="intro-prism-bar" class="intro-prism-bar ${dual ? '' : 'hidden'}" title="左右拖动对比 3D 绘本与像素切片画风">
         <div class="intro-prism-glow"></div>
         <button type="button" id="intro-prism-handle" class="intro-prism-handle" aria-label="左右拖动对比双画风">↔</button>
       </div>
@@ -130,7 +131,9 @@ function _introEnsureDom() {
           </div>
         </div>
 
-        <p class="intro-tagline">在吉卜力水彩绘本与 16-bit 像素切片之间，搭一座听得见海浪与电车叮当声的桌面小岛。</p>
+        <p class="intro-tagline">${dual
+          ? '在吉卜力水彩绘本与 16-bit 像素切片之间，搭一座听得见海浪与电车叮当声的桌面小岛。'
+          : '在浮空玻璃瓶的碧海山丘间，搭一座听得见海浪与电车叮当声的 3D 微缩小岛。'}</p>
 
         <div class="intro-features">
           <div class="intro-feat-card">
@@ -141,17 +144,17 @@ function _introEnsureDom() {
             </div>
           </div>
           <div class="intro-feat-card">
-            <span class="feat-ico">✨</span>
+            <span class="feat-ico">${dual ? '✨' : '🚃'}</span>
             <div>
-              <strong>双画风无感穿梭</strong>
-              <span>3D 绘本 ↔ 像素切片同档实时切换不断档</span>
+              <strong>${dual ? '双画风无感穿梭' : '车头与隧道第一视角'}</strong>
+              <span>${dual ? '3D 绘本 ↔ 像素切片同档实时切换不断档' : '随复古电车穿山越海，自由低空漫游岛内风景'}</span>
             </div>
           </div>
           <div class="intro-feat-card">
             <span class="feat-ico">📮</span>
             <div>
-              <strong>九位旅人双画风明信片</strong>
-              <span>达成心愿同步收藏水彩与像素手账</span>
+              <strong>${dual ? '九位旅人双画风明信片' : '九位旅人绘本明信片'}</strong>
+              <span>${dual ? '达成心愿同步收藏水彩与像素手账' : '达成心愿收藏专属水彩手账与邮戳留影'}</span>
             </div>
           </div>
           <div class="intro-feat-card">
@@ -163,7 +166,7 @@ function _introEnsureDom() {
           </div>
         </div>
 
-        <div class="intro-style-section">
+        <div class="intro-style-section ${dual ? '' : 'hidden'}">
           <div class="intro-sec-label">选择启程画风 <span class="intro-sec-sub">进入后可随时无缝切换</span></div>
           <div class="intro-style-picker">
             <button type="button" id="intro-style-3d" class="intro-style-btn" data-style="3d">
@@ -190,7 +193,7 @@ function _introEnsureDom() {
             <input type="checkbox" id="intro-skip-checkbox" />
             <span>下次启动跳过开场</span>
           </label>
-          <span class="intro-hint">Enter / Space 启程 · 拖动右侧光幕对比双画风</span>
+          <span class="intro-hint">${dual ? 'Enter / Space 启程 · 拖动右侧光幕对比双画风' : 'Enter / Space 启程 · 拖海转球，拖岛建造'}</span>
         </div>
       </section>
 
@@ -509,8 +512,8 @@ function _introStartFx() {
       const px = p.x * w + Math.sin(p.swayPhase) * p.swayAmp;
       const py = p.y * h;
       const seamDist = Math.abs(px - splitX);
-      const seamBoost = seamDist < 48 ? (1 - seamDist / 48) * 0.24 : 0;
-      const isLeft3d = px < splitX;
+      const seamBoost = ENABLE_SPRITE_STACK && seamDist < 48 ? (1 - seamDist / 48) * 0.24 : 0;
+      const isLeft3d = !ENABLE_SPRITE_STACK || px < splitX;
       const breath = 0.68 + 0.32 * Math.sin(p.phase);
 
       if (p.layer === 0) {
@@ -583,7 +586,7 @@ function _introStopFx() {
 function _introCommitEnter(compactMode) {
   const overlay = document.getElementById('intro-overlay');
   if (!overlay || overlay.classList.contains('hidden')) return;
-  const chosenStyle = _introRuntime.selectedStyle === 'ss' ? 'ss' : '3d';
+  const chosenStyle = ENABLE_SPRITE_STACK && _introRuntime.selectedStyle === 'ss' ? 'ss' : '3d';
   const onEnter = _introRuntime.opts?.onEnter;
   _introMarkSessionSeen();
 
@@ -628,6 +631,24 @@ function _introBindEvents(overlay) {
   skipChk?.addEventListener('change', () => {
     _introWriteSkipPref(skipChk.checked);
   });
+
+  if (!ENABLE_SPRITE_STACK) {
+    if (!_introRuntime.boundKeyHandler) {
+      _introRuntime.boundKeyHandler = e => {
+        if (!isIntroScreenOpen()) return;
+        if (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(document.activeElement?.tagName) && e.key === ' ') {
+          if (document.activeElement?.type === 'checkbox') return;
+        }
+        if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          _introCommitEnter(false);
+        }
+      };
+      window.addEventListener('keydown', _introRuntime.boundKeyHandler, true);
+    }
+    return;
+  }
 
   const updateFromPointer = e => {
     const rect = stage.getBoundingClientRect();
@@ -716,7 +737,7 @@ export function openIntroScreen(optsOverride = null) {
   if (_introRuntime.leaveTimer) clearTimeout(_introRuntime.leaveTimer);
   if (_introRuntime.revealTimer) clearTimeout(_introRuntime.revealTimer);
 
-  const curStyle = _introRuntime.opts?.currentStyle === 'ss' ? 'ss' : '3d';
+  const curStyle = ENABLE_SPRITE_STACK && _introRuntime.opts?.currentStyle === 'ss' ? 'ss' : '3d';
   _introSyncTheme(curStyle);
   _introUpdateSummaryUi();
 
@@ -727,12 +748,16 @@ export function openIntroScreen(optsOverride = null) {
   overlay.setAttribute('aria-hidden', 'false');
   _introRuntime.isOpen = true;
 
-  // 开场由左侧轻扫展露右半区双画风对比光幕
-  _introApplySplit(18, true);
-  const restSplit = curStyle === 'ss' ? 36 : 62;
-  _introRuntime.revealTimer = setTimeout(() => {
-    if (isIntroScreenOpen()) _introApplySplit(restSplit, false);
-  }, 80);
+  if (ENABLE_SPRITE_STACK) {
+    // 开场由左侧轻扫展露右半区双画风对比光幕
+    _introApplySplit(18, true);
+    const restSplit = curStyle === 'ss' ? 36 : 62;
+    _introRuntime.revealTimer = setTimeout(() => {
+      if (isIntroScreenOpen()) _introApplySplit(restSplit, false);
+    }, 80);
+  } else {
+    _introApplySplit(100, true);
+  }
 
   _introStartFx();
 }

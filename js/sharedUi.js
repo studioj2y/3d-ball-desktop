@@ -1,4 +1,4 @@
-import { WISHES } from './constants.js';
+import { ENABLE_SPRITE_STACK, WISHES } from './constants.js';
 import {
   getTravelerMeta,
   getTravelerAvatarUrl,
@@ -93,7 +93,7 @@ export function renderWishListContent(wishTab, opts) {
         </div>
         <div class="wish-row-actions">
           ${w.completed ? '<span class="done-tag">✔ 已达成</span>' : (w.ready ? '<span class="chap-tag">可寄出!</span>' : '')}
-          ${unlockedCard ? '<button class="chip-btn btn-open-card" title="欣赏双画风明信片">🖼️ 明信片</button>' : ''}
+          ${unlockedCard ? `<button class="chip-btn btn-open-card" title="${ENABLE_SPRITE_STACK ? '欣赏双画风明信片' : '欣赏绘本明信片'}">🖼️ 明信片</button>` : ''}
           <button class="chip-btn btn-locate-wish">定位</button>
         </div>
       `;
@@ -123,18 +123,24 @@ export function renderPostcardsCollection(cardWrap, opts) {
     for (const wid of state.unlockedTravelerCards) unlockedSet.add(wid);
   }
 
+  const activeGalleryStyle = ENABLE_SPRITE_STACK && galleryStyle === 'ss' ? 'ss' : '3d';
+
   // 1. 旅人绘本明信片收藏册区域
   const header = document.createElement('div');
   header.className = 'collection-head-row';
   header.innerHTML = `
     <div>
-      <strong>📮 旅人双画风明信片收藏（${unlockedSet.size} / ${WISHES.length}）</strong>
-      <div class="collection-sub">任一模式达成心愿即同时解锁 3D 绘本版 & 像素切片版双画风明信片</div>
+      <strong>📮 ${ENABLE_SPRITE_STACK ? '旅人双画风明信片收藏' : '旅人绘本明信片收藏'}（${unlockedSet.size} / ${WISHES.length}）</strong>
+      <div class="collection-sub">${ENABLE_SPRITE_STACK
+        ? '任一模式达成心愿即同时解锁 3D 绘本版 & 像素切片版双画风明信片'
+        : '达成旅人心愿即可解锁专属 3D 绘本纪念明信片'}</div>
     </div>
-    <div class="style-toggle-pills">
-      <button class="chip-btn ${galleryStyle === '3d' ? 'active' : ''}" data-gstyle="3d">🎨 3D 绘本画风</button>
-      <button class="chip-btn ${galleryStyle === 'ss' ? 'active' : ''}" data-gstyle="ss">🧱 像素切片画风</button>
-    </div>
+    ${ENABLE_SPRITE_STACK ? `
+      <div class="style-toggle-pills">
+        <button class="chip-btn ${activeGalleryStyle === '3d' ? 'active' : ''}" data-gstyle="3d">🎨 3D 绘本画风</button>
+        <button class="chip-btn ${activeGalleryStyle === 'ss' ? 'active' : ''}" data-gstyle="ss">🧱 像素切片画风</button>
+      </div>
+    ` : ''}
   `;
   header.querySelectorAll('button[data-gstyle]').forEach(btn => {
     btn.addEventListener('click', () => onChangeGalleryStyle(btn.dataset.gstyle));
@@ -146,31 +152,31 @@ export function renderPostcardsCollection(cardWrap, opts) {
   for (const w of WISHES) {
     const unlocked = unlockedSet.has(w.id);
     const meta = getTravelerMeta(w.id);
-    const avUrl = getTravelerAvatarUrl(w.id, galleryStyle);
+    const avUrl = getTravelerAvatarUrl(w.id, activeGalleryStyle);
     const item = document.createElement('div');
     item.className = 'traveler-collect-card' + (unlocked ? ' unlocked' : ' locked');
 
     if (unlocked) {
-      const cardUrl = getTravelerPostcardUrl(w.id, galleryStyle);
+      const cardUrl = getTravelerPostcardUrl(w.id, activeGalleryStyle);
       item.innerHTML = `
         <img class="collect-thumb" src="${cardUrl}" alt="${meta.cardTitle}" />
         <div class="collect-card-foot">
-          <img class="collect-av ${galleryStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
+          <img class="collect-av ${activeGalleryStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
           <div class="collect-meta-text">
             <strong>${meta.cardTitle}</strong>
-            <span>${w.traveler} · 点击放大/切换画风</span>
+            <span>${w.traveler} · ${ENABLE_SPRITE_STACK ? '点击放大/切换画风' : '点击放大欣赏 / 下载保存'}</span>
           </div>
         </div>
       `;
       const thumbEl = item.querySelector('.collect-thumb');
-      renderTravelerPostcardAsync(w.id, galleryStyle).then(renderedUrl => {
+      renderTravelerPostcardAsync(w.id, activeGalleryStyle).then(renderedUrl => {
         if (thumbEl && thumbEl.isConnected) thumbEl.src = renderedUrl;
       }).catch(() => {});
-      item.addEventListener('click', () => onOpenCard(w.id, galleryStyle));
+      item.addEventListener('click', () => onOpenCard(w.id, activeGalleryStyle));
     } else {
       item.innerHTML = `
         <div class="collect-locked-art">
-          <img class="collect-locked-av ${galleryStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
+          <img class="collect-locked-av ${activeGalleryStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
           <span class="collect-lock-badge">🔒 待寄出心愿</span>
         </div>
         <div class="collect-card-foot">
@@ -220,9 +226,10 @@ export function renderPostcardsCollection(cardWrap, opts) {
 export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
   const modal = document.getElementById('modal-traveler-card');
   if (!modal) return;
-  let activeStyle = initialStyle === 'ss' ? 'ss' : '3d';
+  let activeStyle = ENABLE_SPRITE_STACK && initialStyle === 'ss' ? 'ss' : '3d';
   let renderToken = 0;
   const meta = getTravelerMeta(wishId);
+  modal.querySelector('.tc-style-bar')?.classList.toggle('hidden', !ENABLE_SPRITE_STACK);
 
   const imgEl = document.getElementById('tc-card-img');
   const avEl = document.getElementById('tc-avatar-img');

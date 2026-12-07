@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from '../vendor/OrbitControls.js';
 import {
+  ENABLE_SPRITE_STACK,
   GRID_SIZE,
   TILE_SIZE,
   LEVEL_H,
@@ -268,7 +269,7 @@ class DioramaApp {
         this.audio.unlock();
         this.audio.playStationChime();
         if (compact) this.applyCompactMode(true, true);
-        if (style !== '3d') {
+        if (ENABLE_SPRITE_STACK && style !== '3d') {
           this.switchToRenderStyle(style);
           return;
         }
@@ -664,6 +665,7 @@ class DioramaApp {
   }
 
   async switchToRenderStyle(targetStyle) {
+    if (!ENABLE_SPRITE_STACK) return;
     if (this._isSwitchingStyle) return;
     this._isSwitchingStyle = true;
     this._stopped = true;
@@ -760,9 +762,11 @@ class DioramaApp {
     document.getElementById('btn-undo').addEventListener('click', () => this.performUndo());
     document.getElementById('btn-redo').addEventListener('click', () => this.performRedo());
 
-    // 无缝切换至像素切片版
-    document.getElementById('btn-switch-style').addEventListener('click', () => this.switchToRenderStyle('ss'));
-    document.getElementById('btn-compact-style').addEventListener('click', () => this.switchToRenderStyle('ss'));
+    // 像素切片版切换入口（由 ENABLE_SPRITE_STACK 控制显隐）
+    document.getElementById('btn-switch-style')?.classList.toggle('hidden', !ENABLE_SPRITE_STACK);
+    document.getElementById('btn-compact-style')?.classList.toggle('hidden', !ENABLE_SPRITE_STACK);
+    document.getElementById('btn-switch-style')?.addEventListener('click', () => this.switchToRenderStyle('ss'));
+    document.getElementById('btn-compact-style')?.addEventListener('click', () => this.switchToRenderStyle('ss'));
 
     // 陪伴小窗 & 置顶独立开关
     document.getElementById('btn-compact-mode').addEventListener('click', () => {
@@ -2007,13 +2011,18 @@ class DioramaApp {
       this.trainSys.setAllTrainsSkin(this.currentSkin);
       this.refreshSkinSelect();
       const skinInfo = TRAIN_SKIN_MAP[cur.rewardSkin];
-      this.showToast('🎁', `解锁新车涂装「${skinInfo?.name || cur.rewardSkin}」，并已收入双画风明信片册！`);
+      const cardHint = ENABLE_SPRITE_STACK ? '，并已收入双画风明信片册！' : '，并已收入明信片册！';
+      this.showToast('🎁', `解锁新车涂装「${skinInfo?.name || cur.rewardSkin}」${cardHint}`);
     } else if (cur.rewardSlot && cur.rewardSlot > this.state.maxTrainSlots) {
       this.state.maxTrainSlots = cur.rewardSlot;
       document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
-      this.showToast('🚊', `已解锁第 ${cur.rewardSlot} 列电车位，并收录${cur.traveler}双画风明信片！`);
+      const slotHint = ENABLE_SPRITE_STACK ? `双画风明信片` : `明信片`;
+      this.showToast('🚊', `已解锁第 ${cur.rewardSlot} 列电车位，并收录${cur.traveler}${slotHint}！`);
     } else {
-      this.showToast('📮', `已收到${cur.traveler}的纪念明信片（3D & 像素切片双画风已同步解锁）！`);
+      const cardMsg = ENABLE_SPRITE_STACK
+        ? `已收到${cur.traveler}的纪念明信片（3D & 像素切片双画风已同步解锁）！`
+        : `已收到${cur.traveler}的纪念明信片！`;
+      this.showToast('📮', cardMsg);
     }
     this.audio.playDiscoveryChime();
     this.syncDiscoveryAndWishes(true);
