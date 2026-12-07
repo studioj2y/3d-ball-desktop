@@ -885,6 +885,7 @@ export class SpriteStackRenderer {
 
   pickGridAtScreen(clientX, clientY, state, options) {
     const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
     const view = this.computeView(rect.width, rect.height, options, 1, 0);
@@ -1191,6 +1192,7 @@ export class SpriteStackRenderer {
   renderFrame(time, dt, state, trains, options) {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
+    if (w <= 0 || h <= 0) return;
     const dpr = Math.min(window.devicePixelRatio || 1, Number(options.dprCap) || 1.5);
 
     if (this.canvas.width !== Math.round(w * dpr) || this.canvas.height !== Math.round(h * dpr)) {

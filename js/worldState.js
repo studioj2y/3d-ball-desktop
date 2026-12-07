@@ -290,7 +290,7 @@ export class WorldState {
     }
 
     if (name === 'bottle') {
-      // 「瓶中浮空站台」：圆形岛屿 + 穿球东西贯通天际铁道（跨海栈桥、樱花道口、穿山隧道、双站台）
+      // 「瓶中浮空站台」：基础海滨小岛 + 海滨短轨与东西天际球门，保留海湾与山丘地形待玩家亲手连线点亮心愿
       for (let z = 2; z <= 10; z++) {
         for (let x = 2; x <= 11; x++) {
           if (!isInsideBottle(x, z)) continue;
@@ -300,71 +300,42 @@ export class WorldState {
           }
         }
       }
-      // 南侧挖出内海湾，让 (5,8)-(6,8)-(7,8) 铁轨跨海成栈桥，并在南缘留云瀑缺口
+      // 南侧保留碧海内湾，方便后续架设海上栈桥与太鼓水桥
       for (const [sx, sz] of [[5, 8], [6, 8], [7, 8], [5, 9], [6, 9], [7, 9], [6, 10], [5, 10], [7, 10]]) {
         this.getTile(sx, sz).level = 0;
       }
-      // 西南海角灯塔礁石岛
+      // 西南海角灯塔礁石岛（空地预留给灯塔）
       this.getTile(1, 8).level = 1;
       this.getTile(2, 8).level = 1;
 
-      // 东北角樱花山丘（铁轨在 z=3, x=8..10 穿过变为红砖拱门隧道）
+      // 东北角樱花山丘（预留穿山红砖隧道与高坡神社地形）
       for (const [hx, hz] of [[8, 3], [9, 3], [10, 3], [7, 2], [8, 2], [9, 2], [10, 2], [7, 3]]) {
         this.getTile(hx, hz).level = 2;
       }
       this.getTile(9, 2).level = 3;
 
-      // 贯通西入口 (0,6) -> 东出口 (13,6) 的天际轨道
-      const route = [
-        [0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [4, 7], [4, 8],
-        [5, 8], [6, 8], [7, 8], [8, 8], [8, 7], [8, 6], [8, 5],
-        [8, 4], [8, 3], [9, 3], [10, 3], [10, 4], [10, 5], [10, 6],
-        [11, 6], [12, 6], [13, 6],
-      ];
-      for (let i = 0; i < route.length - 1; i++) {
-        this.connectTrack(route[i][0], route[i][1], route[i + 1][0], route[i + 1][1]);
+      // 岛内海滨基础短线 (x=2..10, z=6)，与东西球门 (0,6)/(13,6) 保持一格海面留白等待玩家接通
+      for (let gx = 2; gx < 10; gx++) {
+        this.connectTrack(gx, 6, gx + 1, 6);
       }
-      this.getTile(0, 6).trackMask |= DIR_W;
-      this.getTile(13, 6).trackMask |= DIR_E;
+      this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask = DIR_W | DIR_E;
+      this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask = DIR_W | DIR_E;
 
-      // 石板散步小路：跨海朱红太鼓桥 -> 樱花道口 -> 商店街 -> 山顶神社石阶
-      const roads = [
-        [1, 7], [2, 7], [3, 7], [3, 6],
-        [5, 6], [5, 7], [6, 6], [7, 6],
-        [7, 4], [6, 4], [5, 4], [4, 4],
-        [7, 3], [8, 2],
-      ];
-      for (const [rx, rz] of roads) {
+      // 车站后方一段石板散步小路（不穿铁轨，等待玩家延伸成道口）
+      for (const [rx, rz] of [[4, 4], [5, 4], [6, 4]]) {
         this.getTile(rx, rz).road = true;
       }
 
-      // 海滨停靠站台与东站台
-      this.getTile(3, 5).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
-      this.getTile(11, 5).building = { type: 'station', color: 'slate', floors: 1, variant: 1 };
+      // 1 座初始木造小车站与 1 栋隔开距离的素雅町屋
+      this.getTile(4, 5).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
+      this.getTile(8, 5).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
 
-      // 町屋商店街
-      this.getTile(5, 5).building = { type: 'house', color: 'slate', floors: 2, variant: 0 };
-      this.getTile(6, 5).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
-      this.getTile(6, 7).building = { type: 'house', color: 'wood', floors: 2, variant: 2 };
-      this.getTile(7, 5).building = { type: 'house', color: 'matcha', floors: 1, variant: 0 };
-
-      // 海景温泉、山顶鸟居与海角灯塔
-      this.getTile(9, 6).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
-      this.getTile(9, 2).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
-      this.getTile(1, 8).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
-
-      // 自然植被
+      // 少量点缀植被（未提前凑齐图鉴或四季心愿）
       const bottleFlora = [
-        [2, 5, 'sakura'],
-        [4, 3, 'sakura'],
-        [6, 3, 'maple'],
+        [3, 5, 'sakura'],
         [9, 4, 'sakura'],
         [10, 7, 'pine'],
-        [5, 7, 'flowers'],
-        [9, 7, 'sakura'],
-        [11, 4, 'pine'],
-        [8, 2, 'sakura'],
-        [3, 8, 'flowers'],
+        [4, 7, 'flowers'],
       ];
       for (const [fx, fz, ftype] of bottleFlora) {
         if (!this.getTile(fx, fz).building && !this.getTile(fx, fz).trackMask) {

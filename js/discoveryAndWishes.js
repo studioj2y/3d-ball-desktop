@@ -15,6 +15,8 @@ import {
   isTaikoBridge,
   detectClosedLoop,
   detectPortalRoute,
+  PORTAL_WEST,
+  PORTAL_EAST,
 } from './railGraph.js';
 
 /**
@@ -46,9 +48,10 @@ export function inspectWorldMetrics(state, activeTrainCount = 1) {
   for (let z = 0; z < state.size; z++) {
     for (let x = 0; x < state.size; x++) {
       const t = state.getTile(x, z);
+      const isPortalStub = (x === PORTAL_WEST.gx && z === PORTAL_WEST.gz) || (x === PORTAL_EAST.gx && z === PORTAL_EAST.gz);
       if (t.level >= 1) landCount++;
       if (t.trackMask > 0) trackCount++;
-      if (isSeaBridge(t)) seaBridgeCount++;
+      if (!isPortalStub && isSeaBridge(t)) seaBridgeCount++;
       if (isTunnelTile(t)) tunnelCount++;
       if (isCrossingTile(t)) crossingCount++;
       if (isSwitchTile(t)) switchCount++;

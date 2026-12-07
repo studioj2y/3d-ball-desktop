@@ -282,6 +282,19 @@ class DioramaApp {
       document.getElementById('btn-open-save-dir')?.classList.toggle('hidden', !isDesktop);
       document.getElementById('btn-always-on-top')?.classList.toggle('hidden', !isDesktop);
       document.getElementById('btn-compact-top')?.classList.toggle('hidden', !isDesktop);
+      const compactBtn = document.getElementById('btn-compact-mode');
+      if (compactBtn) {
+        compactBtn.textContent = isDesktop ? '🪟' : '🫧';
+        compactBtn.title = isDesktop ? '全分辨率 / 陪伴小窗切换 (C)' : '沉浸模式 / 标准视图切换 (C)';
+      }
+      const expandBtn = document.getElementById('btn-compact-expand');
+      if (expandBtn) {
+        expandBtn.title = isDesktop ? '展开全分辨率模式 (C)' : '退出沉浸模式，恢复工具栏 (C)';
+      }
+      const shortcutSpan = document.getElementById('txt-compact-shortcut');
+      if (shortcutSpan) {
+        shortcutSpan.textContent = isDesktop ? '陪伴小窗' : '沉浸模式';
+      }
     };
     DesktopBridge.onReady(info => {
       if (info?.isDesktop) syncDesktopOnlyButtons(true);
@@ -756,8 +769,11 @@ class DioramaApp {
       const next = !this.state.prefs.compactMode;
       this.applyCompactMode(next, true);
       this.scheduleAutoSave();
-      const onMsg = DesktopBridge.isDesktop ? '已切换至桌面陪伴小窗模式' : '已切换至精简陪伴视图（双击画布可恢复）';
-      this.showToast('🪟', next ? onMsg : '已恢复全分辨率视图');
+      const onMsg = DesktopBridge.isDesktop
+        ? '已切换至桌面陪伴小窗模式'
+        : '已进入沉浸模式（双击画布或按 C 恢复工具栏）';
+      const offMsg = DesktopBridge.isDesktop ? '已恢复全分辨率视图' : '已退出沉浸模式';
+      this.showToast(DesktopBridge.isDesktop ? '🪟' : '🫧', next ? onMsg : offMsg);
     });
     document.getElementById('btn-compact-expand').addEventListener('click', () => {
       this.applyCompactMode(false, true);

@@ -155,10 +155,10 @@ function _introEnsureDom() {
             </div>
           </div>
           <div class="intro-feat-card">
-            <span class="feat-ico">🪟</span>
+            <span id="intro-feat-compact-ico" class="feat-ico">🫧</span>
             <div>
-              <strong>桌面陪伴 · 自动四季</strong>
-              <span>置顶小窗常伴桌角，按住空格安心赏景</span>
+              <strong id="intro-feat-compact-title">沉浸赏景 · 自动四季</strong>
+              <span id="intro-feat-compact-desc">一键收纳工具栏沉浸听海，按住空格安心赏景</span>
             </div>
           </div>
         </div>
@@ -182,7 +182,7 @@ function _introEnsureDom() {
             <span id="intro-enter-label">🚂 启程进入潮音箱庭</span>
             <span id="intro-progress-pill" class="intro-progress-pill hidden"></span>
           </button>
-          <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="直接以桌面置顶小窗样式陪伴">🪟 陪伴小窗进入</button>
+          <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="隐藏工具栏，以纯净沉浸视图听海赏景">🫧 沉浸模式进入</button>
         </div>
 
         <div class="intro-footer">
@@ -206,8 +206,34 @@ function _introEnsureDom() {
   `;
 
   overlay.dataset.built = '1';
+  _introSyncPlatformCopy(Boolean(DesktopBridge.isDesktop || DesktopBridge._getApi()));
+  DesktopBridge.onReady?.(info => _introSyncPlatformCopy(Boolean(info?.isDesktop)));
   _introBindEvents(overlay);
   return overlay;
+}
+
+function _introSyncPlatformCopy(isDesktop) {
+  const ico = document.getElementById('intro-feat-compact-ico');
+  const title = document.getElementById('intro-feat-compact-title');
+  const desc = document.getElementById('intro-feat-compact-desc');
+  const btn = document.getElementById('btn-intro-compact');
+  if (isDesktop) {
+    if (ico) ico.textContent = '🪟';
+    if (title) title.textContent = '桌面陪伴 · 自动四季';
+    if (desc) desc.textContent = '置顶小窗常伴桌角，按住空格安心赏景';
+    if (btn) {
+      btn.textContent = '🪟 陪伴小窗进入';
+      btn.title = '直接以桌面置顶小窗样式陪伴';
+    }
+  } else {
+    if (ico) ico.textContent = '🫧';
+    if (title) title.textContent = '沉浸赏景 · 自动四季';
+    if (desc) desc.textContent = '一键收纳工具栏沉浸听海，按住空格安心赏景';
+    if (btn) {
+      btn.textContent = '🫧 沉浸模式进入';
+      btn.title = '隐藏工具栏，以纯净沉浸视图听海赏景';
+    }
+  }
 }
 
 function _introApplySplit(pct, immediate = false) {
