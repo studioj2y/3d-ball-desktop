@@ -132,6 +132,17 @@ class DioramaApp {
     this._lastHeardChecklistOk = new Map();
     this._lastTravelerSig = '';
     this._justUnlockedTimers = new Map();
+    this._lastSyncWorldBubbles = 0;
+    this.onboarding = {
+      active: false,
+      step: 'idle',
+      buildCount: 0,
+      droppedOnce: false,
+      replayMode: false,
+      ignoreReadyFinish: false,
+      camTweened: false,
+      promptedClick: false,
+    };
 
     this.guideHintsGroup = null;
     this.guideRingGeo = null;
@@ -343,6 +354,14 @@ class DioramaApp {
           this.switchToRenderStyle(style);
           return;
         }
+        if (
+          !compact &&
+          !this.state.prefs.onboardingDone &&
+          this.state.completedWishes.length === 0 &&
+          this.state.totalTrips === 0
+        ) {
+          this.startOnboarding(false);
+        }
         this.scheduleAutoSave();
       },
     };
@@ -453,6 +472,9 @@ class DioramaApp {
       this.state.heardWishes.size > 0 ||
       Boolean(this.state.prefs.onboardingDone) ||
       Boolean(opts?.instantTravelers);
+    if (this.onboarding?.active && hasProgress) {
+      this.finishOnboarding(false);
+    }
     this.syncDiscoveryAndWishes(true, {
       instantTravelers: hasProgress,
       resetTravelers: true,
@@ -810,16 +832,27 @@ class DioramaApp {
   }
 
   dropTool() {
+    const wasHoldingTool = this.currentTool !== 'interact';
     this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
     this.clearGuideHints?.();
-    if (this.currentTool !== 'interact') {
+    if (wasHoldingTool) {
       this.selectTool('interact');
     } else {
       document.body.classList.remove('tool-held');
       document.getElementById('btn-drop-tool')?.classList.add('hidden');
       this.refreshInteractControls();
+    }
+    if (wasHoldingTool && this.onboarding?.active) {
+      this.onboarding.droppedOnce = true;
+      if (this.onboarding.step === 'build_hints') {
+        if (this.onboarding.buildCount >= 3) {
+          this.finishOnboarding();
+        } else {
+          this._setOnboardingToast('🚃 放下后可以点电车互动！再选工具铺几段铁轨即可完成引导');
+        }
+      }
     }
   }
 
@@ -1164,6 +1197,15 @@ class DioramaApp {
       this.scheduleAutoSave();
       this.showToast('🧩', this.state.prefs.freeBuild ? '已开启自由建造：全部工具立即可用' : '已关闭自由建造：保留已解锁工具');
     });
+    document.getElementById('btn-onboarding-skip')?.addEventListener('click', () => {
+      this.finishOnboarding();
+    });
+    document.getElementById('btn-replay-onboarding')?.addEventListener('click', () => {
+      this.closeAllPopovers();
+      this.state.prefs.onboardingDone = false;
+      this.startOnboarding(true);
+      this.scheduleAutoSave();
+    });
 
     // 铁道控制器
     const speedSlider = document.getElementById('train-speed');
@@ -1270,7 +1312,7 @@ class DioramaApp {
       this.openAlbumModal('discoveries');
     });
     document.getElementById('btn-traveler-close')?.addEventListener('click', () => {
-      document.getElementById('modal-traveler')?.classList.add('hidden');
+      this.closeTravelerModal();
     });
     document.getElementById('btn-traveler-claim')?.addEventListener('click', () => {
       if (this.activeTravelerWishId) {
@@ -1412,12 +1454,22 @@ class DioramaApp {
     // 关闭所有弹窗
     document.querySelectorAll('.modal-close').forEach(btn => {
       btn.addEventListener('click', () => {
-        document.getElementById(btn.dataset.close)?.classList.add('hidden');
+        if (btn.dataset.close === 'modal-traveler') {
+          this.closeTravelerModal();
+        } else {
+          document.getElementById(btn.dataset.close)?.classList.add('hidden');
+        }
       });
     });
     document.querySelectorAll('.modal-backdrop').forEach(backdrop => {
       backdrop.addEventListener('click', e => {
-        if (e.target === backdrop) backdrop.classList.add('hidden');
+        if (e.target === backdrop) {
+          if (backdrop.id === 'modal-traveler') {
+            this.closeTravelerModal();
+          } else {
+            backdrop.classList.add('hidden');
+          }
+        }
       });
     });
 
@@ -1481,7 +1533,7 @@ class DioramaApp {
         }
         const trvModal = document.getElementById('modal-traveler');
         if (trvModal && !trvModal.classList.contains('hidden')) {
-          trvModal.classList.add('hidden');
+          this.closeTravelerModal();
           return;
         }
         this.closeAllPopovers();
@@ -2004,6 +2056,9 @@ class DioramaApp {
       this.trainSys.revalidateAllTrains(this.state);
       this.trainSys.rebuildCritters(this.state);
       this.syncDiscoveryAndWishes(false);
+      if (this.onboarding?.active && mode !== 'erase' && this.currentTool !== 'erase') {
+        this.advanceOnboardingOnBuild(gx, gz);
+      }
       this.scheduleAutoSave();
     }
   }
@@ -2380,6 +2435,7 @@ class DioramaApp {
       this.travelerSys.syncFromState(this.state, wishStatuses, {
         instant: Boolean(opts?.instantTravelers),
         reset: Boolean(opts?.resetTravelers),
+        ...(typeof opts?.onboarding === 'boolean' ? { onboarding: opts.onboarding } : {}),
       });
     }
 
@@ -2410,6 +2466,7 @@ class DioramaApp {
       }
     }
     this._lastHeardChecklistOk = nextHeardSnap;
+    this._lastSyncWorldBubbles = bubbleIdx;
 
     if (this.guideHintTarget) {
       const targetWish = wishStatuses.find(w => w.id === this.guideHintTarget.wishId);
@@ -2421,6 +2478,13 @@ class DioramaApp {
 
     this.renderTravelerPill();
     this._lastTravelerSig = entries.map(e => `${e.wishId}:${e.phase}`).join('|');
+
+    if (this.onboarding?.active && !this.onboarding.ignoreReadyFinish) {
+      const nagiStatus = wishStatuses.find(w => w.id === 'wish_loop_bridge');
+      if (nagiStatus && !nagiStatus.completed && nagiStatus.ready) {
+        this.finishOnboarding();
+      }
+    }
 
     if (this.activeTravelerWishId) {
       const trvModal = document.getElementById('modal-traveler');
@@ -2549,7 +2613,7 @@ class DioramaApp {
           goBtn.textContent = '→ 去做';
           goBtn.addEventListener('click', e => {
             e.stopPropagation();
-            document.getElementById('modal-traveler')?.classList.add('hidden');
+            this.closeTravelerModal(true);
             this.focusWishGuide(item.guide, wish.id, idx);
           });
           li.appendChild(goBtn);
@@ -2584,6 +2648,226 @@ class DioramaApp {
     this.renderTravelerPill();
     this._renderTravelerModalContent(wishId);
     document.getElementById('modal-traveler')?.classList.remove('hidden');
+    if (this.onboarding?.active && wishId === 'wish_loop_bridge' && this.onboarding.step === 'arrival') {
+      this.onboarding.step = 'modal_open';
+      this._setOnboardingToast('💌 看看小凪的心愿，点「好的，我去准备」就开始铺铁轨吧');
+    }
+  }
+
+  _setOnboardingToast(text) {
+    const box = document.getElementById('onboarding-toast');
+    const txtEl = document.getElementById('onboarding-toast-text');
+    if (txtEl && typeof text === 'string' && txtEl.textContent !== text) {
+      txtEl.textContent = text;
+    }
+    if (box && box.classList.contains('hidden')) {
+      box.classList.remove('hidden');
+    }
+  }
+
+  _tweenCameraToTraveler(wishId, dist = 11.0, duration = 0.85) {
+    const entry = this.travelerSys?.logic?.getEntry?.(wishId);
+    let pos = null;
+    if (entry && entry.phase === 'arriving' && Number.isFinite(entry.toX)) {
+      pos = new THREE.Vector3(entry.toX, entry.toY, entry.toZ);
+    } else {
+      pos = this.travelerSys?.getTravelerWorldPos?.(wishId);
+    }
+    if (!pos) return false;
+    const offsetDir = this.camera.position.clone().sub(this.controls.target);
+    if (offsetDir.lengthSq() < 1e-4) {
+      offsetDir.set(-19.2, 10.2, 26.8);
+    }
+    offsetDir.normalize();
+    const target = new THREE.Vector3(pos.x, pos.y + 0.15, pos.z);
+    const toCamPos = target.clone().addScaledVector(offsetDir, dist);
+    toCamPos.y = Math.max(pos.y + 2.4, toCamPos.y);
+    this.startCameraTween(toCamPos, target, duration);
+    return true;
+  }
+
+  startOnboarding(replayMode = false) {
+    if (this.followCam) this.toggleFollowCam(false);
+    if (this.roamMode) this.toggleRoamMode(false);
+    this.closeAllPopovers();
+    document.getElementById('modal-traveler')?.classList.add('hidden');
+    this.activeTravelerWishId = null;
+    if (!this.lastScanResult) {
+      this.syncDiscoveryAndWishes(true);
+    }
+
+    const nagiId = 'wish_loop_bridge';
+    const nagiDone = this.state.completedWishes.includes(nagiId);
+    const wishStatuses = this.lastScanResult?.wishStatuses || [];
+    const nagiStatus = wishStatuses.find(w => w.id === nagiId);
+    let nagiEntry = this.travelerSys?.logic?.getEntry?.(nagiId) || null;
+    const nagiAlreadyReady = Boolean(nagiEntry?.phase === 'ready' || (!nagiDone && nagiStatus?.ready));
+
+    document.body.classList.add('onboarding');
+
+    if (replayMode && (nagiDone || nagiAlreadyReady)) {
+      this.onboarding = {
+        active: true,
+        step: 'build_hints',
+        buildCount: 0,
+        droppedOnce: false,
+        replayMode: true,
+        ignoreReadyFinish: true,
+        camTweened: true,
+        promptedClick: true,
+      };
+      this.selectTool('track', { toggleSame: false });
+      this._setOnboardingToast('🛤️ 拖动就能铺铁轨，拖进海里会变成栈桥（按 Esc 或再点工具放下）');
+      return;
+    }
+
+    // Reset onboarding before dropTool so clearing any held tool on entry does not count as droppedOnce
+    this.onboarding = {
+      active: false,
+      step: 'idle',
+      buildCount: 0,
+      droppedOnce: false,
+      replayMode: false,
+      ignoreReadyFinish: false,
+      camTweened: false,
+      promptedClick: false,
+    };
+    if (this.currentTool !== 'interact') {
+      this.dropTool();
+    }
+
+    if (this.travelerSys) {
+      this.travelerSys.syncFromState(this.state, wishStatuses, {
+        instant: false,
+        onboarding: true,
+      });
+      nagiEntry = this.travelerSys.logic.getEntry(nagiId);
+    }
+
+    this.onboarding = {
+      active: true,
+      step: 'arrival',
+      buildCount: 0,
+      droppedOnce: false,
+      replayMode: Boolean(replayMode),
+      ignoreReadyFinish: false,
+      camTweened: false,
+      promptedClick: false,
+    };
+
+    if (nagiEntry && (nagiEntry.phase === 'waiting' || nagiEntry.phase === 'heard' || nagiEntry.phase === 'arriving')) {
+      this.onboarding.camTweened = this._tweenCameraToTraveler(nagiId, 11.0, 0.8);
+      this._setOnboardingToast('🚃 小凪坐电车来了，点一下她吧');
+      if (nagiEntry.phase !== 'arriving') {
+        this.onboarding.promptedClick = true;
+        this.showWorldBubble(nagiEntry.gx, nagiEntry.gz, '点一下她', 1);
+      }
+    } else {
+      this._setOnboardingToast('🚃 小凪坐电车来啦，马上进站下车…');
+    }
+  }
+
+  updateOnboarding() {
+    if (!this.onboarding?.active) return;
+    const nagiId = 'wish_loop_bridge';
+    const entry = this.travelerSys?.logic?.getEntry?.(nagiId);
+    if (!entry) {
+      if (!this.onboarding.ignoreReadyFinish && this.state.completedWishes.includes(nagiId)) {
+        this.finishOnboarding();
+      }
+      return;
+    }
+    if (!this.onboarding.ignoreReadyFinish && entry.phase === 'ready') {
+      this.finishOnboarding();
+      return;
+    }
+    if (this.onboarding.step !== 'arrival') return;
+
+    if (entry.phase === 'arriving' || entry.phase === 'waiting' || entry.phase === 'heard') {
+      if (!this.onboarding.camTweened) {
+        this.onboarding.camTweened = this._tweenCameraToTraveler(nagiId, 11.0, 0.9);
+      }
+      this._setOnboardingToast('🚃 小凪坐电车来了，点一下她吧');
+      if (entry.phase !== 'arriving' && !this.onboarding.promptedClick) {
+        this.onboarding.promptedClick = true;
+        this.showWorldBubble(entry.gx, entry.gz, '点一下她', 1);
+      }
+    }
+  }
+
+  closeTravelerModal(usedGoBtn = false) {
+    const modal = document.getElementById('modal-traveler');
+    const wasOpen = Boolean(modal && !modal.classList.contains('hidden'));
+    modal?.classList.add('hidden');
+    const wishId = this.activeTravelerWishId;
+    this.activeTravelerWishId = null;
+    if (!wasOpen) return;
+
+    if (this.onboarding?.active && wishId === 'wish_loop_bridge') {
+      if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
+      const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
+      const firstTodoIdx = wish?.checklist?.findIndex(item => !item.ok && item.guide) ?? -1;
+      if (firstTodoIdx === -1 && !this.onboarding.ignoreReadyFinish && wish?.ready) {
+        this.finishOnboarding();
+        return;
+      }
+      this.onboarding.step = 'build_hints';
+      if (!usedGoBtn) {
+        if (firstTodoIdx >= 0) {
+          this.focusWishGuide(wish.checklist[firstTodoIdx].guide, wish.id, firstTodoIdx);
+        } else {
+          this.selectTool('track', { toggleSame: false });
+        }
+      }
+      if (this.onboarding.buildCount === 0) {
+        this._setOnboardingToast('🛤️ 拖动就能铺铁轨，跟着亮起的光圈试试吧');
+      }
+    }
+  }
+
+  advanceOnboardingOnBuild(gx, gz) {
+    if (!this.onboarding?.active) return;
+    this.onboarding.step = 'build_hints';
+    this.onboarding.buildCount += 1;
+    const count = this.onboarding.buildCount;
+    const stackIdx = this._lastSyncWorldBubbles || 0;
+
+    if (count === 1) {
+      this.showWorldBubble(gx, gz, '拖动就能铺铁轨', stackIdx);
+      this._setOnboardingToast('🌊 试着把铁轨拖进海里，会变成栈桥');
+    } else if (count === 2) {
+      this.showWorldBubble(gx, gz, '试着把铁轨拖进海里，会变成栈桥', stackIdx);
+      this._setOnboardingToast('🖐️ 按 Esc 或再点一次工具就能放下，放下后可以点电车');
+    } else if (count === 3) {
+      this.showWorldBubble(gx, gz, '按 Esc 或再点一次工具就能放下，放下后可以点电车', stackIdx);
+      if (!this.onboarding.droppedOnce) {
+        this._setOnboardingToast('🖐️ 按 Esc 或再点一次工具就能放下，放下后可以点电车');
+      }
+    }
+
+    if (this.onboarding.buildCount >= 3 && this.onboarding.droppedOnce) {
+      this.finishOnboarding();
+    }
+  }
+
+  finishOnboarding(saveNow = true) {
+    const wasActive = Boolean(this.onboarding?.active);
+    this.onboarding.active = false;
+    this.onboarding.step = 'done';
+    document.body.classList.remove('onboarding');
+    document.getElementById('onboarding-toast')?.classList.add('hidden');
+    if (this.travelerSys?.logic) {
+      this.travelerSys.logic.onboardingMode = false;
+      const nagiEntry = this.travelerSys.logic.getEntry('wish_loop_bridge');
+      if (nagiEntry && nagiEntry.phase === 'due') {
+        nagiEntry.onboarding = false;
+      }
+    }
+    const needSave = !this.state.prefs.onboardingDone;
+    this.state.prefs.onboardingDone = true;
+    if (saveNow && (wasActive || needSave)) {
+      this.scheduleAutoSave();
+    }
   }
 
   renderTravelerPill() {
@@ -2665,6 +2949,9 @@ class DioramaApp {
     document.getElementById('modal-traveler')?.classList.add('hidden');
     this.activeTravelerWishId = null;
     this.clearGuideHints?.();
+    if (this.onboarding?.active && cur.id === 'wish_loop_bridge') {
+      this.finishOnboarding();
+    }
 
     this.travelerSys?.startLeaving(cur.id, this.state);
     const newlyUnlockedTools = syncUnlockedTools(this.state, { includeTiles: false });
@@ -3086,6 +3373,7 @@ class DioramaApp {
         onRailClack: spd => this.audio.playRailClack(spd),
         onCrossingBell: () => this.audio.playCrossingBell(),
         onStationStop: headPos => {
+          if (isIntroScreenOpen()) return;
           this.audio.playStationChime();
           this.state.totalTrips += 1;
           this.syncDiscoveryAndWishes(false);
@@ -3134,13 +3422,17 @@ class DioramaApp {
 
     if (this.travelerSys) {
       this.camera.updateMatrixWorld();
-      this.travelerSys.update(dt, this.elapsedTime, this.camera, this.state, {
-        hideBubbles: (this.followCam && this.followCabView) || isIntroScreenOpen(),
+      const introOpen = isIntroScreenOpen();
+      this.travelerSys.update(introOpen ? 0 : dt, this.elapsedTime, this.camera, this.state, {
+        hideBubbles: (this.followCam && this.followCabView) || introOpen,
       });
       const sig = this.travelerSys.logic.entries.map(e => `${e.wishId}:${e.phase}`).join('|');
       if (sig !== this._lastTravelerSig) {
         this._lastTravelerSig = sig;
         this.renderTravelerPill();
+      }
+      if (!introOpen && this.onboarding?.active) {
+        this.updateOnboarding();
       }
     }
 
