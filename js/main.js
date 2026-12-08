@@ -101,7 +101,9 @@ class DioramaApp {
     this._pendingHoverEvent = null;
     this._seaOrbitActive = false;
     this._skipNextPointerDown = false;
+    this._pendingTrainClick = null;
     this._openedTrainFromCanvas = false;
+    this._openedTrainTimer = 0;
 
     this.wishCollapsed = false;
     this.spaceInteractHeld = false;
@@ -651,8 +653,9 @@ class DioramaApp {
     }
   }
 
-  selectTool(toolId) {
-    if (toolId !== 'interact' && toolId === this.currentTool) {
+  selectTool(toolId, opts = {}) {
+    const toggleSame = opts?.toggleSame !== false;
+    if (toggleSame && toolId !== 'interact' && toolId === this.currentTool) {
       this.dropTool();
       return;
     }
@@ -792,6 +795,7 @@ class DioramaApp {
     }
     window.addEventListener('blur', () => {
       this._seaOrbitActive = false;
+      this._pendingTrainClick = null;
       this.isDrawing = false;
       this.refreshInteractControls();
       this.releaseSpaceInteract();
@@ -1367,8 +1371,8 @@ class DioramaApp {
     if (e.altKey) {
       if (hit && isInsideBottle(hit.gx, hit.gz)) {
         const sample = pickSampleFromTile(this.state.getTile(hit.gx, hit.gz));
-        if (sample) {
-          this.selectTool(sample.toolId);
+        if (sample && sample.toolId && sample.toolId !== 'interact') {
+          this.selectTool(sample.toolId, { toggleSame: false });
           if (sample.colorId) this.selectColor(sample.colorId);
           this.audio.playPickSample();
           this.showToast('🎨', `已吸取「${sample.label}」`);
@@ -1456,6 +1460,7 @@ class DioramaApp {
     this.camTween = null;
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
     this.pointerDownBtn = e.button;
+    this._pendingTrainClick = null;
 
     if (this._skipNextPointerDown) {
       this._skipNextPointerDown = false;
@@ -1466,7 +1471,7 @@ class DioramaApp {
     if (!this.isInteractEffective() && e.button === 0) {
       const trainHit = this.raycastTrainOnly(e);
       if (trainHit) {
-        this.handleToyInteraction(trainHit.userData, trainHit.point);
+        this._pendingTrainClick = trainHit;
         return;
       }
       const hit = this.raycastGrid(e);
@@ -1502,6 +1507,15 @@ class DioramaApp {
     }
     const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
 
+    if (this._pendingTrainClick) {
+      const trainHit = this._pendingTrainClick;
+      this._pendingTrainClick = null;
+      if (this.pointerDownBtn === 0 && moved < 5) {
+        this.handleToyInteraction(trainHit.userData, trainHit.point);
+      }
+      return;
+    }
+
     if (this.isDrawing) {
       this.isDrawing = false;
       this.lastPaintCell = null;
@@ -1535,7 +1549,11 @@ class DioramaApp {
       this.audio.playHorn(Boolean(tr?.skin?.isSteam));
       this.showToast('🚃', `${tr?.skin?.name || '小电车'}：呜——鸣笛出发！`);
       this._openedTrainFromCanvas = true;
-      setTimeout(() => { this._openedTrainFromCanvas = false; }, 200);
+      if (this._openedTrainTimer) clearTimeout(this._openedTrainTimer);
+      this._openedTrainTimer = setTimeout(() => {
+        this._openedTrainFromCanvas = false;
+        this._openedTrainTimer = 0;
+      }, 200);
       this.openTrainPanel(true);
     } else if (t === 'switch') {
       const tile = this.state.getTile(ud.gx, ud.gz);

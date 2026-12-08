@@ -714,6 +714,11 @@ body.ui-hidden .onboarding-toast {
   pointer-events: none;
 }
 
+body.ui-hidden .traveler-bubble,
+body.ui-hidden .traveler-arrow {
+  pointer-events: none;
+}
+
 body.ui-hidden .hidden-ui-restore {
   display: inline-flex;
 }
