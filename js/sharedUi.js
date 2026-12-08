@@ -249,9 +249,20 @@ export function renderPostcardsCollection(cardWrap, opts) {
   }
 }
 
+let _uiOnTravelerCardClose = null;
+
+export function notifyTravelerCardClosed() {
+  const cb = _uiOnTravelerCardClose;
+  _uiOnTravelerCardClose = null;
+  if (typeof cb === 'function') {
+    cb();
+  }
+}
+
 export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
   const modal = document.getElementById('modal-traveler-card');
   if (!modal) return;
+  _uiOnTravelerCardClose = typeof opts?.onClose === 'function' ? opts.onClose : null;
   let activeStyle = ENABLE_SPRITE_STACK && initialStyle === 'ss' ? 'ss' : '3d';
   let renderToken = 0;
   const meta = getTravelerMeta(wishId);
@@ -303,6 +314,7 @@ export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
       btnSnap.classList.remove('hidden');
       btnSnap.onclick = () => {
         modal.classList.add('hidden');
+        notifyTravelerCardClosed();
         opts.onTakeSnapshot();
       };
     } else {

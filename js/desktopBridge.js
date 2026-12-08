@@ -305,6 +305,18 @@ export const DesktopBridge = {
     return { ok: false, browserOnly: true };
   },
 
+  async clearAllSaves() {
+    const api = this._getApi() || (await this.init(), this._getApi());
+    if (api && typeof api.clear_save === 'function') {
+      try {
+        return await api.clear_save();
+      } catch {
+        return { ok: false };
+      }
+    }
+    return { ok: true, browserOnly: true };
+  },
+
   async downloadDataUrl(dataUrl, filename = 'shiooto-postcard.png') {
     const api = this._getApi() || (await this.init(), this._getApi());
     if (api && typeof api.save_png === 'function') {

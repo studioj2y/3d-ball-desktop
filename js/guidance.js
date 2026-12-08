@@ -9,6 +9,7 @@ import {
   DIRS,
   DIR_INFO,
   GRID_SIZE,
+  HALF_GRID,
 } from './constants.js';
 import {
   isInsideBottle,
@@ -34,6 +35,7 @@ const _gdHINT_FALLBACK_TIPS = {
   near_station: '先用 🚉 小车站工具建一座车站，或留出车站旁边的空地',
   house_1f: '先用 🏮 町屋/小店工具建一栋一层町屋，再点一次就能叠成两层',
   hill: '先用 ⛰️ 地形工具堆出 2 级以上的山坡',
+  tunnel_roof: '先用 🛤️ 铁轨穿过 Lv.2+ 山坡挖出隧道，再在隧道正上方放置建筑、树木或小路',
   slope: '先用 ⛰️ 地形工具堆出高一级山坡，再用石板小路连接上下两级',
   land_free: '岛上空地不够啦，用 ⛰️ 地形工具多扩建一点陆地吧',
 };
@@ -62,7 +64,7 @@ function _gdGetStations(state) {
 
 function _gdAnchorDist(stations, x, z) {
   if (stations.length === 0) {
-    return Math.hypot(x - 6.5, z - 6.5);
+    return Math.hypot(x - HALF_GRID, z - HALF_GRID);
   }
   let best = Infinity;
   for (const s of stations) {
@@ -149,12 +151,14 @@ function _gdMatchesHint(state, tile, x, z, hintKind, stations) {
     case 'house_1f':
       return tile.building?.type === 'house' && (tile.building.floors || 1) === 1;
     case 'hill':
-      return tile.level >= 2 && !tile.building && !tile.trackMask;
+      return tile.level >= 2 && !tile.building;
+    case 'tunnel_roof':
+      return tile.level >= 2 && tile.trackMask > 0 && !tile.building && !tile.nature;
     case 'slope':
       return (
         tile.level >= 1 &&
         !tile.building &&
-        !tile.trackMask &&
+        (tile.trackMask === 0 || tile.level >= 2) &&
         !tile.road &&
         _gdHasNeighbor(
           state,
@@ -163,12 +167,12 @@ function _gdMatchesHint(state, tile, x, z, hintKind, stations) {
           (nb, nx, nz) =>
             isInsideBottle(nx, nz) &&
             !nb.building &&
-            !nb.trackMask &&
+            (nb.trackMask === 0 || nb.level >= 2) &&
             (nb.level === tile.level + 1 || (nb.road && nb.level === tile.level - 1))
         )
       );
     case 'land_free':
-      return tile.level >= 1 && !tile.building && !tile.trackMask && !tile.road && !tile.nature;
+      return tile.level >= 1 && !tile.building && (tile.trackMask === 0 || tile.level >= 2) && !tile.road && !tile.nature;
     default:
       return false;
   }
@@ -265,7 +269,10 @@ export function getUnlockHintText(toolId) {
 }
 
 /**
- * 方案 C 旅人出场节奏：第 1 章逐位出场，第 2/3 章整章未完成旅人同时在岛
+ * 旅人出场节奏：
+ * - 第 1 章逐位出场
+ * - 第 2 章同章未完成旅人同时在岛
+ * - 第 3 章先同台出场「阿梅」与「小晴」，前 8 位旅人心愿全部完成后才压轴迎来终章「站长喵丸」
  */
 export function getActiveChapterAndDueWishes(state) {
   const done = new Set(Array.isArray(state?.completedWishes) ? state.completedWishes : []);
@@ -278,11 +285,18 @@ export function getActiveChapterAndDueWishes(state) {
   if (minChapter === 1) {
     return { chapter: 1, dueWishIds: [inChapter[0].id] };
   }
+  if (minChapter === 3) {
+    const prelude = inChapter.filter(w => w.id !== 'wish_grand_town');
+    if (prelude.length > 0) {
+      return { chapter: 3, dueWishIds: prelude.map(w => w.id) };
+    }
+    return { chapter: 3, dueWishIds: ['wish_grand_town'], isFinaleDue: true };
+  }
   return { chapter: minChapter, dueWishIds: inChapter.map(w => w.id) };
 }
 
 /**
- * 查找符合引导类型的推荐建造格，按离最近车站（无车站则离岛中心 (6.5, 6.5)）由近到远排序
+ * 查找符合引导类型的推荐建造格，按离最近车站（无车站则离岛中心 HALF_GRID）由近到远排序
  */
 export function computeHintCells(state, hintKind, max = 8) {
   if (!state || !hintKind || max <= 0) return [];
@@ -307,6 +321,9 @@ export function computeHintCells(state, hintKind, max = 8) {
   }
 
   cands.sort((a, b) => a.dist - b.dist || a.hasRoad - b.hasRoad || a.gz - b.gz || a.gx - b.gx);
+  if (cands.length === 0 && hintKind === 'tunnel_roof') {
+    return computeHintCells(state, 'hill', max);
+  }
   return cands.slice(0, max).map(({ gx, gz }) => ({ gx, gz }));
 }
 
@@ -320,7 +337,7 @@ export function getHintFallbackTip(hintKind) {
 /**
  * 在全岛范围内查找离 (gx, gz) 最近的安全陆地格（全海空岛亦不抛错）
  */
-export function findNearestSafeLandCell(state, gx = 6, gz = 6, occupiedKeys = new Set()) {
+export function findNearestSafeLandCell(state, gx = Math.floor(HALF_GRID), gz = Math.floor(HALF_GRID), occupiedKeys = new Set()) {
   const occ = occupiedKeys instanceof Set ? occupiedKeys : new Set();
   const size = state?.size || GRID_SIZE;
   const all = [];
@@ -395,5 +412,5 @@ export function pickTravelerWaitCell(state, wishId, checklist, occupiedKeys = ne
     if (adj8) return adj8;
   }
 
-  return findNearestSafeLandCell(state, 6, 6, occ);
+  return findNearestSafeLandCell(state, Math.floor(HALF_GRID), Math.floor(HALF_GRID), occ);
 }

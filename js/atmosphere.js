@@ -133,8 +133,8 @@ export class AtmosphereSystem {
     this.dirLight.shadow.mapSize.width = 1024;
     this.dirLight.shadow.mapSize.height = 1024;
     this.dirLight.shadow.camera.near = 2;
-    this.dirLight.shadow.camera.far = 42;
-    const d = 7.8;
+    this.dirLight.shadow.camera.far = 52;
+    const d = 10.2;
     this.dirLight.shadow.camera.left = -d;
     this.dirLight.shadow.camera.right = d;
     this.dirLight.shadow.camera.top = d;
@@ -236,8 +236,8 @@ export class AtmosphereSystem {
     for (let i = 0; i < 14; i++) {
       const ang = (i / 14) * Math.PI * 2 + (i % 2) * 0.25;
       const isLowFloor = i % 3 === 0;
-      const dist = isLowFloor ? 12 + (i % 4) * 3.5 : 34 + (i % 4) * 3.8;
-      const cy = isLowFloor ? (-10.8 - (i % 3) * 1.4) : (-4.2 + (i % 5) * 2.1);
+      const dist = isLowFloor ? 15.5 + (i % 4) * 3.8 : 38 + (i % 4) * 4.2;
+      const cy = isLowFloor ? (-11.6 - (i % 3) * 1.5) : (-4.2 + (i % 5) * 2.2);
       const sc = isLowFloor ? 1.45 : (1.35 + (i % 3) * 0.4);
       const cx = Math.cos(ang) * dist;
       const cz = Math.sin(ang) * dist;
@@ -320,9 +320,9 @@ export class AtmosphereSystem {
 
     for (let i = 0; i < 110; i++) {
       this.weatherParticles.push({
-        x: (Math.random() - 0.5) * 12,
-        y: 0.5 + Math.random() * 6.8,
-        z: (Math.random() - 0.5) * 12,
+        x: (Math.random() - 0.5) * 16,
+        y: 0.5 + Math.random() * 7.2,
+        z: (Math.random() - 0.5) * 16,
         vx: (Math.random() - 0.5) * 0.4,
         vy: -(0.6 + Math.random() * 0.6),
         vz: (Math.random() - 0.5) * 0.4,
@@ -346,9 +346,9 @@ export class AtmosphereSystem {
     scene.add(this.fireflyMesh);
 
     for (let i = 0; i < 28; i++) {
-      const bx = (Math.random() - 0.5) * 10;
+      const bx = (Math.random() - 0.5) * 14;
       const by = 0.7 + Math.random() * 1.8;
-      const bz = (Math.random() - 0.5) * 10;
+      const bz = (Math.random() - 0.5) * 14;
       this.fireflies.push({ bx, by, bz, phase: Math.random() * 6.28 });
     }
 
@@ -593,7 +593,7 @@ export class AtmosphereSystem {
     }
   }
 
-  setShadowFocus(cx = 0, cz = 0, halfExtent = 7.8) {
+  setShadowFocus(cx = 0, cz = 0, halfExtent = 10.2) {
     this._shadowCenter.set(cx, 0, cz);
     if (Math.abs(this._shadowHalf - halfExtent) > 0.05) {
       this._shadowHalf = halfExtent;
@@ -750,9 +750,9 @@ export class AtmosphereSystem {
             this._dummy.rotation.set(time * 2.2 + p.phase, 0, time * 1.7 + p.phase);
           }
           if (p.y < 0.2) {
-            p.y = 6.2 + Math.random() * 1.8;
-            p.x = (Math.random() - 0.5) * 12;
-            p.z = (Math.random() - 0.5) * 12;
+            p.y = 6.6 + Math.random() * 1.8;
+            p.x = (Math.random() - 0.5) * 16;
+            p.z = (Math.random() - 0.5) * 16;
           }
           this._dummy.position.set(p.x, p.y, p.z);
           this._dummy.updateMatrix();

@@ -2032,6 +2032,36 @@ body.compact-mode .toast {
   opacity: 0.82;
 }
 
+.intro-reset-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(154, 118, 86, 0.34);
+  background: rgba(255, 251, 244, 0.72);
+  color: #6d5542;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+}
+
+.intro-reset-btn:hover {
+  background: rgba(255, 248, 236, 0.95);
+  color: #4f3b2c;
+  transform: translateY(-1px);
+}
+
+.intro-reset-btn.armed {
+  background: rgba(212, 92, 76, 0.15);
+  border-color: rgba(212, 92, 76, 0.65);
+  color: #b43c2c;
+}
+
+.intro-panel.theme-ss .intro-reset-btn {
+  background: rgba(31, 46, 82, 0.76);
+  border-color: rgba(155, 184, 240, 0.34);
+  color: #d6e4ff;
+}
+
 .intro-postcard-fan {
   position: absolute;
   right: clamp(20px, 2.8vw, 42px);
@@ -2656,9 +2686,82 @@ body.compact-mode .toast {
   font-size: 16px;
   font-weight: 800;
   color: var(--accent);
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   padding-right: 34px;
   line-height: 1.35;
+}
+
+.traveler-greeting {
+  margin: 0 0 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  background: rgba(242, 224, 186, 0.32);
+  border-left: 3px solid var(--accent-warm);
+  font-size: 12.5px;
+  line-height: 1.56;
+  color: #5b4634;
+}
+
+.traveler-reflection {
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: rgba(255, 241, 214, 0.75);
+  border: 1.5px solid rgba(212, 92, 76, 0.36);
+  font-size: 13px;
+  line-height: 1.62;
+  color: #4f3728;
+  font-weight: 600;
+}
+
+.finale-modal-box {
+  width: min(520px, 92vw);
+}
+
+.finale-modal-body {
+  padding: 18px 22px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+}
+
+.finale-hero-badge {
+  align-self: center;
+  padding: 5px 13px;
+  border-radius: 999px;
+  background: rgba(201, 143, 58, 0.16);
+  border: 1px solid rgba(201, 143, 58, 0.42);
+  color: #9e651e;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.finale-subtitle {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.finale-story {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 253, 247, 0.78);
+  border: 1px solid rgba(164, 134, 98, 0.25);
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--ink);
+  text-align: left;
+}
+
+.finale-actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 4px;
 }
 
 .traveler-modal-desc {

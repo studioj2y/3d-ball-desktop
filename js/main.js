@@ -26,6 +26,7 @@ import {
   isTunnelTile,
   maskToDirs,
   isInsideBottle,
+  BOTTLE_RADIUS,
   PORTAL_WEST,
   PORTAL_EAST,
 } from './railGraph.js';
@@ -80,6 +81,7 @@ import {
   renderWishListContent,
   renderPostcardsCollection,
   showTravelerCardModal,
+  notifyTravelerCardClosed,
   syncCycleControlsUi,
   updateSpacePillUi,
 } from './sharedUi.js';
@@ -120,6 +122,7 @@ class DioramaApp {
 
     this.wishCollapsed = false;
     this.spaceInteractHeld = false;
+    this._spacePanLast = null;
     this.autoCycleElapsed = 0;
     this.galleryStyle = '3d';
     this._isSwitchingStyle = false;
@@ -127,6 +130,7 @@ class DioramaApp {
     this.lastSavedTimer = null;
     this.lastPostcardUrl = '';
     this.pendingWishRewardId = null;
+    this._claimedModalWishId = null;
     this.lastScanResult = null;
     this.activeTravelerWishId = null;
     this._lastBuildCell = null;
@@ -216,14 +220,14 @@ class DioramaApp {
     setTextureAnisotropy(Math.min(16, this.renderer.capabilities?.getMaxAnisotropy?.() || 8));
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 160);
-    this.camera.position.set(-19.2, 10.2, 26.8);
+    this.camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 180);
+    this.camera.position.set(-23.8, 13.0, 33.0);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 5.5;
-    this.controls.maxDistance = 48;
+    this.controls.minDistance = 6.0;
+    this.controls.maxDistance = 62;
     this.controls.maxPolarAngle = Math.PI * 0.64;
     this.controls.minPolarAngle = 0.2;
     this.controls.target.set(0, -0.7, 0);
@@ -372,6 +376,37 @@ class DioramaApp {
           this.startOnboarding(false);
         }
         this.scheduleAutoSave();
+      },
+      onResetFresh: async () => {
+        try {
+          for (const store of [window.localStorage, window.sessionStorage]) {
+            const keys = [];
+            for (let i = 0; i < store.length; i++) {
+              const k = store.key(i);
+              if (k && k.startsWith('shiooto_')) keys.push(k);
+            }
+            for (const k of keys) store.removeItem(k);
+          }
+        } catch {
+          // 忽略存储清理异常
+        }
+        await DesktopBridge.clearAllSaves();
+        this.state.resetAllToFresh();
+        this.activeTravelerWishId = null;
+        this._claimedModalWishId = null;
+        this.guideHintTarget = null;
+        this.clearGuideHints?.();
+        this.dropTool();
+        this.applyLoadedStateAndPrefs(false);
+        this.camTween = null;
+        this.camera.position.set(-23.8, 13.0, 33.0);
+        this.controls.target.set(0, -0.7, 0);
+        this.controls.update();
+        this.audio.unlock();
+        this.audio.playStationChime();
+        this.startOnboarding(false);
+        this.scheduleAutoSave();
+        this.showToast('✨', '已清空缓存，从最初的小海岛重新启程！');
       },
     };
   }
@@ -970,23 +1005,32 @@ class DioramaApp {
   }
 
   refreshInteractControls() {
-    // 互动模式下，左键和右键均可旋转视角；建造模式下，左键留给绘制，右键旋转/短按拆除
-    if (this.isInteractEffective()) {
+    // 按住 Space 进入视野平移模式时禁用 Orbit 左键防止冲突；
+    // 观赏模式下左/右键均可旋转视角；建造模式下右键旋转（短按快拆）、中键平移
+    if (this.spaceInteractHeld) {
+      this.controls.mouseButtons.LEFT = null;
+      this._hideHoverUi();
+    } else if (this.isInteractEffective()) {
       this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
       this._hideHoverUi();
     } else {
       this.controls.mouseButtons.LEFT = null;
     }
+    this.controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
     this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
   }
 
   enterSpaceInteract() {
     if (this.spaceInteractHeld) return;
     this.spaceInteractHeld = true;
+    this._spacePanLast = null;
     document.body.classList.add('space-held');
     this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.style.cursor = 'grab';
+    }
     this.refreshInteractControls();
     updateSpacePillUi(true);
   }
@@ -994,12 +1038,72 @@ class DioramaApp {
   releaseSpaceInteract() {
     if (!this.spaceInteractHeld) return;
     this.spaceInteractHeld = false;
+    this._spacePanLast = null;
     document.body.classList.remove('space-held');
     this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.style.cursor = '';
+    }
     this.refreshInteractControls();
     updateSpacePillUi(false);
+  }
+
+  _hasOpenModal() {
+    return ['modal-traveler', 'modal-album', 'modal-world', 'modal-postcard', 'modal-traveler-card', 'modal-finale']
+      .some(id => {
+        const el = document.getElementById(id);
+        return Boolean(el && !el.classList.contains('hidden'));
+      });
+  }
+
+  _handleSpacePanMove(e) {
+    if (!this.spaceInteractHeld || this.followCam || this.roamMode || isIntroScreenOpen() || this._hasOpenModal()) {
+      this._spacePanLast = null;
+      return;
+    }
+    if (!this._spacePanLast) {
+      this._spacePanLast = { x: e.clientX, y: e.clientY };
+      return;
+    }
+    const dx = e.clientX - this._spacePanLast.x;
+    const dy = e.clientY - this._spacePanLast.y;
+    this._spacePanLast = { x: e.clientX, y: e.clientY };
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+
+    const targetDist = Math.max(2, this.camera.position.distanceTo(this.controls.target));
+    const fovRad = THREE.MathUtils.degToRad(this.camera.fov || 32);
+    const viewH = Math.max(120, this.renderer.domElement.clientHeight || window.innerHeight || 720);
+    const worldPerPx = (2 * Math.tan(fovRad * 0.5) * targetDist) / viewH;
+
+    this.camera.updateMatrixWorld();
+    const m = this.camera.matrixWorld.elements;
+    const rightAxis = new THREE.Vector3(m[0], m[1], m[2]).normalize();
+    const upAxis = new THREE.Vector3(m[4], m[5], m[6]).normalize();
+
+    const panOffset = new THREE.Vector3()
+      .addScaledVector(rightAxis, -dx * worldPerPx)
+      .addScaledVector(upAxis, dy * worldPerPx);
+
+    const nextTarget = this.controls.target.clone().add(panOffset);
+    const maxR = BOTTLE_RADIUS + 0.6;
+    const horizR = Math.hypot(nextTarget.x, nextTarget.z);
+    if (horizR > maxR) {
+      const s = maxR / horizR;
+      nextTarget.x *= s;
+      nextTarget.z *= s;
+    }
+    nextTarget.y = Math.max(-2.2, Math.min(3.8, nextTarget.y));
+
+    const actualDelta = nextTarget.sub(this.controls.target);
+    this.controls.target.add(actualDelta);
+    this.camera.position.add(actualDelta);
+    this.camTween = null;
+    if (this.renderer?.domElement) {
+      this.renderer.domElement.style.cursor = 'grabbing';
+    }
+    this.powerLimiter.markActive();
   }
 
   async switchToRenderStyle(targetStyle) {
@@ -1084,7 +1188,16 @@ class DioramaApp {
     dom.addEventListener('pointerdown', e => this.onPointerDown(e));
     dom.addEventListener('pointermove', e => {
       this.powerLimiter.markActive();
+      if (this.spaceInteractHeld) {
+        this._handleSpacePanMove(e);
+        return;
+      }
       this.onPointerMove(e);
+    });
+    window.addEventListener('pointermove', e => {
+      if (this.spaceInteractHeld && e.target !== dom) {
+        this._handleSpacePanMove(e);
+      }
     });
     dom.addEventListener('pointerleave', () => {
       this._pendingHoverEvent = null;
@@ -1346,6 +1459,19 @@ class DioramaApp {
         this.claimWishById(this.activeTravelerWishId);
       }
     });
+    document.getElementById('btn-traveler-open-card')?.addEventListener('click', () => {
+      const wishId = this._claimedModalWishId || this.activeTravelerWishId;
+      this._claimedModalWishId = null;
+      this.activeTravelerWishId = null;
+      document.getElementById('modal-traveler')?.classList.add('hidden');
+      if (wishId) {
+        this._openClaimedTravelerCard(wishId);
+      }
+    });
+    document.getElementById('btn-finale-open-album')?.addEventListener('click', () => {
+      document.getElementById('modal-finale')?.classList.add('hidden');
+      this.openAlbumModal('postcards');
+    });
     document.querySelectorAll('#modal-album .tab-btn').forEach(btn => {
       btn.addEventListener('click', () => this.switchAlbumTab(btn.dataset.tab));
     });
@@ -1361,16 +1487,15 @@ class DioramaApp {
         timeStr: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         dataUrl: this.lastPostcardUrl,
       });
-      this.state.capturedMoods.add(`time_${this.atmosphere.timeMode}`);
-      this.state.capturedMoods.add(`weather_${this.atmosphere.weatherMode}`);
-      this.scheduleAutoSave();
-      this.syncDiscoveryAndWishes(true);
+      this.recordCurrentPostcardMood();
       this.showToast('🖼️', '明信片已收录到图鉴相册，并记录此刻光影印记！');
       document.getElementById('modal-postcard').classList.add('hidden');
     });
     document.getElementById('btn-download-card').addEventListener('click', () => {
       if (this.lastPostcardUrl) {
+        this.recordCurrentPostcardMood();
         downloadDataUrl(this.lastPostcardUrl, `shiooto-${Date.now()}.png`);
+        this.showToast('💾', '明信片已导出保存，并记录此刻光影印记！');
       }
     });
 
@@ -1486,6 +1611,9 @@ class DioramaApp {
           this.closeTravelerModal();
         } else {
           document.getElementById(btn.dataset.close)?.classList.add('hidden');
+          if (btn.dataset.close === 'modal-traveler-card') {
+            notifyTravelerCardClosed();
+          }
         }
       });
     });
@@ -1496,6 +1624,9 @@ class DioramaApp {
             this.closeTravelerModal();
           } else {
             backdrop.classList.add('hidden');
+            if (backdrop.id === 'modal-traveler-card') {
+              notifyTravelerCardClosed();
+            }
           }
         }
       });
@@ -1564,11 +1695,14 @@ class DioramaApp {
           this.closeTravelerModal();
           return;
         }
-        const openModals = ['modal-album', 'modal-world', 'modal-postcard', 'modal-traveler-card']
+        const openModals = ['modal-album', 'modal-world', 'modal-postcard', 'modal-traveler-card', 'modal-finale']
           .map(id => document.getElementById(id))
           .filter(el => el && !el.classList.contains('hidden'));
         if (openModals.length > 0) {
-          for (const el of openModals) el.classList.add('hidden');
+          for (const el of openModals) {
+            el.classList.add('hidden');
+            if (el.id === 'modal-traveler-card') notifyTravelerCardClosed();
+          }
           this.closeAllPopovers();
           return;
         }
@@ -1747,7 +1881,7 @@ class DioramaApp {
   resetDefaultCamera() {
     if (this.followCam) this.toggleFollowCam(false);
     if (this.roamMode) this.toggleRoamMode(false);
-    this.startCameraTween(new THREE.Vector3(-19.2, 10.2, 26.8), new THREE.Vector3(0, -0.7, 0), 0.48);
+    this.startCameraTween(new THREE.Vector3(-23.8, 13.0, 33.0), new THREE.Vector3(0, -0.7, 0), 0.48);
     this.showToast('🔭', '已复位至最佳观赏视角');
   }
 
@@ -1975,7 +2109,7 @@ class DioramaApp {
     let changed = false;
     let soundKind = 'build';
 
-    // 右键或橡皮擦模式
+    // 右键或橡皮擦模式（自上而下逐层拆除：建筑 -> 植物 -> 小路 -> 铁轨 -> 地形）
     if (mode === 'erase' || this.currentTool === 'erase') {
       soundKind = 'erase';
       if (tile.building) {
@@ -1986,6 +2120,10 @@ class DioramaApp {
         this.ensureStrokeHistory();
         tile.nature = null;
         changed = true;
+      } else if (tile.road) {
+        this.ensureStrokeHistory();
+        tile.road = false;
+        changed = true;
       } else if (tile.trackMask > 0) {
         this.ensureStrokeHistory();
         touched.push(...this.state.removeTrackAt(gx, gz));
@@ -1993,14 +2131,18 @@ class DioramaApp {
         if (gx === PORTAL_WEST.gx && gz === PORTAL_WEST.gz) tile.trackMask |= DIR_W;
         if (gx === PORTAL_EAST.gx && gz === PORTAL_EAST.gz) tile.trackMask |= DIR_E;
         changed = true;
-      } else if (tile.road) {
-        this.ensureStrokeHistory();
-        tile.road = false;
-        changed = true;
-      } else if (mode === 'erase' && this.currentTool === 'terrain' && tile.level > 0) {
+      } else if (tile.level > 0 && (this.currentTool === 'terrain' || this.currentTool === 'erase')) {
         this.ensureStrokeHistory();
         tile.level--;
-        if (tile.level === 0) { tile.building = null; tile.nature = null; }
+        if (tile.level === 0) {
+          tile.building = null;
+          tile.nature = null;
+        } else if (tile.level < 2 && tile.trackMask > 0) {
+          tile.nature = null;
+          if (tile.building && tile.building.type !== 'station') {
+            tile.building = null;
+          }
+        }
         changed = true;
       }
       if (changed) {
@@ -2058,7 +2200,8 @@ class DioramaApp {
       // 若在海面直接点击放建筑，温柔自动帮他先浮出一块岛屿地面！零挫败！
       if (tile.level === 0) tile.level = 1;
       tile.nature = null;
-      if (tile.trackMask > 0) {
+      // Lv.2+ 山体支持在隧道上方立体叠建（车站需建在轨面旁，其余建筑直接叠建山顶）
+      if (tile.trackMask > 0 && (this.currentTool === 'station' || tile.level < 2)) {
         touched.push(...this.state.removeTrackAt(gx, gz));
       }
       tile.road = false;
@@ -2085,16 +2228,19 @@ class DioramaApp {
       changed = true;
     } else if (this.currentTool === 'nature') {
       const variant = this.currentNatureVariant || 'sakura';
+      const canShareTunnel = tile.level >= 2 || tile.trackMask === 0;
       const alreadySame =
         tile.level >= 1 &&
         !tile.building &&
         !tile.road &&
-        tile.trackMask === 0 &&
+        canShareTunnel &&
         tile.nature?.type === variant;
       if (!alreadySame) {
         this.ensureStrokeHistory();
         if (tile.level === 0) tile.level = 1;
-        if (tile.trackMask > 0) touched.push(...this.state.removeTrackAt(gx, gz));
+        if (tile.trackMask > 0 && tile.level < 2) {
+          touched.push(...this.state.removeTrackAt(gx, gz));
+        }
         tile.building = null;
         tile.road = false;
         tile.nature = { type: variant, seed: gx * 37 + gz * 19 };
@@ -2206,7 +2352,7 @@ class DioramaApp {
     document.getElementById('btn-follow').classList.toggle('active', next);
     syncTopBannerBodyClass();
     if (!next) {
-      this.atmosphere.setShadowFocus(0, 0, 7.8);
+      this.atmosphere.setShadowFocus(0, 0, 10.2);
       this.requestShadowRefresh();
       this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.42);
     } else {
@@ -2260,9 +2406,9 @@ class DioramaApp {
     } else {
       this.roamMode = false;
       this.roamKeys.clear();
-      this.controls.minDistance = 4.5;
-      this.controls.maxDistance = 36.0;
-      this.atmosphere.setShadowFocus(0, 0, 7.8);
+      this.controls.minDistance = 6.0;
+      this.controls.maxDistance = 62.0;
+      this.atmosphere.setShadowFocus(0, 0, 10.2);
       this.requestShadowRefresh();
       this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.45);
     }
@@ -2285,14 +2431,14 @@ class DioramaApp {
     const targetY = Math.max(0.2, Math.min(5.5, spot.y + 0.55));
     const toTarget = new THREE.Vector3(spot.wx, targetY, spot.wz);
 
-    // 将镜头置于略向南偏西的站台/街道视线高度，限制在玻璃球内部 radius <= 7.6
+    // 将镜头置于略向南偏西的站台/街道视线高度，限制在玻璃球内部 radius <= 9.4
     const offsetX = spot.wx >= 0 ? -2.2 : 2.2;
     const offsetZ = spot.wz >= 0 ? -1.8 : 2.1;
     let cx = spot.wx + offsetX;
     let cz = spot.wz + offsetZ;
     const r = Math.hypot(cx, cz);
-    if (r > 7.6) {
-      const s = 7.6 / r;
+    if (r > 9.4) {
+      const s = 9.4 / r;
       cx *= s;
       cz *= s;
     }
@@ -2330,16 +2476,16 @@ class DioramaApp {
         this.controls.target.add(move);
 
         const camR = Math.hypot(this.camera.position.x, this.camera.position.z);
-        if (camR > 7.8) {
-          const s = 7.8 / camR;
+        if (camR > 9.6) {
+          const s = 9.6 / camR;
           this.camera.position.x *= s;
           this.camera.position.z *= s;
         }
-        this.camera.position.y = Math.max(0.95, Math.min(6.8, this.camera.position.y));
+        this.camera.position.y = Math.max(0.95, Math.min(7.2, this.camera.position.y));
 
         const tgtR = Math.hypot(this.controls.target.x, this.controls.target.z);
-        if (tgtR > 7.5) {
-          const s = 7.5 / tgtR;
+        if (tgtR > 9.2) {
+          const s = 9.2 / tgtR;
           this.controls.target.x *= s;
           this.controls.target.z *= s;
         }
@@ -2589,8 +2735,40 @@ class DioramaApp {
     setTimeout(() => el.remove(), 1650);
   }
 
+  recordCurrentPostcardMood() {
+    const tMode = this.atmosphere?.timeMode || 'day';
+    const wMode = this.atmosphere?.weatherMode || 'sakura';
+    const skin = this.currentSkin || 'enoden';
+    this.state.capturedMoods.add(`time_${tMode}`);
+    this.state.capturedMoods.add(`weather_${wMode}`);
+    this.state.capturedMoods.add(`skin_${skin}`);
+    this.state.capturedMoods.add(`photo_combo_${tMode}_${wMode}`);
+    this.state.capturedMoods.add(`photo_skin_${tMode}_${skin}`);
+    this.syncDiscoveryAndWishes(false);
+    this.scheduleAutoSave();
+  }
+
   focusWishGuide(guide, wishId = null, itemIdx = null) {
     if (!guide) return;
+    if (guide.action === 'photoMood') {
+      if (guide.targetTime) this.setTimeMode(guide.targetTime, false);
+      if (guide.targetWeather) this.setWeatherMode(guide.targetWeather, false);
+      if (guide.targetSkin) {
+        const chosenSkin = this.state.unlockedSkins.has(guide.targetSkin)
+          ? guide.targetSkin
+          : (['starry', 'steam'].find(s => this.state.unlockedSkins.has(s)) || null);
+        if (chosenSkin) {
+          this.currentSkin = chosenSkin;
+          this.state.prefs.currentSkin = chosenSkin;
+          this.trainSys?.setAllTrainsSkin(chosenSkin);
+          this.refreshSkinSelect?.();
+        }
+      }
+      this.scheduleAutoSave();
+      if (guide.tip) this.showToast('📷', guide.tip);
+      this.openPostcardPreview();
+      return;
+    }
     if (guide.action === 'trainPanel') {
       this.openTrainPanel(true);
       const tipEl = document.getElementById('tool-tip');
@@ -2634,7 +2812,7 @@ class DioramaApp {
     if (pos) {
       const offsetDir = this.camera.position.clone().sub(this.controls.target);
       if (offsetDir.lengthSq() < 1e-4) {
-        offsetDir.set(-19.2, 10.2, 26.8);
+        offsetDir.set(-23.8, 13.0, 33.0);
       }
       offsetDir.normalize();
       const target = new THREE.Vector3(pos.x, pos.y + 0.15, pos.z);
@@ -2648,6 +2826,7 @@ class DioramaApp {
   _renderTravelerModalContent(wishId) {
     const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
     if (!wish) return;
+    const isClaimedView = this._claimedModalWishId === wishId;
     const avEl = document.getElementById('trv-avatar-img');
     if (avEl) {
       if (avEl.tagName === 'IMG') {
@@ -2663,13 +2842,23 @@ class DioramaApp {
     if (nameEl) nameEl.textContent = wish.traveler;
     const titleEl = document.getElementById('trv-title');
     if (titleEl) titleEl.textContent = wish.title;
+    const greetEl = document.getElementById('trv-greeting');
+    if (greetEl) {
+      const greeting = wish.introGreeting || '';
+      greetEl.textContent = greeting;
+      greetEl.classList.toggle('hidden', !greeting || isClaimedView);
+    }
     const descEl = document.getElementById('trv-desc');
-    if (descEl) descEl.textContent = wish.desc;
+    if (descEl) {
+      descEl.textContent = wish.desc;
+      descEl.classList.toggle('hidden', isClaimedView);
+    }
     const rewEl = document.getElementById('trv-reward');
     if (rewEl) rewEl.textContent = wish.rewardText;
 
     const ul = document.getElementById('trv-checklist');
     if (ul) {
+      ul.classList.toggle('hidden', isClaimedView);
       ul.innerHTML = '';
       wish.checklist.forEach((item, idx) => {
         const li = document.createElement('li');
@@ -2693,9 +2882,20 @@ class DioramaApp {
       });
     }
 
-    const canClaim = !wish.completed && Boolean(wish.ready);
+    const reflEl = document.getElementById('trv-reflection');
+    if (reflEl) {
+      reflEl.textContent = isClaimedView ? (wish.outroReflection || '谢谢你完成了我的心愿！') : '';
+      reflEl.classList.toggle('hidden', !isClaimedView);
+    }
+
+    const canClaim = !isClaimedView && !wish.completed && Boolean(wish.ready);
+    const closeBtn = document.getElementById('btn-traveler-close');
     document.getElementById('btn-traveler-claim')?.classList.toggle('hidden', !canClaim);
-    document.getElementById('btn-traveler-close')?.classList.toggle('hidden', canClaim);
+    document.getElementById('btn-traveler-open-card')?.classList.toggle('hidden', !isClaimedView);
+    if (closeBtn) {
+      closeBtn.textContent = isClaimedView ? '稍后再看' : '好的，我去准备';
+      closeBtn.classList.toggle('hidden', canClaim);
+    }
   }
 
   openTravelerModal(wishId) {
@@ -2704,6 +2904,7 @@ class DioramaApp {
     const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
     if (!wish) return;
 
+    this._claimedModalWishId = null;
     this.activeTravelerWishId = wishId;
     this.closeAllPopovers();
     const marked = this.travelerSys?.markHeard(wishId, this.state);
@@ -2883,6 +3084,7 @@ class DioramaApp {
     const wasOpen = Boolean(modal && !modal.classList.contains('hidden'));
     modal?.classList.add('hidden');
     const wishId = this.activeTravelerWishId;
+    this._claimedModalWishId = null;
     this.activeTravelerWishId = null;
     if (!wasOpen) return;
 
@@ -3000,6 +3202,29 @@ class DioramaApp {
     }
   }
 
+  _maybeShowFinaleAfterCard(wishId) {
+    if (wishId === 'wish_grand_town' && !this.state.finaleShown) {
+      this.state.finaleShown = true;
+      this.scheduleAutoSave();
+      document.getElementById('modal-finale')?.classList.remove('hidden');
+      this.audio.playDiscoveryChime();
+    }
+  }
+
+  _openClaimedTravelerCard(wishId) {
+    const wish = WISHES.find(w => w.id === wishId);
+    if (!wish) return;
+    showTravelerCardModal(wish.id, '3d', {
+      onTakeSnapshot: () => {
+        this.openPostcardPreview(
+          `${wish.title} · 潮音町`,
+          `寄给 ${wish.traveler}：「${wish.desc.slice(0, 26)}…」`
+        );
+      },
+      onClose: () => this._maybeShowFinaleAfterCard(wish.id),
+    });
+  }
+
   claimWishById(wishId) {
     if (!wishId) return false;
     if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
@@ -3030,8 +3255,9 @@ class DioramaApp {
       this.showToast('📮', cardMsg);
     }
 
-    document.getElementById('modal-traveler')?.classList.add('hidden');
-    this.activeTravelerWishId = null;
+    // 保留旅人弹窗进入第 2 步感想与明信片领取仪式，暂不直接关闭 #modal-traveler
+    this._claimedModalWishId = cur.id;
+    this.activeTravelerWishId = cur.id;
     this.clearGuideHints?.();
     if (this.onboarding?.active && cur.id === 'wish_loop_bridge') {
       this.finishOnboarding();
@@ -3051,14 +3277,14 @@ class DioramaApp {
     this.syncDiscoveryAndWishes(true);
     this.scheduleAutoSave();
 
-    showTravelerCardModal(cur.id, '3d', {
-      onTakeSnapshot: () => {
-        this.openPostcardPreview(
-          `${cur.title} · 潮音町`,
-          `寄给 ${cur.traveler}：「${cur.desc.slice(0, 26)}…」`
-        );
-      },
-    });
+    const trvModal = document.getElementById('modal-traveler');
+    if (trvModal && !trvModal.classList.contains('hidden')) {
+      this._renderTravelerModalContent(cur.id);
+    } else {
+      this._claimedModalWishId = null;
+      this.activeTravelerWishId = null;
+      this._openClaimedTravelerCard(cur.id);
+    }
     return true;
   }
 

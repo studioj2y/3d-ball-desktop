@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { WISHES } from '../js/constants.js';
+import { HALF_GRID, WISHES } from '../js/constants.js';
 import { WorldState } from '../js/worldState.js';
 import { inspectWorldMetrics, getWishChecklist } from '../js/discoveryAndWishes.js';
 import { PORTAL_WEST, PORTAL_EAST, gridToWorld } from '../js/railGraph.js';
@@ -94,12 +94,13 @@ test('computeNextTravelerPhase handles arrival-already-ready and ready->heard/wa
 test('state machine transitions: arrive ready -> demolish -> heard regression -> re-ready', () => {
   const st = new WorldState('test_trv_ready');
   st.loadPreset('bottle');
-  // Pre-satisfy wish_loop_bridge before traveler arrives (connect portals + sea bridge)
-  st.connectTrack(0, 6, 1, 6);
-  st.connectTrack(1, 6, 2, 6);
-  st.connectTrack(10, 6, 11, 6);
-  st.connectTrack(11, 6, 12, 6);
-  st.connectTrack(12, 6, 13, 6);
+  // Pre-satisfy wish_loop_bridge before traveler arrives (connect portals + sea bridge along z=8)
+  st.connectTrack(0, 8, 1, 8);
+  st.connectTrack(1, 8, 2, 8);
+  st.connectTrack(2, 8, 3, 8);
+  st.connectTrack(14, 8, 15, 8);
+  st.connectTrack(15, 8, 16, 8);
+  st.connectTrack(16, 8, 17, 8);
 
   const sm = new TravelerStateMachine();
   sm.syncFromState(st, _buildWishStatuses(st));
@@ -119,14 +120,14 @@ test('state machine transitions: arrive ready -> demolish -> heard regression ->
   assert.equal(st.heardWishes.has('wish_loop_bridge'), true);
   assert.equal(sm.getActiveEntries()[0].state, 'ready');
 
-  // Player demolishes bridge track (1,6) -> ready becomes false -> must regress to 'heard'
-  st.removeTrackAt(1, 6);
+  // Player demolishes bridge track (1,8) -> ready becomes false -> must regress to 'heard'
+  st.removeTrackAt(1, 8);
   sm.syncFromState(st, _buildWishStatuses(st));
   assert.equal(sm.getActiveEntries()[0].state, 'heard');
 
   // Re-connect bridge -> transitions back to 'ready'
-  st.connectTrack(0, 6, 1, 6);
-  st.connectTrack(1, 6, 2, 6);
+  st.connectTrack(0, 8, 1, 8);
+  st.connectTrack(1, 8, 2, 8);
   sm.syncFromState(st, _buildWishStatuses(st));
   assert.equal(sm.getActiveEntries()[0].state, 'ready');
 });
@@ -174,9 +175,9 @@ test('ch1 leaving spawns next due wish; station stop and 20s / 10s portal fallba
 
   // Verify arrival spawn is near nearest portal (west or east), not at the station
   const entry = sm.getEntry('wish_crossing_sakura');
-  const dWest = Math.hypot(entry.fromX - ((PORTAL_WEST.gx - 6.5)), entry.fromZ - ((PORTAL_WEST.gz - 6.5)));
-  const dEast = Math.hypot(entry.fromX - ((PORTAL_EAST.gx - 6.5)), entry.fromZ - ((PORTAL_EAST.gz - 6.5)));
-  assert.ok(Math.min(dWest, dEast) <= 3.5, `expected portal spawn near portal edge, got dWest=${dWest}, dEast=${dEast}`);
+  const dWest = Math.hypot(entry.fromX - (PORTAL_WEST.gx - HALF_GRID), entry.fromZ - (PORTAL_WEST.gz - HALF_GRID));
+  const dEast = Math.hypot(entry.fromX - (PORTAL_EAST.gx - HALF_GRID), entry.fromZ - (PORTAL_EAST.gz - HALF_GRID));
+  assert.ok(Math.min(dWest, dEast) <= 4.5, `expected portal spawn near portal edge, got dWest=${dWest}, dEast=${dEast}`);
 
   // Also check notifyStationStop triggers 'due' -> 'arriving' immediately
   const sm2 = new TravelerStateMachine();

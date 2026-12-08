@@ -24,8 +24,8 @@
   <!-- 全局隐藏UI恢复按钮（仅隐藏UI时显示） -->
   <button id="btn-show-ui" class="pill-btn hidden-ui-restore" title="显示界面 (H)">👁️ 显示工具栏 (H)</button>
 
-  <!-- 按住空格互动观赏提示胶囊 -->
-  <div id="space-mode-pill" class="space-mode-pill hidden">🖐️ 按住空格：互动观赏模式（防误建）</div>
+  <!-- 按住空格视野平移提示胶囊 -->
+  <div id="space-mode-pill" class="space-mode-pill hidden">✋ 按住空格移动鼠标平移视野 · 松开恢复</div>
   <div id="hover-badge" class="hover-badge hidden"></div>
 
   <!-- 极简沉浸 / 陪伴控制条（沉浸或陪伴模式下展示） -->
@@ -243,15 +243,18 @@
         </figure>
         <div class="traveler-dialogue-col">
           <div id="trv-title" class="traveler-modal-title"></div>
+          <p id="trv-greeting" class="traveler-greeting hidden"></p>
           <p id="trv-desc" class="traveler-modal-desc"></p>
           <ul id="trv-checklist" class="traveler-checklist"></ul>
+          <div id="trv-reflection" class="traveler-reflection hidden"></div>
           <div class="traveler-reward-row">
             <span class="traveler-reward-label">🎁 达成心愿礼：</span>
             <span id="trv-reward" class="wish-reward"></span>
           </div>
           <div class="traveler-modal-actions">
             <button id="btn-traveler-close" class="action-btn secondary">好的，我去准备</button>
-            <button id="btn-traveler-claim" class="action-btn pulse hidden">📮 寄出明信片</button>
+            <button id="btn-traveler-claim" class="action-btn pulse hidden">📮 交付心愿</button>
+            <button id="btn-traveler-open-card" class="action-btn pulse hidden">🖼️ 收下纪念明信片</button>
           </div>
         </div>
       </div>
@@ -302,6 +305,28 @@
         <div class="postcard-actions">
           <button id="tc-btn-snapshot" class="action-btn secondary hidden">📷 再拍一张当前沙盘留影</button>
           <button id="tc-btn-download" class="action-btn">💾 下载纪念明信片 PNG</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 弹窗 1D：九位旅人引导任务完结纪念 -->
+  <div id="modal-finale" class="modal-backdrop hidden">
+    <div class="modal-box washi-card finale-modal-box">
+      <div class="modal-head">
+        <h3>🌟 潮音引路物语 · 完结纪念</h3>
+        <button class="modal-close" data-close="modal-finale" aria-label="关闭">✕</button>
+      </div>
+      <div class="modal-body finale-modal-body">
+        <div class="finale-hero-badge">🐈 站长喵丸 · 荣誉交接章</div>
+        <h4 class="finale-subtitle">九位旅人的心愿已全部寄出！</h4>
+        <p class="finale-story">
+          从海风初遇的小凪到压轴检阅的站长喵丸，潮音町的引导心愿到此就圆满告一段落啦。<br />
+          从此刻起，整座 <strong>18×18 潮音电车箱</strong> 完全交由你自由雕塑——无论是再织复杂的穿山双线立体铁道、收集四季光影明信片，还是切换不同底座继续远航，海风与电车叮当声都会一直陪着你。
+        </p>
+        <div class="finale-actions">
+          <button id="btn-finale-open-album" class="action-btn secondary">🖼️ 翻阅明信片手账</button>
+          <button class="action-btn" data-close="modal-finale">✨ 继续自由建设</button>
         </div>
       </div>
     </div>
@@ -372,7 +397,7 @@
         </div>
         <div class="share-code-row">
           <button id="btn-copy-share" class="action-btn secondary">📋 生成并复制分享码</button>
-          <input type="text" id="input-share-code" class="share-code-input" placeholder="粘贴 SH1-... 电车岛分享码以导入或交换" />
+          <input type="text" id="input-share-code" class="share-code-input" placeholder="粘贴 SH2-... / SH1-... 电车岛分享码以导入或交换" />
           <button id="btn-import-share" class="action-btn">📥 载入短码</button>
         </div>
         <div class="save-actions">
@@ -387,9 +412,9 @@
         </div>
         <div class="help-notes">
           <strong>快捷操作指南：</strong><br />
-          • <b>未拿工具（默认观赏）</b>：左键拖拽旋转视角，短按点击电车、道岔、樱花树、小猫、温泉或岛上旅人互动。<br />
-          • <b>拿起工具建造</b>：选工具后左键点击或拖拽建造；再点一次当前工具、按 <code>Esc</code>、<code>1</code> 或点「✕ 放下」即可放下；<code>Alt</code> + 左键吸取样本；右键短按快拆、长按旋转。<br />
-          • <b>快捷键</b>：<code>2~0 / X</code> 拿工具，<code>1 / Esc</code> 放下，按住 <code>Space</code> 临时观赏，<code>Ctrl+Z/Y</code> 撤回/重做，<code>Q</code> 鸣笛，<code>F</code> 跟车，<code>V</code> 漫游（<code>WASD/E/R</code>），<code>I</code> 墨线，<code>C</code> <span id="txt-compact-shortcut">沉浸模式</span>，<code>P</code> 拍照，<code>H</code> 隐藏界面。
+          • <b>未拿工具（默认观赏）</b>：左键或按住右键拖动旋转视角，按住 <code>Space</code> 移动鼠标平移视野，短按左键点击电车、道岔、樱花树、小猫、温泉或岛上旅人互动。<br />
+          • <b>拿起工具建造</b>：左键点击/拖拽建造（Lv.2+ 山体支持隧道与山顶神社/温泉/町屋/树林立体叠建）；按住右键拖动旋转视角，短按右键逐层快拆；按住 <code>Space</code> 移动鼠标平移视野；<code>Alt</code> + 左键吸取样本；<code>Esc</code> / <code>1</code> / 点「✕ 放下」结束当前工具。<br />
+          • <b>快捷键</b>：<code>2~0 / X</code> 拿工具，<code>1 / Esc</code> 放下，按住 <code>Space</code> + 鼠标平移视野，<code>Ctrl+Z/Y</code> 撤回/重做，<code>Q</code> 鸣笛，<code>F</code> 跟车，<code>V</code> 漫游（<code>WASD/E/R</code>），<code>I</code> 墨线，<code>C</code> <span id="txt-compact-shortcut">沉浸模式</span>，<code>P</code> 拍照，<code>H</code> 隐藏界面。
         </div>
       </div>
     </div>

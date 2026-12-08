@@ -185,16 +185,17 @@ function _introEnsureDom() {
             <span id="intro-enter-label">🚂 启程进入潮音箱庭</span>
             <span id="intro-progress-pill" class="intro-progress-pill hidden"></span>
           </button>
-          <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="隐藏工具栏，以纯净沉浸视图听海赏景">🫧 沉浸模式进入</button>
-        </div>
+            <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="隐藏工具栏，以纯净沉浸视图听海赏景">🫧 沉浸模式进入</button>
+          </div>
 
-        <div class="intro-footer">
-          <label class="intro-skip-label">
-            <input type="checkbox" id="intro-skip-checkbox" />
-            <span>下次启动跳过开场</span>
-          </label>
-          <span class="intro-hint">${dual ? 'Enter / Space 启程 · 拖动右侧光幕对比双画风' : 'Enter / Space 启程 · 拖海转球，拖岛建造'}</span>
-        </div>
+          <div class="intro-footer">
+            <label class="intro-skip-label">
+              <input type="checkbox" id="intro-skip-checkbox" />
+              <span>下次启动跳过开场</span>
+            </label>
+            <button type="button" id="btn-intro-reset-fresh" class="intro-reset-btn" title="清空本地缓存与存档，从最初的小海岛与小凪引导重新开始">🧹 清除缓存从头开始</button>
+            <span class="intro-hint">${dual ? 'Enter / Space 启程 · 拖动右侧光幕对比双画风' : 'Enter 启程 · 游戏中按住 Space+鼠标平移 · 右键拖动旋转'}</span>
+          </div>
       </section>
 
       <div id="intro-postcard-fan" class="intro-postcard-fan" aria-hidden="true">
@@ -613,6 +614,7 @@ function _introBindEvents(overlay) {
   const btnSs = document.getElementById('intro-style-ss');
   const btnEnter = document.getElementById('btn-intro-enter');
   const btnCompact = document.getElementById('btn-intro-compact');
+  const btnResetFresh = document.getElementById('btn-intro-reset-fresh');
   const skipChk = document.getElementById('intro-skip-checkbox');
 
   btn3d?.addEventListener('click', () => {
@@ -627,6 +629,49 @@ function _introBindEvents(overlay) {
 
   btnEnter?.addEventListener('click', () => _introCommitEnter(false));
   btnCompact?.addEventListener('click', () => _introCommitEnter(true));
+
+  if (btnResetFresh) {
+    let resetArmedTimer = 0;
+    const disarmResetBtn = () => {
+      if (resetArmedTimer) {
+        clearTimeout(resetArmedTimer);
+        resetArmedTimer = 0;
+      }
+      btnResetFresh.dataset.armed = '0';
+      btnResetFresh.classList.remove('armed');
+      btnResetFresh.disabled = false;
+      btnResetFresh.textContent = '🧹 清除缓存从头开始';
+    };
+    btnResetFresh.addEventListener('click', async () => {
+      if (btnResetFresh.dataset.armed !== '1') {
+        btnResetFresh.dataset.armed = '1';
+        btnResetFresh.classList.add('armed');
+        btnResetFresh.textContent = '⚠️ 再点一次确认清空并重开';
+        if (resetArmedTimer) clearTimeout(resetArmedTimer);
+        resetArmedTimer = setTimeout(disarmResetBtn, 4500);
+        return;
+      }
+      if (resetArmedTimer) {
+        clearTimeout(resetArmedTimer);
+        resetArmedTimer = 0;
+      }
+      btnResetFresh.disabled = true;
+      btnResetFresh.textContent = '⏳ 正在重置箱庭...';
+      try {
+        if (typeof _introRuntime.opts?.onResetFresh === 'function') {
+          await _introRuntime.opts.onResetFresh();
+        }
+        _introMarkSessionSeen();
+        _introRuntime.isOpen = false;
+        _introStopFx();
+        overlay.classList.add('hidden');
+        overlay.classList.remove('is-leaving');
+        overlay.setAttribute('aria-hidden', 'true');
+      } finally {
+        disarmResetBtn();
+      }
+    });
+  }
 
   skipChk?.addEventListener('change', () => {
     _introWriteSkipPref(skipChk.checked);

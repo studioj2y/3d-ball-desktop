@@ -10,12 +10,12 @@ import {
   DIR_INFO,
 } from './constants.js';
 
-export const BOTTLE_RADIUS = 6.85;
-export const PORTAL_WEST = { gx: 0, gz: 6, dir: DIR_W };
-export const PORTAL_EAST = { gx: 13, gz: 6, dir: DIR_E };
+export const BOTTLE_RADIUS = 8.85;
+export const PORTAL_WEST = { gx: 0, gz: 8, dir: DIR_W };
+export const PORTAL_EAST = { gx: 17, gz: 8, dir: DIR_E };
 
 export function isInsideBottle(gx, gz) {
-  return Math.hypot(gx - 6.5, gz - 6.5) <= BOTTLE_RADIUS;
+  return Math.hypot(gx - HALF_GRID, gz - HALF_GRID) <= BOTTLE_RADIUS;
 }
 
 export function gridToWorld(gx, gz) {
@@ -257,7 +257,7 @@ export function detectClosedLoop(state) {
 }
 
 /**
- * 检测是否已连通从西玻璃球门 (0,6) 直达东玻璃球门 (13,6) 的穿球天际铁道
+ * 检测是否已连通从西玻璃球门 (0,8) 直达东玻璃球门 (17,8) 的穿球天际铁道
  */
 export function detectPortalRoute(state) {
   const start = state.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz);

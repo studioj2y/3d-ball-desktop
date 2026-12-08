@@ -45,7 +45,7 @@ test('bottle starter keeps house locked unless includeTiles or wish progress', (
   assert.equal(isToolUnlocked('house', imported), true);
 });
 
-test('Scheme C chapter pacing returns 1 wish in ch1 and up to 3 in ch2/ch3', () => {
+test('Chapter pacing returns 1 wish in ch1, 3 in ch2, Ch3 prelude before Cat, and Cat strictly last', () => {
   const st = new WorldState('test_g');
   assert.deepEqual(getActiveChapterAndDueWishes(st), { chapter: 1, dueWishIds: ['wish_loop_bridge'] });
   st.completedWishes = ['wish_loop_bridge'];
@@ -62,32 +62,46 @@ test('Scheme C chapter pacing returns 1 wish in ch1 and up to 3 in ch2/ch3', () 
     'wish_tunnel_sea',
     'wish_ramen_station',
     'wish_onsen_lighthouse',
-    'wish_dual_loop',
-    'wish_four_flora',
-    'wish_grand_town',
   ];
+  assert.deepEqual(getActiveChapterAndDueWishes(st), {
+    chapter: 3,
+    dueWishIds: ['wish_dual_loop', 'wish_four_flora'],
+  });
+  st.completedWishes.push('wish_dual_loop');
+  assert.deepEqual(getActiveChapterAndDueWishes(st), {
+    chapter: 3,
+    dueWishIds: ['wish_four_flora'],
+  });
+  st.completedWishes.push('wish_four_flora');
+  assert.deepEqual(getActiveChapterAndDueWishes(st), {
+    chapter: 3,
+    dueWishIds: ['wish_grand_town'],
+    isFinaleDue: true,
+  });
+  st.completedWishes.push('wish_grand_town');
   assert.deepEqual(getActiveChapterAndDueWishes(st), { chapter: null, dueWishIds: [] });
 });
 
-test('computeHintCells covers all 11 hint kinds and zero-candidate fallbacks', () => {
+test('computeHintCells covers all hint kinds including tunnel_roof and zero-candidate fallbacks', () => {
   const bottle = new WorldState('test_g');
   bottle.loadPreset('bottle');
-  for (const kind of ['coast', 'coast_land', 'track_end', 'track_mid', 'track_straight', 'near_track', 'near_station', 'house_1f', 'hill', 'slope', 'land_free']) {
+  bottle.connectTrack(9, 4, 10, 4);
+  for (const kind of ['coast', 'coast_land', 'track_end', 'track_mid', 'track_straight', 'near_track', 'near_station', 'house_1f', 'hill', 'tunnel_roof', 'slope', 'land_free']) {
     const cells = computeHintCells(bottle, kind, 8);
     assert.ok(cells.length > 0 && cells.length <= 8, `expected cells for ${kind} on bottle`);
   }
 
   // Verify track_end does not include portal cells unless they have an open inner edge,
   // and track_mid does not include portal cells
-  const trackMid = computeHintCells(bottle, 'track_mid', 12);
-  assert.equal(trackMid.some(c => (c.gx === 0 && c.gz === 6) || (c.gx === 13 && c.gz === 6)), false);
+  const trackMid = computeHintCells(bottle, 'track_mid', 16);
+  assert.equal(trackMid.some(c => (c.gx === 0 && c.gz === 8) || (c.gx === 17 && c.gz === 8)), false);
 
-  // Demolishing adjacent track (1,6) leaves portal stub (0,6) highlighted as an open track_end
+  // Demolishing adjacent track (1,8) leaves portal stub (0,8) highlighted as an open track_end
   const valley = new WorldState('test_g');
   valley.loadPreset('valley');
-  valley.removeTrackAt(1, 6);
-  const valleyTrackEnds = computeHintCells(valley, 'track_end', 12);
-  assert.equal(valleyTrackEnds.some(c => c.gx === 0 && c.gz === 6), true);
+  valley.removeTrackAt(1, 8);
+  const valleyTrackEnds = computeHintCells(valley, 'track_end', 16);
+  assert.equal(valleyTrackEnds.some(c => c.gx === 0 && c.gz === 8), true);
 
   const blank = new WorldState('test_g');
   blank.loadPreset('blank');

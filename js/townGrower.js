@@ -5,6 +5,7 @@
 
 import {
   GRID_SIZE,
+  HALF_GRID,
   DIR_N,
   DIR_E,
   DIR_S,
@@ -135,40 +136,41 @@ function _tgConnectRoute(tiles, pts) {
 }
 
 function _tgBuildSakuraBay(tiles, charDef, rng) {
-  // 宽阔碧海湾 + 优雅弧形海岛 + 南海面超长栈桥 + 樱前道口
-  for (let z = 2; z <= 9; z++) {
-    for (let x = 2; x <= 11; x++) {
+  // 18×18 宽阔碧海湾 + 优雅弧形海岛 + 南海面超长栈桥 + 樱前道口
+  for (let z = 3; z <= 13; z++) {
+    for (let x = 2; x <= 15; x++) {
       if (!isInsideBottle(x, z)) continue;
-      const d = Math.hypot(x - 6.5, z - 5.2);
-      if (d <= 4.35 && z <= 7) tiles[_tgIdx(x, z)].level = 1;
+      const d = Math.hypot(x - 8.5, z - 6.8);
+      if (d <= 5.6 && z <= 9) tiles[_tgIdx(x, z)].level = 1;
     }
   }
   // 东北小樱花坡
-  for (const [hx, hz] of [[8, 3], [9, 3], [9, 2], [10, 3], [7, 2]]) {
+  for (const [hx, hz] of [[11, 4], [12, 4], [12, 3], [13, 4], [10, 3], [11, 5]]) {
     if (isInsideBottle(hx, hz)) tiles[_tgIdx(hx, hz)].level = 2;
   }
-  tiles[_tgIdx(9, 2)].level = 3;
+  tiles[_tgIdx(12, 3)].level = 3;
   // 西南浅滩灯塔小屿
-  tiles[_tgIdx(2, 9)].level = 1;
+  tiles[_tgIdx(3, 12)].level = 1;
+  tiles[_tgIdx(4, 12)].level = 1;
 
-  // 穿球主线：西门 -> 道口 -> 海上栈桥 (z=8, x=4..9) -> 东门
-  const bridgeZ = rng() > 0.5 ? 8 : 9;
+  // 穿球主线：西门 (0,8) -> 道口 -> 海上栈桥 (z=10/11, x=4..13) -> 东门 (17,8)
+  const bridgeZ = rng() > 0.5 ? 10 : 11;
   const route = [
-    [0, 6], [3, 6], [3, bridgeZ], [9, bridgeZ], [9, 6], [13, 6],
+    [PORTAL_WEST.gx, PORTAL_WEST.gz], [4, 8], [4, bridgeZ], [13, bridgeZ], [13, 8], [PORTAL_EAST.gx, PORTAL_EAST.gz],
   ];
   _tgConnectRoute(tiles, route);
   tiles[_tgIdx(PORTAL_WEST.gx, PORTAL_WEST.gz)].trackMask |= DIR_W;
   tiles[_tgIdx(PORTAL_EAST.gx, PORTAL_EAST.gz)].trackMask |= DIR_E;
 
-  // 石板漫步街 + 樱前十字道口 (3,7 处若 bridgeZ>=8 则跨过 (3,7) 或 (9,7))
-  for (const [rx, rz] of [[2, 7], [3, 7], [4, 7], [4, 6], [5, 6], [6, 6], [7, 6], [8, 6], [6, 5], [7, 5], [8, 4]]) {
+  // 石板漫步街 + 樱前十字道口
+  for (const [rx, rz] of [[3, 9], [4, 9], [5, 9], [5, 8], [6, 8], [7, 8], [8, 8], [9, 8], [10, 8], [8, 7], [9, 7], [11, 6]]) {
     if (isInsideBottle(rx, rz)) tiles[_tgIdx(rx, rz)].road = true;
   }
 
-  tiles[_tgIdx(3, 5)].building = { type: 'station', color: _tgPick(charDef.palettes, rng), floors: 1, variant: 0 };
-  tiles[_tgIdx(10, 5)].building = { type: 'station', color: _tgPick(charDef.palettes, rng), floors: 1, variant: 1 };
+  tiles[_tgIdx(4, 7)].building = { type: 'station', color: _tgPick(charDef.palettes, rng), floors: 1, variant: 0 };
+  tiles[_tgIdx(14, 7)].building = { type: 'station', color: _tgPick(charDef.palettes, rng), floors: 1, variant: 1 };
 
-  for (const [mx, mz, fl] of [[5, 5, 2], [6, 4, 1], [7, 4, 2], [5, 7, 1], [7, 7, 1]]) {
+  for (const [mx, mz, fl] of [[6, 7, 2], [7, 6, 1], [8, 6, 2], [6, 9, 1], [9, 9, 1], [11, 7, 2]]) {
     tiles[_tgIdx(mx, mz)].building = {
       type: 'house',
       color: _tgPick(charDef.palettes, rng),
@@ -176,10 +178,10 @@ function _tgBuildSakuraBay(tiles, charDef, rng) {
       variant: (mx + mz) % 3,
     };
   }
-  tiles[_tgIdx(9, 2)].building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
-  tiles[_tgIdx(2, 9)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+  tiles[_tgIdx(12, 3)].building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+  tiles[_tgIdx(3, 12)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
 
-  const floraCoords = [[2, 5], [3, 4], [4, 4], [5, 3], [6, 3], [8, 3], [10, 4], [10, 7], [8, 7]];
+  const floraCoords = [[3, 6], [4, 5], [5, 5], [6, 4], [8, 4], [10, 4], [13, 5], [14, 9], [11, 9], [4, 12]];
   for (const [fx, fz] of floraCoords) {
     const t = tiles[_tgIdx(fx, fz)];
     if (isInsideBottle(fx, fz) && t.level > 0 && !t.trackMask && !t.building && !t.road) {
@@ -189,43 +191,45 @@ function _tgBuildSakuraBay(tiles, charDef, rng) {
 }
 
 function _tgBuildOnsenValley(tiles, charDef, rng) {
-  // 溪谷地形 + 南北山峦 + 两段山丘隧道 + 山间露天汤泉 + 高坡鸟居
-  for (let z = 1; z <= 11; z++) {
-    for (let x = 1; x <= 12; x++) {
+  // 18×18 溪谷地形 + 南北山峦 + 隧道山脊与山顶神社立体叠建 + 露天汤泉
+  for (let z = 1; z <= 16; z++) {
+    for (let x = 1; x <= 16; x++) {
       if (!isInsideBottle(x, z)) continue;
       const t = tiles[_tgIdx(x, z)];
-      const distStream = Math.abs(z - (7.6 + Math.sin(x * 0.5) * 1.1));
-      if (distStream < 1.1) {
+      const distStream = Math.abs(z - (9.6 + Math.sin(x * 0.38) * 1.4));
+      if (distStream < 1.25) {
         t.level = 0;
-      } else if (z <= 4 || (z >= 10 && x >= 4 && x <= 9)) {
-        t.level = (z <= 2 || x === 6 || x === 7) ? 3 : 2;
+      } else if (z <= 5 || (z >= 13 && x >= 5 && x <= 12)) {
+        t.level = (z <= 3 || x === 8 || x === 9) ? 3 : 2;
       } else {
         t.level = 1;
       }
     }
   }
-  // 隧道山脊直轨段：在 z=3, x=4..9 为 level>=2 山坡，直线穿山而出两个红砖隧道！
-  for (let x = 4; x <= 9; x++) {
-    tiles[_tgIdx(x, 3)].level = 2;
+  // 隧道山脊直轨段：在 z=4, x=5..12 为 level>=2 山坡，直线穿山而出红砖隧道！
+  for (let x = 5; x <= 12; x++) {
+    tiles[_tgIdx(x, 4)].level = 2;
   }
-  tiles[_tgIdx(6, 2)].level = 3;
+  tiles[_tgIdx(8, 4)].level = 2;
+  tiles[_tgIdx(9, 3)].level = 3;
 
-  const route = [[0, 6], [2, 6], [2, 3], [11, 3], [11, 6], [13, 6]];
+  const route = [[PORTAL_WEST.gx, PORTAL_WEST.gz], [3, 8], [3, 4], [14, 4], [14, 8], [PORTAL_EAST.gx, PORTAL_EAST.gz]];
   _tgConnectRoute(tiles, route);
   tiles[_tgIdx(PORTAL_WEST.gx, PORTAL_WEST.gz)].trackMask |= DIR_W;
   tiles[_tgIdx(PORTAL_EAST.gx, PORTAL_EAST.gz)].trackMask |= DIR_E;
 
   // 石板路跨溪朱红太鼓桥 + 爬上高坡神社石阶
-  for (const [rx, rz] of [[4, 5], [5, 5], [6, 5], [7, 5], [8, 5], [6, 6], [6, 7], [6, 8], [6, 9], [8, 4], [7, 2]]) {
+  for (const [rx, rz] of [[5, 6], [6, 6], [7, 6], [8, 6], [9, 6], [10, 6], [8, 7], [8, 8], [8, 9], [8, 10], [8, 11], [10, 5], [9, 4]]) {
     if (isInsideBottle(rx, rz)) tiles[_tgIdx(rx, rz)].road = true;
   }
 
-  tiles[_tgIdx(3, 4)].building = { type: 'station', color: _tgPick(charDef.palettes, rng), floors: 1, variant: 0 };
-  tiles[_tgIdx(9, 4)].building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
-  tiles[_tgIdx(4, 6)].building = { type: 'onsen', color: 'wood', floors: 1, variant: 1 };
-  tiles[_tgIdx(6, 2)].building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+  tiles[_tgIdx(4, 6)].building = { type: 'station', color: _tgPick(charDef.palettes, rng), floors: 1, variant: 0 };
+  tiles[_tgIdx(12, 6)].building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+  tiles[_tgIdx(5, 7)].building = { type: 'onsen', color: 'wood', floors: 1, variant: 1 };
+  // 山体隧道上方直接叠建高坡神社（展示立体叠建！）
+  tiles[_tgIdx(8, 4)].building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
 
-  for (const [mx, mz, fl] of [[5, 6, 2], [7, 6, 1], [8, 6, 2], [5, 9, 1]]) {
+  for (const [mx, mz, fl] of [[6, 7, 2], [9, 7, 1], [10, 7, 2], [6, 12, 1], [11, 12, 2]]) {
     tiles[_tgIdx(mx, mz)].building = {
       type: 'house',
       color: _tgPick(charDef.palettes, rng),
@@ -234,49 +238,49 @@ function _tgBuildOnsenValley(tiles, charDef, rng) {
     };
   }
 
-  const floraCoords = [[3, 2], [4, 2], [8, 2], [9, 2], [10, 4], [3, 5], [9, 7], [10, 5], [4, 9], [7, 9]];
+  const floraCoords = [[5, 3], [6, 4], [10, 3], [11, 4], [13, 5], [4, 7], [11, 8], [13, 6], [5, 13], [9, 13]];
   for (const [fx, fz] of floraCoords) {
     const t = tiles[_tgIdx(fx, fz)];
-    if (isInsideBottle(fx, fz) && t.level > 0 && !t.trackMask && !t.building && !t.road) {
+    if (isInsideBottle(fx, fz) && t.level > 0 && !t.building && !t.road) {
       t.nature = { type: _tgPick(charDef.floraPool, rng), seed: fx * 37 + fz * 19 };
     }
   }
 }
 
 function _tgBuildLighthouseHarbor(tiles, charDef, rng) {
-  // 东港与南岸渔港 + 分岔支线 + 二层渔港商业街 + 海角双灯塔景观
-  for (let z = 3; z <= 9; z++) {
-    for (let x = 2; x <= 11; x++) {
+  // 18×18 东西港与南岸渔港 + 分岔支线 + 二层渔港商业街 + 海角双灯塔景观
+  for (let z = 3; z <= 13; z++) {
+    for (let x = 2; x <= 15; x++) {
       if (!isInsideBottle(x, z)) continue;
-      if (Math.hypot(x - 6.5, z - 5.2) <= 3.85 && !(z >= 7 && x >= 4 && x <= 8)) {
+      if (Math.hypot(x - 8.5, z - 6.8) <= 5.2 && !(z >= 9 && x >= 5 && x <= 11)) {
         tiles[_tgIdx(x, z)].level = 1;
       }
     }
   }
-  // 高丘灯塔岬角与北丘
-  tiles[_tgIdx(2, 9)].level = 1;
-  tiles[_tgIdx(3, 9)].level = 1;
-  tiles[_tgIdx(10, 9)].level = 1;
-  tiles[_tgIdx(6, 2)].level = 2;
-  tiles[_tgIdx(7, 2)].level = 2;
+  tiles[_tgIdx(2, 12)].level = 1;
+  tiles[_tgIdx(3, 12)].level = 1;
+  tiles[_tgIdx(14, 12)].level = 1;
+  tiles[_tgIdx(13, 12)].level = 1;
+  tiles[_tgIdx(8, 3)].level = 2;
+  tiles[_tgIdx(9, 3)].level = 2;
 
   // 主干线 + 分岔北线 (形成真实三岔道岔)
-  _tgConnectRoute(tiles, [[0, 6], [4, 6], [4, 8], [9, 8], [9, 6], [13, 6]]);
-  _tgConnectRoute(tiles, [[4, 6], [4, 4], [9, 4], [9, 6]]);
+  _tgConnectRoute(tiles, [[PORTAL_WEST.gx, PORTAL_WEST.gz], [5, 8], [5, 11], [12, 11], [12, 8], [PORTAL_EAST.gx, PORTAL_EAST.gz]]);
+  _tgConnectRoute(tiles, [[5, 8], [5, 5], [12, 5], [12, 8]]);
   tiles[_tgIdx(PORTAL_WEST.gx, PORTAL_WEST.gz)].trackMask |= DIR_W;
   tiles[_tgIdx(PORTAL_EAST.gx, PORTAL_EAST.gz)].trackMask |= DIR_E;
 
   // 港湾栈桥红桥通路
-  for (const [rx, rz] of [[5, 6], [6, 6], [7, 6], [8, 6], [6, 7], [6, 8], [6, 9], [7, 5]]) {
+  for (const [rx, rz] of [[6, 8], [7, 8], [8, 8], [9, 8], [10, 8], [8, 9], [8, 10], [8, 11], [8, 12], [9, 6]]) {
     if (isInsideBottle(rx, rz)) tiles[_tgIdx(rx, rz)].road = true;
   }
 
-  tiles[_tgIdx(3, 5)].building = { type: 'station', color: 'slate', floors: 1, variant: 0 };
-  tiles[_tgIdx(10, 5)].building = { type: 'station', color: 'wood', floors: 1, variant: 1 };
-  tiles[_tgIdx(2, 9)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
-  tiles[_tgIdx(10, 9)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+  tiles[_tgIdx(4, 7)].building = { type: 'station', color: 'slate', floors: 1, variant: 0 };
+  tiles[_tgIdx(13, 7)].building = { type: 'station', color: 'wood', floors: 1, variant: 1 };
+  tiles[_tgIdx(2, 12)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+  tiles[_tgIdx(14, 12)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
 
-  for (const [mx, mz, fl] of [[5, 5, 2], [6, 5, 2], [8, 5, 2], [5, 7, 1], [7, 7, 1]]) {
+  for (const [mx, mz, fl] of [[6, 7, 2], [7, 7, 2], [10, 7, 2], [6, 9, 1], [10, 9, 1], [11, 6, 2]]) {
     tiles[_tgIdx(mx, mz)].building = {
       type: 'house',
       color: _tgPick(charDef.palettes, rng),
@@ -285,7 +289,7 @@ function _tgBuildLighthouseHarbor(tiles, charDef, rng) {
     };
   }
 
-  for (const [fx, fz] of [[5, 3], [6, 2], [7, 2], [8, 3], [3, 9], [10, 4], [3, 7]]) {
+  for (const [fx, fz] of [[6, 4], [8, 3], [9, 3], [10, 4], [3, 12], [13, 5], [4, 9]]) {
     const t = tiles[_tgIdx(fx, fz)];
     if (isInsideBottle(fx, fz) && t.level > 0 && !t.trackMask && !t.building && !t.road) {
       t.nature = { type: _tgPick(charDef.floraPool, rng), seed: fx * 37 + fz * 19 };
@@ -294,41 +298,48 @@ function _tgBuildLighthouseHarbor(tiles, charDef, rng) {
 }
 
 function _tgBuildStarryGrand(tiles, charDef, rng) {
-  // 全地形旗舰岛：西海湾灯塔 + 南栈桥 + 东北山丘隧道神社 + 双线分岔 + 二层不夜町屋街 + 温泉
-  for (let z = 2; z <= 10; z++) {
-    for (let x = 2; x <= 11; x++) {
+  // 18×18 全地形旗舰岛：西海湾灯塔 + 南栈桥 + 东北山丘隧道神社立体叠建 + 双线分岔 + 二层不夜町屋街 + 温泉
+  for (let z = 2; z <= 14; z++) {
+    for (let x = 2; x <= 15; x++) {
       if (!isInsideBottle(x, z)) continue;
-      if (Math.hypot(x - 6.5, z - 5.8) <= 4.55) {
+      if (Math.hypot(x - 8.5, z - 8.0) <= 6.2) {
         tiles[_tgIdx(x, z)].level = 1;
       }
     }
   }
-  for (const [sx, sz] of [[5, 9], [6, 9], [7, 9], [5, 10], [6, 10], [7, 10]]) {
-    tiles[_tgIdx(sx, sz)].level = 0;
+  for (let z = 11; z <= 14; z++) {
+    for (let x = 6; x <= 10; x++) {
+      tiles[_tgIdx(x, z)].level = 0;
+    }
   }
-  for (const [hx, hz] of [[7, 2], [8, 2], [9, 2], [10, 2], [8, 3], [9, 3], [10, 3]]) {
+  for (const [hx, hz] of [
+    [9, 3], [10, 3], [11, 3], [12, 3], [13, 3],
+    [9, 4], [10, 4], [11, 4], [12, 4], [13, 4],
+  ]) {
     tiles[_tgIdx(hx, hz)].level = 2;
   }
-  tiles[_tgIdx(9, 2)].level = 3;
-  tiles[_tgIdx(2, 9)].level = 1;
+  tiles[_tgIdx(11, 3)].level = 3;
+  tiles[_tgIdx(3, 12)].level = 1;
+  tiles[_tgIdx(2, 12)].level = 1;
 
-  // 主干 + 分岔山海双环
-  _tgConnectRoute(tiles, [[0, 6], [4, 6], [4, 9], [9, 9], [9, 6], [13, 6]]);
-  _tgConnectRoute(tiles, [[4, 6], [4, 3], [10, 3], [10, 6], [9, 6]]);
+  // 主干 + 分岔山海双环 (穿过 (10,4)-(12,4) 隧道!)
+  _tgConnectRoute(tiles, [[PORTAL_WEST.gx, PORTAL_WEST.gz], [5, 8], [5, 12], [12, 12], [12, 8], [PORTAL_EAST.gx, PORTAL_EAST.gz]]);
+  _tgConnectRoute(tiles, [[5, 8], [5, 4], [13, 4], [13, 8], [12, 8]]);
   tiles[_tgIdx(PORTAL_WEST.gx, PORTAL_WEST.gz)].trackMask |= DIR_W;
   tiles[_tgIdx(PORTAL_EAST.gx, PORTAL_EAST.gz)].trackMask |= DIR_E;
 
-  for (const [rx, rz] of [[5, 6], [6, 6], [7, 6], [8, 6], [6, 5], [7, 5], [7, 4], [8, 4], [8, 5], [6, 7], [7, 7]]) {
+  for (const [rx, rz] of [[6, 8], [7, 8], [8, 8], [9, 8], [10, 8], [8, 7], [9, 7], [9, 5], [10, 5], [8, 9], [9, 9]]) {
     if (isInsideBottle(rx, rz)) tiles[_tgIdx(rx, rz)].road = true;
   }
 
-  tiles[_tgIdx(3, 5)].building = { type: 'station', color: 'slate', floors: 1, variant: 0 };
-  tiles[_tgIdx(11, 5)].building = { type: 'station', color: 'vermilion', floors: 1, variant: 1 };
-  tiles[_tgIdx(2, 9)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
-  tiles[_tgIdx(9, 2)].building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
-  tiles[_tgIdx(8, 7)].building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+  tiles[_tgIdx(4, 7)].building = { type: 'station', color: 'slate', floors: 1, variant: 0 };
+  tiles[_tgIdx(14, 7)].building = { type: 'station', color: 'vermilion', floors: 1, variant: 1 };
+  tiles[_tgIdx(2, 12)].building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+  // 山体隧道上方叠建神社与樱花树，直观展示三维立体感
+  tiles[_tgIdx(11, 4)].building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+  tiles[_tgIdx(10, 9)].building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
 
-  for (const [mx, mz, fl] of [[5, 5, 2], [5, 7, 2], [6, 4, 1], [6, 8, 2], [7, 8, 1], [8, 8, 1]]) {
+  for (const [mx, mz, fl] of [[6, 7, 2], [6, 9, 2], [7, 6, 1], [7, 10, 2], [8, 10, 1], [10, 7, 2], [11, 9, 1]]) {
     tiles[_tgIdx(mx, mz)].building = {
       type: 'house',
       color: _tgPick(charDef.palettes, rng),
@@ -337,10 +348,10 @@ function _tgBuildStarryGrand(tiles, charDef, rng) {
     };
   }
 
-  const floraCoords = [[3, 4], [5, 4], [7, 2], [8, 2], [10, 2], [10, 7], [3, 7], [3, 8], [5, 8]];
+  const floraCoords = [[4, 5], [6, 5], [9, 3], [10, 3], [10, 4], [12, 4], [13, 9], [4, 9], [4, 10], [6, 10]];
   for (const [fx, fz] of floraCoords) {
     const t = tiles[_tgIdx(fx, fz)];
-    if (isInsideBottle(fx, fz) && t.level > 0 && !t.trackMask && !t.building && !t.road) {
+    if (isInsideBottle(fx, fz) && t.level > 0 && !t.building && !t.road && (!t.trackMask || t.level >= 2)) {
       t.nature = { type: _tgPick(charDef.floraPool, rng), seed: fx * 37 + fz * 19 };
     }
   }
@@ -360,7 +371,7 @@ export function planThemedTown(characterId = 'random', seed = Date.now()) {
 
   // 生成“地形 -> 铁轨（从西向东铺进）-> 小路 -> 建筑 -> 植物”的自然生长工序列表
   const steps = [];
-  const centerDist = (x, z) => Math.hypot(x - 6.5, z - 6.0);
+  const centerDist = (x, z) => Math.hypot(x - HALF_GRID, z - HALF_GRID);
 
   // 1. 地形由内而外层层隆起
   const landCoords = [];

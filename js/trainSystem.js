@@ -4,6 +4,8 @@ import {
   DIR_E,
   DIR_INFO,
   DIRS,
+  HALF_GRID,
+  TILE_SIZE,
   LEVEL_H,
   RAIL_Y,
   TRAIN_SKIN_MAP,
@@ -16,6 +18,7 @@ import {
   pickExitDir,
   findBestSpawnTrack,
   isTunnelTile,
+  BOTTLE_RADIUS,
   PORTAL_WEST,
   PORTAL_EAST,
   detectPortalRoute,
@@ -23,6 +26,12 @@ import {
 } from './railGraph.js';
 import { createVolumetricBeamMaterial } from './meshBuilder.js';
 import { onTwos, MOTION_EASE } from './motionAndQuality.js';
+
+const _TS_GATE_X = HALF_GRID + 0.5;
+const _TS_SKY_START_X = _TS_GATE_X + 3.2;
+const _TS_SKY_END_X = _TS_GATE_X + 4.4;
+const _TS_STEAM_CUTOFF_X = _TS_GATE_X + 1.5;
+const _TS_PORTAL_Z = (PORTAL_WEST.gz - HALF_GRID) * TILE_SIZE;
 
 function _trMergeMeshes(meshes, material, withVertexColors = true) {
   if (!meshes || meshes.length === 0) return null;
@@ -314,7 +323,7 @@ class TrainInstance {
     // 弧长历史轨迹缓冲，用于多节车厢平滑滞后跟随
     this.totalDist = 0;
     this.trail = []; // { s, x, y, z, yaw }
-    this.headPos = new THREE.Vector3(-8.6, RAIL_Y, -0.5);
+    this.headPos = new THREE.Vector3(-(_TS_GATE_X + 1.6), RAIL_Y, _TS_PORTAL_Z);
     this.headYaw = Math.PI * 0.5;
   }
 
@@ -373,8 +382,8 @@ class TrainInstance {
     this.totalDist = 0;
 
     const sign = side === 'west' ? 1 : -1;
-    const startWx = side === 'west' ? -10.2 : 10.2;
-    this.headPos.set(startWx, RAIL_Y, -0.5);
+    const startWx = side === 'west' ? -_TS_SKY_START_X : _TS_SKY_START_X;
+    this.headPos.set(startWx, RAIL_Y, _TS_PORTAL_Z);
     this.headYaw = Math.atan2(sign, 0);
 
     for (let k = 24; k >= 0; k--) {
@@ -383,7 +392,7 @@ class TrainInstance {
         s: -back,
         x: startWx - sign * back,
         y: RAIL_Y,
-        z: -0.5,
+        z: _TS_PORTAL_Z,
         yaw: this.headYaw,
       });
     }
@@ -454,18 +463,18 @@ class TrainInstance {
 
       if (this.phase === 'approach') {
         const sign = this.portalSide === 'west' ? 1 : -1;
-        const gateX = this.portalSide === 'west' ? -7.0 : 7.0;
+        const gateX = this.portalSide === 'west' ? -_TS_GATE_X : _TS_GATE_X;
         const distToGate = Math.abs(gateX - this.headPos.x);
         this.headYaw = Math.atan2(sign, 0);
         if (remaining < distToGate) {
           this.headPos.x += sign * remaining;
           this.headPos.y = RAIL_Y;
-          this.headPos.z = -0.5;
+          this.headPos.z = _TS_PORTAL_Z;
           this.totalDist += remaining;
           this.recordTrailPoint();
           remaining = 0;
         } else {
-          this.headPos.set(gateX, RAIL_Y, -0.5);
+          this.headPos.set(gateX, RAIL_Y, _TS_PORTAL_Z);
           this.totalDist += distToGate;
           this.recordTrailPoint();
           remaining -= distToGate;
@@ -490,13 +499,13 @@ class TrainInstance {
 
       if (this.phase === 'depart') {
         const sign = Math.sin(this.headYaw) >= 0 ? 1 : -1;
-        const endX = sign > 0 ? 11.4 : -11.4;
+        const endX = sign > 0 ? _TS_SKY_END_X : -_TS_SKY_END_X;
         const distToEnd = Math.abs(endX - this.headPos.x);
         this.headYaw = Math.atan2(sign, 0);
         if (remaining < distToEnd) {
           this.headPos.x += sign * remaining;
           this.headPos.y = RAIL_Y;
-          this.headPos.z = -0.5;
+          this.headPos.z = _TS_PORTAL_Z;
           this.totalDist += remaining;
           this.recordTrailPoint();
           remaining = 0;
@@ -549,14 +558,14 @@ class TrainInstance {
         // 检查是否正从西或东玻璃球门环穿出天际
         if (this.gx === PORTAL_WEST.gx && this.gz === PORTAL_WEST.gz && this.exitDir === DIR_W) {
           this.phase = 'depart';
-          this.headPos.set(-7.0, RAIL_Y, -0.5);
+          this.headPos.set(-_TS_GATE_X, RAIL_Y, _TS_PORTAL_Z);
           this.headYaw = Math.atan2(-1, 0);
           this.recordTrailPoint();
           continue;
         }
         if (this.gx === PORTAL_EAST.gx && this.gz === PORTAL_EAST.gz && this.exitDir === DIR_E) {
           this.phase = 'depart';
-          this.headPos.set(7.0, RAIL_Y, -0.5);
+          this.headPos.set(_TS_GATE_X, RAIL_Y, _TS_PORTAL_Z);
           this.headYaw = Math.atan2(1, 0);
           this.recordTrailPoint();
           continue;
@@ -739,7 +748,7 @@ class TrainInstance {
     }
 
     // 蒸汽机车噗噗冒白烟
-    if (this.skin.isSteam && speedMult > 0.05 && this.stopTimer <= 0 && Math.abs(this.headPos.x) < 8.5) {
+    if (this.skin.isSteam && speedMult > 0.05 && this.stopTimer <= 0 && Math.abs(this.headPos.x) < _TS_STEAM_CUTOFF_X) {
       this.smokeTimer += dt * (0.8 + speedMult);
       if (this.smokeTimer >= 0.24) {
         this.smokeTimer = 0;
@@ -871,7 +880,7 @@ export class TrainAndLifeSystem {
         }
         if (tile.level === 0 && !tile.trackMask && !tile.road) {
           const { wx, wz } = gridToWorld(x, z);
-          if (Math.hypot(wx, wz) < 5.6) {
+          if (Math.hypot(wx, wz) < BOTTLE_RADIUS - 1.2) {
             seaCells.push({ x, z });
           }
         }
@@ -973,10 +982,10 @@ export class TrainAndLifeSystem {
     }
     for (let i = 0; i < 3; i++) {
       this.seagulls.push({
-        cx: (i - 1) * 2.1,
-        cz: (i % 2 === 0 ? -2.2 : 2.5),
-        radius: 2.2 + i * 0.55,
-        height: 3.1 + i * 0.4,
+        cx: (i - 1) * 2.8,
+        cz: (i % 2 === 0 ? -2.9 : 3.2),
+        radius: 2.8 + i * 0.7,
+        height: 3.4 + i * 0.45,
         speed: 0.42 + i * 0.08,
         phase: i * 2.0,
       });

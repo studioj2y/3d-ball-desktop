@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   GRID_SIZE,
+  HALF_GRID,
   TILE_SIZE,
   LEVEL_H,
   WATER_Y,
@@ -24,6 +25,7 @@ import {
   isSwitchTile,
   getNearestFacingAngle,
   isInsideBottle,
+  BOTTLE_RADIUS,
   PORTAL_WEST,
   PORTAL_EAST,
 } from './railGraph.js';
@@ -687,9 +689,14 @@ function createPlaqueTexture() {
  */
 export function createDioramaBase(scene, assets) {
   const baseGroup = new THREE.Group();
-  const radiusWater = 6.96;
-  const sphereR = 7.95;
+  const radiusWater = BOTTLE_RADIUS + 0.11; // 8.96 for 18x18
+  const sphereR = radiusWater + 0.99;       // 9.95
   const sphereCenterY = 0.25;
+  const rockTopR = radiusWater + 0.12;      // 9.08
+  const rockHeight = 6.8;
+  const rimR = radiusWater + 0.09;          // 9.05
+  const skyStartX = radiusWater + 0.04;     // 9.00
+  const baseScale = radiusWater / 6.96;
 
   const brassMat = new THREE.MeshStandardMaterial({ color: '#d9b563', metalness: 0.66, roughness: 0.32 });
   const portalLampMat = new THREE.MeshStandardMaterial({
@@ -703,31 +710,32 @@ export function createDioramaBase(scene, assets) {
   const mossMat = new THREE.MeshLambertMaterial({ color: '#62b359', flatShading: true });
   const grassCapMat = new THREE.MeshLambertMaterial({ color: '#88cc5c', flatShading: true });
 
-  // 1. 深邃 3D 浮空岛雕塑感岩锥 (y ≈ 0.17 下延至 -5.63，采用饱满弧形肩部轮廓)
-  const rockGeo = new THREE.CylinderGeometry(7.08, 0.14, 5.8, 28, 8, false);
+  // 1. 深邃 3D 浮空岛雕塑感岩锥（随 BOTTLE_RADIUS 等比扩张，保留饱满弧形肩部轮廓）
+  const rockGeo = new THREE.CylinderGeometry(rockTopR, 0.18, rockHeight, 32, 8, false);
   const rPos = rockGeo.attributes.position;
   const rCols = new Float32Array(rPos.count * 3);
   const cTop = new THREE.Color('#baa48c');
   const cMid = new THREE.Color('#8a7a78');
   const cTip = new THREE.Color('#635f82');
   const tmpCol = new THREE.Color();
+  const rockHalfH = rockHeight * 0.5;
 
   for (let i = 0; i < rPos.count; i++) {
     const x = rPos.getX(i);
     const y = rPos.getY(i);
     const z = rPos.getZ(i);
     const horizR = Math.hypot(x, z);
-    const tDown = Math.max(0, Math.min(1, (2.9 - y) / 5.8));
+    const tDown = Math.max(0, Math.min(1, (rockHalfH - y) / rockHeight));
 
     if (horizR > 0.08 && tDown > 0.03) {
       const theta = Math.atan2(z, x);
       const prof = Math.pow(Math.max(0, 1 - Math.pow(tDown, 1.45)), 0.65);
-      const baseTargetR = Math.max(0.14, 7.08 * prof);
+      const baseTargetR = Math.max(0.18, rockTopR * prof);
       const crag = tDown < 0.96
-        ? (Math.sin(theta * 5 + y * 1.1) * 0.58 + Math.cos(theta * 9 - y * 0.7) * 0.42) *
-          (0.62 * Math.sin(tDown * Math.PI))
+        ? (Math.sin(theta * 5 + y * 1.1) * 0.66 + Math.cos(theta * 9 - y * 0.7) * 0.48) *
+          (0.68 * Math.sin(tDown * Math.PI))
         : 0;
-      const targetR = Math.max(0.12, baseTargetR + crag);
+      const targetR = Math.max(0.16, baseTargetR + crag);
       const scale = targetR / horizR;
       rPos.setX(i, x * scale);
       rPos.setZ(i, z * scale);
@@ -750,7 +758,7 @@ export function createDioramaBase(scene, assets) {
     flatShading: true,
   });
   const rockMesh = new THREE.Mesh(rockGeo, rockMat);
-  rockMesh.position.y = WATER_Y - 2.95;
+  rockMesh.position.y = WATER_Y - rockHalfH - 0.05;
   rockMesh.castShadow = true;
   rockMesh.receiveShadow = true;
   baseGroup.add(rockMesh);
@@ -759,9 +767,9 @@ export function createDioramaBase(scene, assets) {
   const spireGroup = new THREE.Group();
   const spireMat = new THREE.MeshLambertMaterial({ color: '#7b6e78', flatShading: true });
   const spurs = [
-    { angle: 2.15, radial: 5.0, topY: -1.1, height: 3.3, rad: 1.35 },
-    { angle: 4.15, radial: 4.8, topY: -1.3, height: 3.6, rad: 1.25 },
-    { angle: 5.75, radial: 5.1, topY: -1.0, height: 3.0, rad: 1.15 },
+    { angle: 2.15, radial: 5.0 * baseScale, topY: -1.15, height: 3.7, rad: 1.48 },
+    { angle: 4.15, radial: 4.8 * baseScale, topY: -1.35, height: 4.0, rad: 1.38 },
+    { angle: 5.75, radial: 5.1 * baseScale, topY: -1.05, height: 3.3, rad: 1.28 },
   ];
   for (const sp of spurs) {
     const sg = new THREE.ConeGeometry(sp.rad, sp.height, 6);
@@ -776,16 +784,18 @@ export function createDioramaBase(scene, assets) {
   mergeStaticGroupByMaterial(spireGroup);
   baseGroup.add(spireGroup);
 
-  // 上缘垂挂 14 簇苍翠青苔帘（合并为单个 Mesh）
+  const portalZ = (PORTAL_WEST.gz - HALF_GRID) * TILE_SIZE; // -0.5
+
+  // 上缘垂挂 20 簇苍翠青苔帘（合并为单个 Mesh）
   const mossGroup = new THREE.Group();
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2 + 0.22;
-    const vx = Math.cos(a) * 6.95;
-    const vz = Math.sin(a) * 6.95;
-    if (Math.abs(vz + 0.5) < 0.7) continue;
-    if (vz > 6.4 && Math.abs(vx) < 0.8) continue;
-    const h = 0.55 + (i % 3) * 0.25;
-    const moss = new THREE.Mesh(new THREE.ConeGeometry(0.32, h, 4), mossMat);
+  for (let i = 0; i < 20; i++) {
+    const a = (i / 20) * Math.PI * 2 + 0.22;
+    const vx = Math.cos(a) * (radiusWater - 0.01);
+    const vz = Math.sin(a) * (radiusWater - 0.01);
+    if (Math.abs(vz - portalZ) < 0.72 && Math.abs(vx) > radiusWater - 1.2) continue;
+    if (vz > radiusWater - 0.6 && Math.abs(vx) < 0.85) continue;
+    const h = 0.6 + (i % 3) * 0.26;
+    const moss = new THREE.Mesh(new THREE.ConeGeometry(0.34, h, 4), mossMat);
     moss.rotation.x = Math.PI;
     moss.rotation.y = a;
     moss.position.set(vx * 0.99, WATER_Y - 0.12 - h * 0.45, vz * 0.99);
@@ -798,11 +808,11 @@ export function createDioramaBase(scene, assets) {
   // 5 块绕浮空锥体缓慢上下呼吸的悬浮碎岩（每块合并为单 Draw Call，无阴影开销）
   const satellites = [];
   const satDefs = [
-    { x: -4.9, y: -2.6, z: 3.6, r: 0.42, grass: true, phase: 0.3 },
-    { x: 5.2, y: -3.2, z: 2.9, r: 0.44, grass: true, phase: 1.9 },
-    { x: -3.8, y: -2.8, z: -4.5, r: 0.34, grass: false, phase: 3.4 },
-    { x: 4.3, y: -4.1, z: -4.2, r: 0.38, grass: true, phase: 4.9 },
-    { x: -1.1, y: -4.4, z: 4.9, r: 0.30, grass: false, phase: 5.7 },
+    { x: -4.9 * baseScale, y: -2.8, z: 3.6 * baseScale, r: 0.46, grass: true, phase: 0.3 },
+    { x: 5.2 * baseScale, y: -3.5, z: 2.9 * baseScale, r: 0.48, grass: true, phase: 1.9 },
+    { x: -3.8 * baseScale, y: -3.0, z: -4.5 * baseScale, r: 0.38, grass: false, phase: 3.4 },
+    { x: 4.3 * baseScale, y: -4.4, z: -4.2 * baseScale, r: 0.42, grass: true, phase: 4.9 },
+    { x: -1.1 * baseScale, y: -4.8, z: 4.9 * baseScale, r: 0.34, grass: false, phase: 5.7 },
   ];
   const satRockMat = new THREE.MeshLambertMaterial({ color: '#78685c', flatShading: true });
   const satMergedMat = assets?.mat('satVertexCol') || new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
@@ -829,14 +839,14 @@ export function createDioramaBase(scene, assets) {
 
   // 2. 圆形石碗护岸堤（合并为单个 Mesh，在东西穿球门与南瀑布处自动留出豁口）
   const rimGroup = new THREE.Group();
-  const rimSegs = 64;
+  const rimSegs = 80;
   for (let i = 0; i < rimSegs; i++) {
     const a = ((i + 0.5) / rimSegs) * Math.PI * 2;
-    const rx = Math.cos(a) * 7.05;
-    const rz = Math.sin(a) * 7.05;
-    if (Math.abs(rz + 0.5) < 0.36 && Math.abs(rx) > 6.2) continue; // 东西铁路出口
-    if (rz > 6.5 && Math.abs(rx) < 0.38) continue; // 南缘瀑布出口
-    const segLen = (Math.PI * 2 * 7.05) / rimSegs + 0.04;
+    const rx = Math.cos(a) * rimR;
+    const rz = Math.sin(a) * rimR;
+    if (Math.abs(rz - portalZ) < 0.38 && Math.abs(rx) > radiusWater - 0.8) continue; // 东西铁路出口
+    if (rz > radiusWater - 0.5 && Math.abs(rx) < 0.4) continue; // 南缘瀑布出口
+    const segLen = (Math.PI * 2 * rimR) / rimSegs + 0.04;
     const stoneSeg = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, segLen), stoneRimHiMat);
     stoneSeg.position.set(rx, WATER_Y + 0.04, rz);
     stoneSeg.rotation.y = -a;
@@ -847,15 +857,15 @@ export function createDioramaBase(scene, assets) {
   mergeStaticGroupByMaterial(rimGroup);
   baseGroup.add(rimGroup);
 
-  // 3. 圆形海底深盆与动态极坐标碧海圆盘 (R = 6.96)
-  const seabed = new THREE.Mesh(new THREE.CircleGeometry(6.95, 48), seabedMat);
+  // 3. 圆形海底深盆与动态极坐标碧海圆盘
+  const seabed = new THREE.Mesh(new THREE.CircleGeometry(radiusWater - 0.01, 56), seabedMat);
   seabed.rotation.x = -Math.PI / 2;
   seabed.position.y = 0.02;
   seabed.receiveShadow = true;
   baseGroup.add(seabed);
 
   const hitPlane = new THREE.Mesh(
-    new THREE.CircleGeometry(6.95, 48),
+    new THREE.CircleGeometry(radiusWater - 0.01, 56),
     new THREE.MeshBasicMaterial({ visible: false })
   );
   hitPlane.rotation.x = -Math.PI / 2;
@@ -956,7 +966,7 @@ export function createDioramaBase(scene, assets) {
   baseGroup.add(waterMesh);
 
   // 4. 南侧云瀑丝带与雾化下落水花
-  const fallH = WATER_Y + 4.2;
+  const fallH = WATER_Y + 4.8;
   const fallMat = new THREE.MeshBasicMaterial({
     color: '#c9f2fc',
     transparent: true,
@@ -964,15 +974,15 @@ export function createDioramaBase(scene, assets) {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const fallRibbon = new THREE.Mesh(new THREE.PlaneGeometry(0.62, fallH, 2, 10), fallMat);
-  fallRibbon.position.set(0, WATER_Y - fallH * 0.5, 6.98);
+  const fallRibbon = new THREE.Mesh(new THREE.PlaneGeometry(0.68, fallH, 2, 10), fallMat);
+  fallRibbon.position.set(0, WATER_Y - fallH * 0.5, radiusWater + 0.02);
   fallRibbon.castShadow = false;
   fallRibbon.receiveShadow = false;
   fallRibbon.raycast = () => {};
   baseGroup.add(fallRibbon);
 
   const waterfallDrops = [];
-  const dropGeo = new THREE.SphereGeometry(0.075, 6, 6);
+  const dropGeo = new THREE.SphereGeometry(0.08, 6, 6);
   const dropMat = new THREE.MeshBasicMaterial({ color: '#eefcff', transparent: true, opacity: 0.72, depthWrite: false });
   const dropInst = new THREE.InstancedMesh(dropGeo, dropMat, 20);
   dropInst.castShadow = false;
@@ -985,16 +995,16 @@ export function createDioramaBase(scene, assets) {
     waterfallDrops.push({
       age: (i / 20) * 1.5,
       life: 1.5,
-      ox: (Math.random() - 0.5) * 0.45,
-      oz: 7.0 + Math.random() * 0.08,
+      ox: (Math.random() - 0.5) * 0.48,
+      oz: radiusWater + 0.04 + Math.random() * 0.08,
     });
   }
   const mistMat = new THREE.MeshBasicMaterial({ color: '#f2fbff', transparent: true, opacity: 0.36, depthWrite: false });
   const mistGroup = new THREE.Group();
   for (let i = -1; i <= 1; i++) {
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.38 - Math.abs(i) * 0.08, 8, 8), mistMat);
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(0.42 - Math.abs(i) * 0.08, 8, 8), mistMat);
     puff.scale.set(1.3, 0.7, 1.0);
-    puff.position.set(i * 0.34, -4.15, 6.96);
+    puff.position.set(i * 0.36, -4.75, radiusWater);
     puff.castShadow = false;
     puff.raycast = () => {};
     mistGroup.add(puff);
@@ -1062,10 +1072,9 @@ export function createDioramaBase(scene, assets) {
   baseGroup.add(glassSphere);
 
   // 赤道细铜框 + 西/东穿球黄铜门环与小信号灯（同材质全部合批）
-  const portalZ = (6 - (GRID_SIZE - 1) / 2) * TILE_SIZE; // -0.5
-  const portalRingGeo = new THREE.TorusGeometry(0.66, 0.05, 10, 24);
+  const portalRingGeo = new THREE.TorusGeometry(0.68, 0.055, 10, 24);
   const portalGroup = new THREE.Group();
-  const eqRing = new THREE.Mesh(new THREE.TorusGeometry(7.96, 0.04, 8, 64), brassMat);
+  const eqRing = new THREE.Mesh(new THREE.TorusGeometry(sphereR + 0.01, 0.045, 8, 72), brassMat);
   eqRing.position.set(0, sphereCenterY, 0);
   eqRing.rotation.x = Math.PI / 2;
   eqRing.castShadow = false;
@@ -1073,7 +1082,7 @@ export function createDioramaBase(scene, assets) {
   eqRing.raycast = () => {};
   portalGroup.add(eqRing);
 
-  for (const pxPos of [-7.05, 7.05]) {
+  for (const pxPos of [-rimR, rimR]) {
     const pRing = new THREE.Mesh(portalRingGeo, brassMat);
     pRing.position.set(pxPos, RAIL_Y + 0.24, portalZ);
     pRing.rotation.y = Math.PI / 2;
@@ -1081,8 +1090,8 @@ export function createDioramaBase(scene, assets) {
     pRing.raycast = () => {};
     portalGroup.add(pRing);
 
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), portalLampMat);
-    lamp.position.set(pxPos, RAIL_Y + 0.92, portalZ);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), portalLampMat);
+    lamp.position.set(pxPos, RAIL_Y + 0.94, portalZ);
     lamp.castShadow = false;
     lamp.raycast = () => {};
     portalGroup.add(lamp);
@@ -1090,18 +1099,18 @@ export function createDioramaBase(scene, assets) {
   mergeStaticGroupByMaterial(portalGroup);
   baseGroup.add(portalGroup);
 
-  // 6. 球外渐隐天际轨道栈桥 (|x| = 7.0..10.6) — 合并为单个 ShaderMesh（1 Draw Call 替代 72 个独立网格）
+  // 6. 球外渐隐天际轨道栈桥 (|x| = skyStartX..skyStartX+4.2) — 合并为单个 ShaderMesh
   const skyGroup = new THREE.Group();
   const sleeperBaseGeo = new THREE.BoxGeometry(0.06, 0.024, 0.34);
   const railBaseGeo = new THREE.BoxGeometry(0.30, 0.026, 0.026);
   const sleeperColMat = new THREE.MeshBasicMaterial({ color: '#6c4932' });
   const railColMat = new THREE.MeshBasicMaterial({ color: '#dce4ec' });
   for (const side of [-1, 1]) {
-    for (let i = 0; i < 12; i++) {
-      const frac = i / 12;
+    for (let i = 0; i < 14; i++) {
+      const frac = i / 14;
       const op = 0.85 * Math.pow(1 - frac, 1.35);
       if (op <= 0.03) continue;
-      const wx = side * (7.0 + (i + 0.5) * 0.3);
+      const wx = side * (skyStartX + (i + 0.5) * 0.3);
 
       const sl = new THREE.Mesh(sleeperBaseGeo, sleeperColMat);
       sl.position.set(wx, RAIL_Y - 0.02, portalZ);
@@ -1128,7 +1137,7 @@ export function createDioramaBase(scene, assets) {
       varying vec3 vColor;
       varying float vAbsX;
       void main() {
-        float frac = clamp((vAbsX - 7.0) / 3.6, 0.0, 1.0);
+        float frac = clamp((vAbsX - ${skyStartX.toFixed(2)}) / 4.2, 0.0, 1.0);
         float alpha = 0.85 * pow(max(0.0, 1.0 - frac), 1.35);
         if (alpha <= 0.02) discard;
         gl_FragColor = vec4(vColor, alpha);
@@ -1175,7 +1184,7 @@ export function createDioramaBase(scene, assets) {
           wd.ox = (Math.random() - 0.5) * 0.45;
         }
         const prog = wd.age / wd.life;
-        dropDummy.position.set(wd.ox, WATER_Y - prog * 4.5, wd.oz);
+        dropDummy.position.set(wd.ox, WATER_Y - prog * 5.1, wd.oz);
         dropDummy.scale.setScalar((0.8 + prog * 0.75) * (1 - prog * 0.35));
         dropDummy.updateMatrix();
         dropInst.setMatrixAt(i, dropDummy.matrix);

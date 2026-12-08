@@ -1,12 +1,13 @@
 /**
- * P2：紧凑型带校验电车岛短码编解码器（SH1- 前缀）
+ * P2：紧凑型带校验电车岛短码编解码器（支持 SH2- 18x18 与向后兼容 SH1- 14x14）
  * 借鉴 littlecity.io 的 save.ts 上下文/RLE + FNV-1a 校验思路
  */
 
-import { GRID_SIZE, PALETTES } from './constants.js';
-import { isInsideBottle } from './railGraph.js';
+import { GRID_SIZE, PALETTES, DIR_E, DIR_W } from './constants.js';
+import { isInsideBottle, PORTAL_WEST, PORTAL_EAST } from './railGraph.js';
 
-const _SC_MAGIC = [0x53, 0x48, 0x01]; // "SH\x01"
+const _SC_MAGIC_V1 = [0x53, 0x48, 0x01]; // "SH\x01" (14x14)
+const _SC_MAGIC_V2 = [0x53, 0x48, 0x02]; // "SH\x02" (18x18)
 const _SC_PALETTE_IDS = PALETTES.map(p => p.id);
 const _SC_BUILDING_TYPES = ['none', 'station', 'house', 'onsen', 'shrine', 'lighthouse'];
 const _SC_NATURE_TYPES = ['none', 'sakura', 'maple', 'pine', 'flowers'];
@@ -48,7 +49,7 @@ function _scFromBase64Url(str) {
 
 export function encodeShareCode(state) {
   const bytes = [];
-  bytes.push(_SC_MAGIC[0], _SC_MAGIC[1], _SC_MAGIC[2]);
+  bytes.push(_SC_MAGIC_V2[0], _SC_MAGIC_V2[1], _SC_MAGIC_V2[2]);
 
   const timeIdx = Math.max(0, _SC_TIMES.indexOf(state.prefs?.timeMode || 'day'));
   const weatherIdx = Math.max(0, _SC_WEATHERS.indexOf(state.prefs?.weatherMode || 'sakura'));
@@ -108,7 +109,7 @@ export function encodeShareCode(state) {
   out[payload.length + 2] = (csum >>> 16) & 0xff;
   out[payload.length + 3] = (csum >>> 24) & 0xff;
 
-  return `SH1-${_scToBase64Url(out)}`;
+  return `SH2-${_scToBase64Url(out)}`;
 }
 
 export function decodeShareCode(rawStr) {
@@ -119,10 +120,15 @@ export function decodeShareCode(rawStr) {
   if (!clean) {
     return { ok: false, error: '分享码不能为空' };
   }
-  if (clean.startsWith('SH1-')) {
+  let codeVersion = 0;
+  if (clean.startsWith('SH2-')) {
+    codeVersion = 2;
+    clean = clean.slice(4);
+  } else if (clean.startsWith('SH1-')) {
+    codeVersion = 1;
     clean = clean.slice(4);
   } else {
-    return { ok: false, error: '分享码版本前缀不匹配（需 SH1- 开头）' };
+    return { ok: false, error: '分享码版本前缀不匹配（需 SH2- 或 SH1- 开头）' };
   }
 
   let raw;
@@ -134,7 +140,8 @@ export function decodeShareCode(rawStr) {
   if (raw.length < 8) {
     return { ok: false, error: '分享码长度不完整' };
   }
-  if (raw[0] !== _SC_MAGIC[0] || raw[1] !== _SC_MAGIC[1] || raw[2] !== _SC_MAGIC[2]) {
+  const expectMagic = codeVersion === 2 ? _SC_MAGIC_V2 : _SC_MAGIC_V1;
+  if (raw[0] !== expectMagic[0] || raw[1] !== expectMagic[1] || raw[2] !== expectMagic[2]) {
     return { ok: false, error: '分享码魔数格式不正确' };
   }
 
@@ -155,17 +162,18 @@ export function decodeShareCode(rawStr) {
   const timeMode = _SC_TIMES[(metaByte >>> 2) & 3] || 'day';
   const weatherMode = _SC_WEATHERS[metaByte & 3] || 'sakura';
 
-  const total = GRID_SIZE * GRID_SIZE;
-  const tiles = [];
+  const srcGridSize = codeVersion === 1 ? 14 : GRID_SIZE;
+  const total = srcGridSize * srcGridSize;
+  const rawTiles = [];
   let cursor = 4;
 
-  while (tiles.length < total && cursor < bodyLen) {
+  while (rawTiles.length < total && cursor < bodyLen) {
     const b0 = raw[cursor++];
     if (b0 === 0x00) {
       if (cursor >= bodyLen) return { ok: false, error: '分享码 RLE 数据截断' };
       const cnt = raw[cursor++];
-      for (let k = 0; k < cnt && tiles.length < total; k++) {
-        tiles.push({
+      for (let k = 0; k < cnt && rawTiles.length < total; k++) {
+        rawTiles.push({
           level: 0,
           trackMask: 0,
           switchIdx: 0,
@@ -185,9 +193,9 @@ export function decodeShareCode(rawStr) {
     let switchIdx = 0;
     let building = null;
     let nature = null;
-    const idx = tiles.length;
-    const gx = idx % GRID_SIZE;
-    const gz = Math.floor(idx / GRID_SIZE);
+    const idx = rawTiles.length;
+    const gx = idx % srcGridSize;
+    const gz = Math.floor(idx / srcGridSize);
 
     if (hasExtra) {
       if (cursor >= bodyLen) return { ok: false, error: '分享码扩展块截断' };
@@ -208,8 +216,8 @@ export function decodeShareCode(rawStr) {
       }
     }
 
-    tiles.push({
-      level: isInsideBottle(gx, gz) ? level : 0,
+    rawTiles.push({
+      level,
       trackMask,
       switchIdx,
       road,
@@ -218,8 +226,48 @@ export function decodeShareCode(rawStr) {
     });
   }
 
-  if (tiles.length !== total) {
-    return { ok: false, error: `分享码地块数量异常（${tiles.length}/${total}）` };
+  if (rawTiles.length !== total) {
+    return { ok: false, error: `分享码地块数量异常（${rawTiles.length}/${total}）` };
+  }
+
+  let tiles = rawTiles;
+  if (codeVersion === 1) {
+    const pad = Math.floor((GRID_SIZE - 14) / 2); // 2
+    tiles = Array.from({ length: GRID_SIZE * GRID_SIZE }, () => ({
+      level: 0,
+      trackMask: 0,
+      switchIdx: 0,
+      road: false,
+      building: null,
+      nature: null,
+    }));
+    for (let lz = 0; lz < 14; lz++) {
+      for (let lx = 0; lx < 14; lx++) {
+        const nx = lx + pad;
+        const nz = lz + pad;
+        const src = rawTiles[lz * 14 + lx];
+        tiles[nz * GRID_SIZE + nx] = {
+          ...src,
+          level: isInsideBottle(nx, nz) ? src.level : 0,
+        };
+      }
+    }
+    const oldWest = tiles[8 * GRID_SIZE + 2];
+    if (oldWest && (oldWest.trackMask & DIR_W)) {
+      tiles[8 * GRID_SIZE + 1].trackMask |= DIR_W | DIR_E;
+      tiles[PORTAL_WEST.gz * GRID_SIZE + PORTAL_WEST.gx].trackMask |= DIR_W | DIR_E;
+    }
+    const oldEast = tiles[8 * GRID_SIZE + 15];
+    if (oldEast && (oldEast.trackMask & DIR_E)) {
+      tiles[8 * GRID_SIZE + 16].trackMask |= DIR_W | DIR_E;
+      tiles[PORTAL_EAST.gz * GRID_SIZE + PORTAL_EAST.gx].trackMask |= DIR_W | DIR_E;
+    }
+  } else {
+    for (let i = 0; i < tiles.length; i++) {
+      const gx = i % GRID_SIZE;
+      const gz = Math.floor(i / GRID_SIZE);
+      if (!isInsideBottle(gx, gz)) tiles[i].level = 0;
+    }
   }
 
   return {

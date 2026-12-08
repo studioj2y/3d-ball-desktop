@@ -145,6 +145,21 @@ class SaveStore:
             atomic_write_text(self.postcards_file, postcards_json)
         return {"ok": True, "saveDir": str(self.save_dir)}
 
+    def clear_bundle(self) -> dict:
+        for p in (self.save_file, self.postcards_file):
+            try:
+                if p.exists():
+                    p.unlink()
+            except Exception:
+                pass
+        if self.backups_dir.exists():
+            for bak in self.backups_dir.glob("*.json"):
+                try:
+                    bak.unlink()
+                except Exception:
+                    pass
+        return {"ok": True, "saveDir": str(self.save_dir)}
+
 
 class DesktopApi:
     def __init__(
@@ -224,6 +239,11 @@ class DesktopApi:
     def save_data(self, save_json: str, postcards_json: str | None = None) -> dict:
         with self._lock:
             return self.store.save_bundle(save_json, postcards_json)
+
+    def clear_save(self) -> dict:
+        with self._lock:
+            self._intro_dismissed = False
+            return self.store.clear_bundle()
 
     def save_png(self, filename: str, data_url: str) -> dict:
         if not self._window:

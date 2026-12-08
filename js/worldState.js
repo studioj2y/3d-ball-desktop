@@ -92,8 +92,31 @@ export class WorldState {
     this.capturedMoods = new Set();
     this.selectedStamp = 'classic';
     this.highestRank = 1;
+    this.finaleShown = false;
     this.prefs = createDefaultPrefs();
     this.initBlank();
+  }
+
+  resetAllToFresh() {
+    this.undoStack.length = 0;
+    this.redoStack.length = 0;
+    this.discovered = new Set();
+    this.completedWishes = [];
+    this.unlockedTools = new Set();
+    this.heardWishes = new Set();
+    this.unlockedTravelerCards = new Set();
+    this.unlockedSkins = new Set(TRAIN_SKINS.filter(s => s.unlockedByDefault).map(s => s.id));
+    this.postcards = [];
+    this.activeWishIdx = 0;
+    this.totalTrips = 0;
+    this.maxTrainSlots = 1;
+    this.islandStamps = new Set();
+    this.capturedMoods = new Set();
+    this.selectedStamp = 'classic';
+    this.highestRank = 1;
+    this.finaleShown = false;
+    this.prefs = createDefaultPrefs();
+    this.loadPreset('bottle');
   }
 
   idx(x, z) {
@@ -165,11 +188,22 @@ export class WorldState {
       changed = true;
     }
 
-    // 铁轨格上不放建筑和树木，但保留路（形成道口）
-    if (t1.building) { t1.building = null; changed = true; }
-    if (t1.nature) { t1.nature = null; changed = true; }
-    if (t2.building) { t2.building = null; changed = true; }
-    if (t2.nature) { t2.nature = null; changed = true; }
+    // 平地/海面轨道不与建筑、树木共存（保留道路形成道口）；Lv.2+ 山体隧道保留山顶建筑与植被以实现立体叠建
+    const clearTileOverlay = t => {
+      if (t.level >= 2) {
+        if (t.building?.type === 'station') {
+          t.building = null;
+          return true;
+        }
+        return false;
+      }
+      let cleared = false;
+      if (t.building) { t.building = null; cleared = true; }
+      if (t.nature) { t.nature = null; cleared = true; }
+      return cleared;
+    };
+    if (clearTileOverlay(t1)) changed = true;
+    if (clearTileOverlay(t2)) changed = true;
 
     return changed;
   }
@@ -183,8 +217,13 @@ export class WorldState {
     const touched = [];
     let connectedCount = 0;
 
-    // 清理格上障碍
-    if (tile.building || tile.nature) {
+    // 清理格上障碍（Lv.2+ 山体隧道保留山顶建筑与植被，仅移除不可建于隧道的车站）
+    if (tile.level >= 2) {
+      if (tile.building?.type === 'station') {
+        tile.building = null;
+        touched.push([x, z]);
+      }
+    } else if (tile.building || tile.nature) {
       tile.building = null;
       tile.nature = null;
       touched.push([x, z]);
@@ -247,101 +286,108 @@ export class WorldState {
     this.initBlank();
 
     if (name === 'blank') {
-      // 中央留一小块可起手的岛屿礁石，左右保留球门入/出短轨引线
-      for (let z = 5; z <= 8; z++) {
-        for (let x = 5; x <= 8; x++) {
+      // 18×18 中央留一小块可起手的岛屿礁石，左右保留球门入/出短轨引线
+      for (let z = 7; z <= 10; z++) {
+        for (let x = 7; x <= 10; x++) {
           this.getTile(x, z).level = 1;
         }
       }
-      this.getTile(6, 5).nature = { type: 'sakura', seed: 12 };
-      this.getTile(7, 7).nature = { type: 'pine', seed: 34 };
+      this.getTile(8, 7).nature = { type: 'sakura', seed: 12 };
+      this.getTile(9, 9).nature = { type: 'pine', seed: 34 };
       this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask = DIR_W | DIR_E;
-      this.getTile(1, 6).trackMask = DIR_W;
+      this.getTile(1, PORTAL_WEST.gz).trackMask = DIR_W;
       this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask = DIR_W | DIR_E;
-      this.getTile(12, 6).trackMask = DIR_E;
+      this.getTile(this.size - 2, PORTAL_EAST.gz).trackMask = DIR_E;
       return;
     }
 
     if (name === 'valley') {
-      // 樱花溪谷：圆形玻璃球边界，中间一道曲折碧海溪谷，左右保留天际球门短轨
+      // 18×18 樱花溪谷：圆形玻璃球边界，中间一道曲折碧海溪谷，左右保留天际球门短轨
       for (let z = 0; z < this.size; z++) {
         for (let x = 0; x < this.size; x++) {
           if (!isInsideBottle(x, z)) continue;
           const t = this.getTile(x, z);
-          const riverZ = 6.5 + Math.sin(x * 0.45) * 1.8;
+          const riverZ = 8.5 + Math.sin(x * 0.36) * 2.1;
           const distRiver = Math.abs(z - riverZ);
-          if (distRiver < 1.15) {
+          if (distRiver < 1.3) {
             t.level = 0;
-          } else if (z <= 2 || z >= 11 || (x >= 10 && z <= 4)) {
-            t.level = (z === 1 || z === 12) ? 3 : 2;
+          } else if (z <= 3 || z >= 14 || (x >= 12 && z <= 5)) {
+            t.level = (z <= 2 || z >= 15) ? 3 : 2;
           } else {
             t.level = 1;
           }
         }
       }
       const decor = [
-        [3, 3, 'sakura'], [4, 2, 'sakura'], [10, 3, 'maple'], [11, 3, 'pine'],
-        [2, 9, 'sakura'], [3, 10, 'flowers'], [9, 10, 'sakura'], [10, 10, 'maple'],
+        [4, 4, 'sakura'], [6, 3, 'sakura'], [12, 4, 'maple'], [13, 4, 'pine'],
+        [3, 12, 'sakura'], [5, 13, 'flowers'], [11, 13, 'sakura'], [13, 12, 'maple'],
       ];
       for (const [x, z, type] of decor) {
         if (isInsideBottle(x, z)) this.getTile(x, z).nature = { type, seed: x * 31 + z * 17 };
       }
-      this.getTile(5, 3).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
-      this.getTile(8, 10).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+      this.getTile(7, 4).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+      this.getTile(10, 13).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
       this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask = DIR_W | DIR_E;
-      this.getTile(1, 6).trackMask = DIR_W;
+      this.getTile(1, PORTAL_WEST.gz).trackMask = DIR_W;
       this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask = DIR_W | DIR_E;
-      this.getTile(12, 6).trackMask = DIR_E;
+      this.getTile(this.size - 2, PORTAL_EAST.gz).trackMask = DIR_E;
       return;
     }
 
     if (name === 'bottle') {
-      // 「瓶中浮空站台」：基础海滨小岛 + 海滨短轨与东西天际球门，保留海湾与山丘地形待玩家亲手连线点亮心愿
-      for (let z = 2; z <= 10; z++) {
-        for (let x = 2; x <= 11; x++) {
+      // 18×18 「瓶中浮空站台」：宽敞海滨主岛 + 东西球门留白短轨 + 东北樱花山丘 + 南湾碧海
+      for (let z = 2; z <= 14; z++) {
+        for (let x = 2; x <= 15; x++) {
           if (!isInsideBottle(x, z)) continue;
-          const dist = Math.hypot(x - 6.5, z - 6.2);
-          if (dist <= 4.75) {
+          const dist = Math.hypot(x - 8.5, z - 8.2);
+          if (dist <= 6.1) {
             this.getTile(x, z).level = 1;
           }
         }
       }
-      // 南侧保留碧海内湾，方便后续架设海上栈桥与太鼓水桥
-      for (const [sx, sz] of [[5, 8], [6, 8], [7, 8], [5, 9], [6, 9], [7, 9], [6, 10], [5, 10], [7, 10]]) {
-        this.getTile(sx, sz).level = 0;
+      // 南侧保留宽阔碧海内湾，方便架设海上栈桥与太鼓水桥
+      for (let z = 10; z <= 14; z++) {
+        for (let x = 6; x <= 10; x++) {
+          this.getTile(x, z).level = 0;
+        }
       }
       // 西南海角灯塔礁石岛（空地预留给灯塔）
-      this.getTile(1, 8).level = 1;
-      this.getTile(2, 8).level = 1;
+      this.getTile(2, 11).level = 1;
+      this.getTile(3, 11).level = 1;
 
-      // 东北角樱花山丘（预留穿山红砖隧道与高坡神社地形）
-      for (const [hx, hz] of [[8, 3], [9, 3], [10, 3], [7, 2], [8, 2], [9, 2], [10, 2], [7, 3]]) {
-        this.getTile(hx, hz).level = 2;
+      // 东北角樱花山丘（预留穿山红砖隧道与山顶神社/树林立体叠建空间）
+      for (const [hx, hz] of [
+        [9, 4], [10, 4], [11, 4], [12, 4], [13, 4],
+        [9, 5], [10, 5], [11, 5], [12, 5],
+        [10, 3], [11, 3], [12, 3],
+      ]) {
+        if (isInsideBottle(hx, hz)) this.getTile(hx, hz).level = 2;
       }
-      this.getTile(9, 2).level = 3;
+      this.getTile(11, 3).level = 3;
+      this.getTile(12, 4).level = 3;
 
-      // 岛内海滨基础短线 (x=2..10, z=6)，与东西球门 (0,6)/(13,6) 保持一格海面留白等待玩家接通
-      for (let gx = 2; gx < 10; gx++) {
-        this.connectTrack(gx, 6, gx + 1, 6);
+      // 岛内海滨基础短线 (x=3..14, z=8)，与东西球门 (0,8)/(17,8) 保持海面留白等待玩家接通
+      for (let gx = 3; gx < 14; gx++) {
+        this.connectTrack(gx, 8, gx + 1, 8);
       }
       this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask = DIR_W | DIR_E;
       this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask = DIR_W | DIR_E;
 
       // 车站后方一段石板散步小路（不穿铁轨，等待玩家延伸成道口）
-      for (const [rx, rz] of [[4, 4], [5, 4], [6, 4]]) {
+      for (const [rx, rz] of [[5, 6], [6, 6], [7, 6]]) {
         this.getTile(rx, rz).road = true;
       }
 
       // 1 座初始木造小车站与 1 栋隔开距离的素雅町屋
-      this.getTile(4, 5).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
-      this.getTile(8, 5).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
+      this.getTile(6, 7).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
+      this.getTile(10, 7).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
 
       // 少量点缀植被（未提前凑齐图鉴或四季心愿）
       const bottleFlora = [
-        [3, 5, 'sakura'],
-        [9, 4, 'sakura'],
-        [10, 7, 'pine'],
-        [4, 7, 'flowers'],
+        [4, 7, 'sakura'],
+        [11, 6, 'sakura'],
+        [12, 9, 'pine'],
+        [5, 9, 'flowers'],
       ];
       for (const [fx, fz, ftype] of bottleFlora) {
         if (!this.getTile(fx, fz).building && !this.getTile(fx, fz).trackMask) {
@@ -351,42 +397,38 @@ export class WorldState {
       return;
     }
 
-    // 默认预设：starter —— 「潮音初始小岛」
-    // 1. 雕塑海湾与主岛轮廓（x:3..11, z:2..9 主岛，西南小海角 (1,8)-(2,8) 放灯塔，东北小山丘放隧道和鸟居）
-    for (let z = 2; z <= 9; z++) {
-      for (let x = 3; x <= 11; x++) {
-        this.getTile(x, z).level = 1;
+    // 默认预设：starter —— 18×18「潮音初始小岛」
+    for (let z = 3; z <= 13; z++) {
+      for (let x = 3; x <= 14; x++) {
+        if (!isInsideBottle(x, z)) continue;
+        if (Math.hypot(x - 8.5, z - 8.2) <= 6.2) {
+          this.getTile(x, z).level = 1;
+        }
       }
     }
-    // 雕刻海岸自然弧度：四角圆润，南侧挖出碧蓝海湾 (x=4..7, z=9) 让海上栈桥横跨！
-    this.getTile(3, 2).level = 0;
-    this.getTile(4, 2).level = 0;
-    this.getTile(11, 2).level = 0;
-    this.getTile(11, 9).level = 0;
-    for (let x = 4; x <= 7; x++) {
-      this.getTile(x, 9).level = 0;
-      this.getTile(x, 8).level = (x === 5 || x === 6) ? 0 : 1;
+    for (let z = 11; z <= 14; z++) {
+      for (let x = 6; x <= 10; x++) {
+        this.getTile(x, z).level = 0;
+      }
     }
-    // 西南海角灯塔礁石岛
-    this.getTile(1, 8).level = 1;
-    this.getTile(1, 7).level = 1;
+    this.getTile(2, 11).level = 1;
+    this.getTile(2, 10).level = 1;
 
-    // 东北角樱花山丘（铁轨将在 z=3, x=7..9 穿过变成红砖隧道！）
     const hill2 = [
-      [7, 3], [8, 3], [9, 3],
-      [7, 2], [8, 2], [9, 2], [10, 2],
-      [8, 4], [9, 4],
+      [9, 4], [10, 4], [11, 4], [12, 4],
+      [9, 5], [10, 5], [11, 5], [12, 5],
+      [10, 3], [11, 3], [12, 3],
     ];
-    for (const [x, z] of hill2) this.getTile(x, z).level = 2;
-    this.getTile(9, 2).level = 3;
-    this.getTile(10, 2).level = 2;
+    for (const [x, z] of hill2) {
+      if (isInsideBottle(x, z)) this.getTile(x, z).level = 2;
+    }
+    this.getTile(11, 3).level = 3;
 
-    // 2. 铺设闭合铁道环线
     const loopPts = [
-      [3, 3], [4, 3], [5, 3], [6, 3], [7, 3], [8, 3], [9, 3], [10, 3],
-      [10, 4], [10, 5], [10, 6], [10, 7], [10, 8], [10, 9],
-      [9, 9], [8, 9], [7, 9], [6, 9], [5, 9], [4, 9], [3, 9],
-      [3, 8], [3, 7], [3, 6], [3, 5], [3, 4],
+      [4, 5], [5, 5], [6, 5], [7, 5], [8, 5], [9, 5], [10, 5], [11, 5], [12, 5], [13, 5],
+      [13, 6], [13, 7], [13, 8], [13, 9], [13, 10], [13, 11], [13, 12],
+      [12, 12], [11, 12], [10, 12], [9, 12], [8, 12], [7, 12], [6, 12], [5, 12], [4, 12],
+      [4, 11], [4, 10], [4, 9], [4, 8], [4, 7], [4, 6],
     ];
     for (let i = 0; i < loopPts.length; i++) {
       const [x1, z1] = loopPts[i];
@@ -394,50 +436,39 @@ export class WorldState {
       this.connectTrack(x1, z1, x2, z2);
     }
 
-    // 3. 石板散步小路：跨海朱红太鼓桥 + 樱花道口 + 商店街 + 通往山顶神社石阶
     const roads = [
-      [1, 7], [2, 7], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6], [7, 6], [8, 6], [9, 6],
-      [6, 5], [6, 4],
-      [7, 4], [8, 2],
+      [2, 9], [3, 9], [3, 8], [4, 8], [5, 8], [6, 8], [7, 8], [8, 8], [9, 8], [10, 8],
+      [8, 7], [8, 6], [9, 6], [10, 4],
     ];
     for (const [x, z] of roads) {
       this.getTile(x, z).road = true;
     }
 
-    // 4. 放置特色建筑
-    // 西侧海滨车站 & 东侧山脚小站
-    this.getTile(4, 5).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
-    this.getTile(9, 7).building = { type: 'station', color: 'slate', floors: 1, variant: 1 };
+    this.getTile(5, 7).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
+    this.getTile(12, 9).building = { type: 'station', color: 'slate', floors: 1, variant: 1 };
 
-    // 町屋商店街（部分叠建 2 层，自动出现拉面暖帘、咖啡遮阳棚与打盹小猫）
-    this.getTile(4, 7).building = { type: 'house', color: 'slate', floors: 2, variant: 0 };
-    this.getTile(5, 7).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
-    this.getTile(7, 7).building = { type: 'house', color: 'wood', floors: 2, variant: 2 };
-    this.getTile(5, 5).building = { type: 'house', color: 'matcha', floors: 1, variant: 0 };
+    this.getTile(6, 9).building = { type: 'house', color: 'slate', floors: 2, variant: 0 };
+    this.getTile(7, 9).building = { type: 'house', color: 'sakura', floors: 1, variant: 1 };
+    this.getTile(9, 9).building = { type: 'house', color: 'wood', floors: 2, variant: 2 };
+    this.getTile(7, 7).building = { type: 'house', color: 'matcha', floors: 1, variant: 0 };
 
-    // 海景温泉旅馆（靠山近水）
-    this.getTile(8, 5).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+    this.getTile(10, 7).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+    this.getTile(11, 5).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+    this.getTile(2, 11).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
 
-    // 东北山顶神社鸟居
-    this.getTile(9, 2).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
-
-    // 西南海角灯塔
-    this.getTile(1, 8).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
-
-    // 5. 樱花与自然点缀
     const flora = [
-      [4, 4, 'sakura'],
-      [5, 4, 'sakura'],
-      [7, 5, 'flowers'],
-      [8, 4, 'sakura'],
-      [9, 4, 'maple'],
-      [10, 2, 'pine'],
-      [7, 2, 'sakura'],
-      [8, 7, 'sakura'],
-      [9, 5, 'pine'],
-      [4, 8, 'flowers'],
-      [11, 5, 'pine'],
-      [11, 7, 'sakura'],
+      [5, 6, 'sakura'],
+      [6, 6, 'sakura'],
+      [9, 7, 'flowers'],
+      [10, 6, 'sakura'],
+      [11, 6, 'maple'],
+      [12, 3, 'pine'],
+      [10, 3, 'sakura'],
+      [10, 10, 'sakura'],
+      [11, 7, 'pine'],
+      [5, 10, 'flowers'],
+      [14, 7, 'pine'],
+      [14, 9, 'sakura'],
     ];
     for (const [x, z, type] of flora) {
       this.getTile(x, z).nature = { type, seed: x * 41 + z * 23 };
@@ -505,6 +536,7 @@ export class WorldState {
       capturedMoods: [...this.capturedMoods],
       selectedStamp: this.selectedStamp,
       highestRank: this.highestRank,
+      finaleShown: Boolean(this.finaleShown),
       prefs: {
         ...this.prefs,
         audio: { ...(this.prefs?.audio || createDefaultPrefs().audio) },
@@ -513,17 +545,54 @@ export class WorldState {
   }
 
   deserialize(data) {
-    if (!data || !Array.isArray(data.tiles) || data.tiles.length !== this.size * this.size) {
+    if (!data || !Array.isArray(data.tiles)) {
       return false;
     }
-    this.tiles = data.tiles.map(t => ({
-      level: Math.max(0, Math.min(3, Number(t.level) || 0)),
-      trackMask: Number(t.trackMask) & 15,
-      switchIdx: Number(t.switchIdx) || 0,
-      road: Boolean(t.road),
-      building: t.building ? { ...t.building } : null,
-      nature: t.nature ? { ...t.nature } : null,
-    }));
+    const len = data.tiles.length;
+    const isLegacy14 = len === 14 * 14;
+    if (!isLegacy14 && len !== this.size * this.size) {
+      return false;
+    }
+    if (isLegacy14) {
+      this.initBlank();
+      const offset = Math.floor((this.size - 14) / 2); // 2
+      for (let lz = 0; lz < 14; lz++) {
+        for (let lx = 0; lx < 14; lx++) {
+          const src = data.tiles[lz * 14 + lx] || {};
+          const nx = lx + offset;
+          const nz = lz + offset;
+          const dst = this.getTile(nx, nz);
+          dst.level = Math.max(0, Math.min(3, Number(src.level) || 0));
+          dst.trackMask = Number(src.trackMask) & 15;
+          dst.switchIdx = Number(src.switchIdx) || 0;
+          dst.road = Boolean(src.road);
+          dst.building = src.building ? { ...src.building } : null;
+          dst.nature = src.nature ? { ...src.nature } : null;
+        }
+      }
+      // 将老版本东西球门 (0,6)->(2,8) 与 (13,6)->(15,8) 自动延展接通至新球门 (0,8) 与 (17,8)
+      const oldWest = this.getTile(2, 8);
+      if (oldWest && (oldWest.trackMask & DIR_W)) {
+        this.connectTrack(1, 8, 2, 8);
+        this.connectTrack(0, 8, 1, 8);
+        this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask |= DIR_W;
+      }
+      const oldEast = this.getTile(15, 8);
+      if (oldEast && (oldEast.trackMask & DIR_E)) {
+        this.connectTrack(15, 8, 16, 8);
+        this.connectTrack(16, 8, 17, 8);
+        this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask |= DIR_E;
+      }
+    } else {
+      this.tiles = data.tiles.map(t => ({
+        level: Math.max(0, Math.min(3, Number(t.level) || 0)),
+        trackMask: Number(t.trackMask) & 15,
+        switchIdx: Number(t.switchIdx) || 0,
+        road: Boolean(t.road),
+        building: t.building ? { ...t.building } : null,
+        nature: t.nature ? { ...t.nature } : null,
+      }));
+    }
     this.presetName = data.presetName || 'custom';
     this.discovered = new Set(Array.isArray(data.discovered) ? data.discovered : []);
     this.completedWishes = Array.isArray(data.completedWishes) ? [...new Set(data.completedWishes)] : [];
@@ -546,6 +615,7 @@ export class WorldState {
     this.capturedMoods = new Set(Array.isArray(data.capturedMoods) ? data.capturedMoods : []);
     this.selectedStamp = data.selectedStamp || 'classic';
     this.highestRank = Math.max(1, Number(data.highestRank) || 1);
+    this.finaleShown = Boolean(data.finaleShown);
     this.prefs = this.mergePrefs(data.prefs);
 
     const hasProgress = this.completedWishes.length > 0 || this.totalTrips > 0;

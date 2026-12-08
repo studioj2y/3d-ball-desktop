@@ -50,11 +50,12 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
 
   if (currentTool === 'erase') {
     let badgeText = '× 无可拆除';
-    if (tile.building) badgeText = '× 拆除建筑';
-    else if (tile.nature) badgeText = '× 移除植物';
+    const hasTopOverlay = Boolean(tile.building || tile.nature || tile.road);
+    if (tile.building) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 拆除山顶建筑（保留隧道）' : '× 拆除建筑';
+    else if (tile.nature) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 移除山顶植物（保留隧道）' : '× 移除植物';
+    else if (tile.road) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 移除山顶小路（保留隧道）' : '× 拆除小路';
     else if (tile.trackMask > 0) badgeText = '× 拆除铁轨';
-    else if (tile.road) badgeText = '× 拆除小路';
-    else if (tile.level > 0) badgeText = '× 降低地形';
+    else if (tile.level > 0 && !hasTopOverlay) badgeText = '× 降低地形';
     return {
       colorHex: '#e0584c',
       fillRgba: 'rgba(224, 88, 76, 0.22)',
@@ -98,10 +99,11 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
       };
     }
     if (tile.level >= 2) {
+      const hasRoofDecor = (tile.building && tile.building.type !== 'station') || tile.nature || tile.road;
       return {
         colorHex: '#cf7644',
         fillRgba: 'rgba(207, 118, 68, 0.26)',
-        badgeText: '🚇 穿山隧道',
+        badgeText: hasRoofDecor ? '🚇 穿山隧道（保留山顶景观）' : '🚇 穿山隧道',
         topY: tile.level * LEVEL_H,
       };
     }
@@ -130,7 +132,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
         topY: WATER_Y,
       };
     }
-    if (tile.trackMask > 0) {
+    if (tile.trackMask > 0 && tile.level < 2) {
       return {
         colorHex: '#f0b83c',
         fillRgba: 'rgba(240, 184, 60, 0.26)',
@@ -142,7 +144,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
       return {
         colorHex: '#d6c19e',
         fillRgba: 'rgba(214, 193, 158, 0.25)',
-        badgeText: '🪜 山坡石阶',
+        badgeText: tile.trackMask > 0 ? '🪜 隧道山顶石阶（叠建）' : '🪜 山坡石阶',
         topY: tile.level * LEVEL_H,
       };
     }
@@ -155,6 +157,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
   }
 
   const baseTop = tile.level === 0 ? WATER_Y : tile.level * LEVEL_H;
+  const onTunnel = tile.level >= 2 && tile.trackMask > 0;
   if (currentTool === 'station') {
     const nearTrack = _uxHasAdjacentTrack(state, gx, gz);
     return {
@@ -165,7 +168,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     };
   }
   if (currentTool === 'house') {
-    let badgeText = '🏮 町屋 / 小店';
+    let badgeText = onTunnel ? '🏮 在隧道山顶叠建町屋' : '🏮 町屋 / 小店';
     if (tile.building?.type === 'house') {
       badgeText = (tile.building.floors || 1) === 1 ? '🏮 再点一次可叠高' : '🏮 切换町屋样式';
     }
@@ -180,7 +183,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#f07c64',
       fillRgba: 'rgba(240, 124, 100, 0.25)',
-      badgeText: '♨️ 温泉旅馆',
+      badgeText: onTunnel ? '♨️ 在隧道山顶叠建温泉' : '♨️ 温泉旅馆',
       topY: baseTop,
     };
   }
@@ -188,7 +191,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#de4d3f',
       fillRgba: 'rgba(222, 77, 63, 0.25)',
-      badgeText: '⛩️ 神社鸟居',
+      badgeText: onTunnel ? '⛩️ 在隧道山顶叠建神社' : '⛩️ 神社鸟居',
       topY: baseTop,
     };
   }
@@ -196,15 +199,16 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#f0a442',
       fillRgba: 'rgba(240, 164, 66, 0.25)',
-      badgeText: '🗼 海边灯塔',
+      badgeText: onTunnel ? '🗼 在高崖隧道山顶叠建灯塔' : '🗼 海边灯塔',
       topY: baseTop,
     };
   }
   if (currentTool === 'nature') {
+    const label = _UX_NATURE_LABELS[natureVariant] || '🌸 樱花树';
     return {
       colorHex: '#f28ab2',
       fillRgba: 'rgba(242, 138, 178, 0.25)',
-      badgeText: _UX_NATURE_LABELS[natureVariant] || '🌸 樱花树',
+      badgeText: onTunnel ? `${label}（隧道山顶叠建）` : label,
       topY: baseTop,
     };
   }
