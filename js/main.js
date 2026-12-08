@@ -54,6 +54,17 @@ import { scanDiscoveriesAndWishes } from './discoveryAndWishes.js';
 import { captureCanvasPostcardDataUrl, downloadDataUrl } from './postcard.js';
 import { DesktopBridge } from './desktopBridge.js';
 import {
+  NATURE_VARIANTS,
+  isToolUnlocked,
+  syncUnlockedTools,
+  getUnlockHintText,
+  getActiveChapterAndDueWishes,
+  computeHintCells,
+  getHintFallbackTip,
+} from './guidance.js';
+import { TravelerSystem } from './travelerSystem.js';
+import { getTravelerAvatarUrl } from './travelerArt.js';
+import {
   initIntroScreen,
   openIntroScreen,
   closeIntroScreenSilently,
@@ -79,6 +90,7 @@ class DioramaApp {
 
     this.currentTool = 'interact';
     this.currentColor = PALETTES[0].id;
+    this.currentNatureVariant = 'sakura';
     this.currentSkin = 'enoden';
     this.trainCount = 1;
 
@@ -115,6 +127,20 @@ class DioramaApp {
     this.lastPostcardUrl = '';
     this.pendingWishRewardId = null;
     this.lastScanResult = null;
+    this.activeTravelerWishId = null;
+    this._lastBuildCell = null;
+    this._lastHeardChecklistOk = new Map();
+    this._lastTravelerSig = '';
+    this._justUnlockedTimers = new Map();
+
+    this.guideHintsGroup = null;
+    this.guideRingGeo = null;
+    this.guideRingMat = null;
+    this.guideRingPool = [];
+    this.guideHintActive = false;
+    this.guideHintExpireTimer = 0;
+    this.guideHintTarget = null;
+    this.travelerSys = null;
 
     this.tileGroups = new Array(GRID_SIZE * GRID_SIZE).fill(null);
     this.animatingTiles = new Map(); // idx -> age
@@ -197,6 +223,36 @@ class DioramaApp {
     this.scene.add(this.worldRoot);
 
     this.trainSys = new TrainAndLifeSystem(this.scene);
+
+    this.travelerSys = new TravelerSystem(this.scene, {
+      bubblesEl: document.getElementById('traveler-bubbles'),
+      arrowsEl: document.getElementById('traveler-arrows'),
+      onSelectTraveler: id => this.focusAndOpenTraveler(id),
+    });
+
+    // 推荐建造格发光引导环（最多 10 个共享几何体，不加入 raycastGrid）
+    this.guideHintsGroup = new THREE.Group();
+    this.guideHintsGroup.name = 'guideHintsGroup';
+    this.guideRingGeo = new THREE.RingGeometry(0.32, 0.44, 24);
+    this.guideRingMat = new THREE.MeshBasicMaterial({
+      color: '#ffbe4d',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.guideRingPool = [];
+    for (let i = 0; i < 10; i++) {
+      const ring = new THREE.Mesh(this.guideRingGeo, this.guideRingMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.visible = false;
+      ring.castShadow = false;
+      ring.receiveShadow = false;
+      ring.raycast = () => {};
+      this.guideHintsGroup.add(ring);
+      this.guideRingPool.push(ring);
+    }
+    this.scene.add(this.guideHintsGroup);
 
     // 悬停网格指示框（语义描边 + 半透明着色填充）
     const boxGeo = new THREE.BoxGeometry(0.98, 0.08, 0.98);
@@ -351,11 +407,17 @@ class DioramaApp {
     p.audio = { ...this.audio.settings };
   }
 
-  applyLoadedStateAndPrefs(syncNativeWindow = false) {
+  applyLoadedStateAndPrefs(syncNativeWindow = false, opts = {}) {
     const p = this.state.prefs;
     this.trainCount = Math.max(1, Math.min(p.trainCount || 1, this.state.maxTrainSlots || 1));
     this.currentSkin = this.state.unlockedSkins.has(p.currentSkin) ? p.currentSkin : 'enoden';
     this.trainSys.speedMultiplier = Number.isFinite(p.speedMult) ? p.speedMult : 1.0;
+
+    const newlyUnlocked = syncUnlockedTools(this.state, { includeTiles: Boolean(opts?.includeTiles) });
+    this.refreshToolLockUi(newlyUnlocked);
+    if (this.currentTool !== 'interact' && !isToolUnlocked(this.currentTool, this.state)) {
+      this.dropTool();
+    }
 
     this.rebuildAllTiles();
     this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
@@ -385,7 +447,16 @@ class DioramaApp {
     this.applyCompactMode(Boolean(p.compactMode), syncNativeWindow);
     this.applyAlwaysOnTop(Boolean(p.alwaysOnTop), syncNativeWindow);
 
-    this.syncDiscoveryAndWishes(true);
+    const hasProgress =
+      this.state.completedWishes.length > 0 ||
+      this.state.totalTrips > 0 ||
+      this.state.heardWishes.size > 0 ||
+      Boolean(this.state.prefs.onboardingDone) ||
+      Boolean(opts?.instantTravelers);
+    this.syncDiscoveryAndWishes(true, {
+      instantTravelers: hasProgress,
+      resetTravelers: true,
+    });
     this.refreshSkinSelect();
     const cntLbl = document.getElementById('train-count-label');
     if (cntLbl) cntLbl.textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
@@ -516,6 +587,7 @@ class DioramaApp {
     this.recollectDynamicRefs();
     this.refreshStaticWorldBatch();
     this.requestShadowRefresh();
+    this.travelerSys?.relocateIfBlocked(this.state);
   }
 
   resetDynamicRefs() {
@@ -554,6 +626,7 @@ class DioramaApp {
     // 局部刷新时重新统计动态引用列表（确保道口/灯塔/温泉引用无残留或缺失）
     this.recollectDynamicRefs();
     this.requestShadowRefresh();
+    this.travelerSys?.relocateIfBlocked(this.state);
     if (!deferBatch) {
       this.scheduleBatchRefresh();
     }
@@ -604,30 +677,82 @@ class DioramaApp {
         btn.className = 'tool-btn' + (t.id === this.currentTool ? ' active' : '');
         btn.dataset.tool = t.id;
         btn.title = `${t.name} (${t.key})`;
-        btn.innerHTML = `<span class="key-hint">${t.key}</span>${t.icon}<span>${t.name}</span>`;
+        btn.innerHTML = `<span class="key-hint">${t.key}</span>${t.icon}<span>${t.name}</span><span class="tool-lock-badge hidden">🔒</span>`;
         btn.addEventListener('click', () => this.selectTool(t.id));
         toolList.appendChild(btn);
       });
     }
 
-    // 2. 色板
-    const pBar = document.getElementById('palette-bar');
-    if (pBar) {
-      PALETTES.forEach(p => {
-        const dot = document.createElement('button');
-        dot.className = 'color-dot' + (p.id === this.currentColor ? ' active' : '');
-        dot.style.background = p.hex;
-        dot.title = p.name;
-        dot.dataset.color = p.id;
-        dot.addEventListener('click', () => {
-          this.currentColor = p.id;
-          pBar.querySelectorAll('.color-dot').forEach(el => el.classList.toggle('active', el.dataset.color === p.id));
-        });
-        pBar.appendChild(dot);
-      });
-    }
-
+    // 2. 色板与自然款式条（由 selectTool 按工具类型切换渲染）
+    this.renderColorPaletteBar();
+    this.refreshToolLockUi();
     this.selectTool(this.currentTool);
+  }
+
+  refreshToolLockUi(newlyUnlocked = []) {
+    const newSet = new Set(Array.isArray(newlyUnlocked) ? newlyUnlocked : []);
+    document.querySelectorAll('#tool-list .tool-btn').forEach(btn => {
+      const toolId = btn.dataset.tool;
+      const toolDef = TOOLS.find(t => t.id === toolId);
+      if (!toolDef) return;
+      const unlocked = isToolUnlocked(toolId, this.state);
+      btn.classList.toggle('locked', !unlocked);
+      btn.setAttribute('aria-disabled', String(!unlocked));
+      const lockBadge = btn.querySelector('.tool-lock-badge');
+      if (lockBadge) {
+        lockBadge.classList.toggle('hidden', unlocked);
+      }
+      btn.title = unlocked
+        ? `${toolDef.name} (${toolDef.key})`
+        : `${toolDef.name} (${toolDef.key}) · 🔒 ${getUnlockHintText(toolId)}`;
+      if (unlocked && newSet.has(toolId)) {
+        btn.classList.remove('just-unlocked');
+        void btn.offsetWidth;
+        btn.classList.add('just-unlocked');
+        const oldTimer = this._justUnlockedTimers.get(toolId);
+        if (oldTimer) clearTimeout(oldTimer);
+        this._justUnlockedTimers.set(toolId, setTimeout(() => {
+          btn.classList.remove('just-unlocked');
+          this._justUnlockedTimers.delete(toolId);
+        }, 3800));
+      }
+    });
+  }
+
+  renderColorPaletteBar() {
+    const pBar = document.getElementById('palette-bar');
+    if (!pBar) return;
+    pBar.innerHTML = '';
+    for (const p of PALETTES) {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = 'color-dot' + (p.id === this.currentColor ? ' active' : '');
+      dot.style.background = p.hex;
+      dot.title = p.name;
+      dot.dataset.color = p.id;
+      dot.addEventListener('click', () => this.selectColor(p.id));
+      pBar.appendChild(dot);
+    }
+  }
+
+  renderNatureVariantBar() {
+    const pBar = document.getElementById('palette-bar');
+    if (!pBar) return;
+    pBar.innerHTML = '';
+    for (const v of NATURE_VARIANTS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nature-chip' + (v.id === this.currentNatureVariant ? ' active' : '');
+      btn.dataset.variant = v.id;
+      btn.textContent = `${v.icon} ${v.label}`;
+      btn.addEventListener('click', () => {
+        this.currentNatureVariant = v.id;
+        pBar.querySelectorAll('.nature-chip').forEach(el => {
+          el.classList.toggle('active', el.dataset.variant === v.id);
+        });
+      });
+      pBar.appendChild(btn);
+    }
   }
 
   selectColor(colorId) {
@@ -637,7 +762,52 @@ class DioramaApp {
     });
   }
 
-  clearGuideHints() {}
+  showGuideHints(cells, tipText = '', targetWishId = null, targetItemIdx = null) {
+    this.clearGuideHints();
+    const list = Array.isArray(cells) ? cells.slice(0, this.guideRingPool.length) : [];
+    for (let i = 0; i < list.length; i++) {
+      const cell = list[i];
+      const ring = this.guideRingPool[i];
+      if (!ring || !cell || !this.state?.inBounds(cell.gx, cell.gz)) continue;
+      const tile = this.state.getTile(cell.gx, cell.gz);
+      const { wx, wz } = gridToWorld(cell.gx, cell.gz);
+      let baseY = !tile || tile.level <= 0 ? WATER_Y : tile.level * LEVEL_H;
+      if (tile?.building?.type === 'house' && (tile.building.floors || 1) === 1) {
+        baseY += 0.06;
+      }
+      ring.position.set(wx, baseY + 0.04, wz);
+      ring.scale.set(1, 1, 1);
+      ring.visible = true;
+    }
+    this.guideHintActive = list.length > 0;
+    this.guideHintExpireTimer = this.guideHintActive ? 12.0 : 0;
+    this.guideHintTarget = (this.guideHintActive && targetWishId)
+      ? { wishId: targetWishId, itemIdx: targetItemIdx }
+      : null;
+    const tipEl = document.getElementById('tool-tip');
+    if (tipEl && tipText) {
+      tipEl.textContent = tipText;
+    }
+  }
+
+  clearGuideHints() {
+    const wasActive = this.guideHintActive;
+    this.guideHintActive = false;
+    this.guideHintExpireTimer = 0;
+    this.guideHintTarget = null;
+    if (Array.isArray(this.guideRingPool)) {
+      for (const ring of this.guideRingPool) {
+        ring.visible = false;
+      }
+    }
+    if (wasActive && this.currentTool !== 'interact') {
+      const tipEl = document.getElementById('tool-tip');
+      const toolDef = TOOLS.find(t => t.id === this.currentTool);
+      if (tipEl && toolDef) {
+        tipEl.textContent = toolDef.tip;
+      }
+    }
+  }
 
   dropTool() {
     this.isDrawing = false;
@@ -654,10 +824,20 @@ class DioramaApp {
   }
 
   selectTool(toolId, opts = {}) {
+    if (toolId !== 'interact' && !isToolUnlocked(toolId, this.state)) {
+      this.showToast('🔒', getUnlockHintText(toolId) || '暂未解锁该工具');
+      return false;
+    }
     const toggleSame = opts?.toggleSame !== false;
     if (toggleSame && toolId !== 'interact' && toolId === this.currentTool) {
       this.dropTool();
-      return;
+      return true;
+    }
+    if (!opts?.keepHints) {
+      this.clearGuideHints?.();
+    }
+    if (toolId === 'nature' && opts?.variant && NATURE_VARIANTS.some(v => v.id === opts.variant)) {
+      this.currentNatureVariant = opts.variant;
     }
     this.currentTool = toolId;
     const held = toolId !== 'interact';
@@ -667,7 +847,18 @@ class DioramaApp {
     document.querySelectorAll('#tool-list .tool-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tool === toolId);
     });
-    document.getElementById('palette-bar')?.classList.toggle('hidden', !toolDef.hasColor);
+    const pBar = document.getElementById('palette-bar');
+    if (pBar) {
+      if (toolId === 'nature') {
+        this.renderNatureVariantBar();
+        pBar.classList.remove('hidden');
+      } else if (toolDef.hasColor) {
+        this.renderColorPaletteBar();
+        pBar.classList.remove('hidden');
+      } else {
+        pBar.classList.add('hidden');
+      }
+    }
     const tipEl = document.getElementById('tool-tip');
     if (tipEl) {
       tipEl.textContent = held
@@ -679,6 +870,7 @@ class DioramaApp {
     }
 
     this.refreshInteractControls();
+    return true;
   }
 
   closeAllPopovers(exceptId = null) {
@@ -965,7 +1157,12 @@ class DioramaApp {
     document.getElementById('rng-mus')?.addEventListener('input', e => { this.audio.setSetting('musicVol', Number(e.target.value)); this.scheduleAutoSave(); });
     document.getElementById('chk-free-build')?.addEventListener('change', e => {
       this.state.prefs.freeBuild = Boolean(e.target.checked);
+      this.refreshToolLockUi();
+      if (!this.state.prefs.freeBuild && this.currentTool !== 'interact' && !isToolUnlocked(this.currentTool, this.state)) {
+        this.dropTool();
+      }
       this.scheduleAutoSave();
+      this.showToast('🧩', this.state.prefs.freeBuild ? '已开启自由建造：全部工具立即可用' : '已关闭自由建造：保留已解锁工具');
     });
 
     // 铁道控制器
@@ -1075,6 +1272,11 @@ class DioramaApp {
     document.getElementById('btn-traveler-close')?.addEventListener('click', () => {
       document.getElementById('modal-traveler')?.classList.add('hidden');
     });
+    document.getElementById('btn-traveler-claim')?.addEventListener('click', () => {
+      if (this.activeTravelerWishId) {
+        this.claimWishById(this.activeTravelerWishId);
+      }
+    });
     document.querySelectorAll('#modal-album .tab-btn').forEach(btn => {
       btn.addEventListener('click', () => this.switchAlbumTab(btn.dataset.tab));
     });
@@ -1114,9 +1316,13 @@ class DioramaApp {
         this.trainCount = Math.max(1, Math.min(this.trainCount, this.state.maxTrainSlots || 1));
         this.rebuildAllTiles();
         this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
-        document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+        const cntLbl = document.getElementById('train-count-label');
+        if (cntLbl) cntLbl.textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
         this.trainSys.rebuildCritters(this.state);
-        this.syncDiscoveryAndWishes(true);
+        const newly = syncUnlockedTools(this.state, { includeTiles: false });
+        this.refreshToolLockUi(newly);
+        this.syncDiscoveryAndWishes(true, { instantTravelers: true, resetTravelers: true });
+        this.clearGuideHints();
         this.scheduleAutoSave();
         document.getElementById('modal-world').classList.add('hidden');
         this.audio.playDiscoveryChime();
@@ -1166,7 +1372,7 @@ class DioramaApp {
       this.state.presetName = res.presetName;
       this.state.prefs.timeMode = res.timeMode;
       this.state.prefs.weatherMode = res.weatherMode;
-      this.applyLoadedStateAndPrefs(false);
+      this.applyLoadedStateAndPrefs(false, { includeTiles: true, instantTravelers: true });
       this.scheduleAutoSave();
       document.getElementById('modal-world')?.classList.add('hidden');
       this.audio.playDiscoveryChime();
@@ -1188,7 +1394,7 @@ class DioramaApp {
         try {
           const obj = JSON.parse(String(reader.result));
           if (this.state.deserialize(obj)) {
-            this.applyLoadedStateAndPrefs(true);
+            this.applyLoadedStateAndPrefs(true, { includeTiles: true, instantTravelers: true });
             this.scheduleAutoSave();
             document.getElementById('modal-world').classList.add('hidden');
             this.showToast('📥', '成功载入沙盘存档！');
@@ -1273,6 +1479,11 @@ class DioramaApp {
           if (this.roamMode) this.toggleRoamMode(false);
           return;
         }
+        const trvModal = document.getElementById('modal-traveler');
+        if (trvModal && !trvModal.classList.contains('hidden')) {
+          trvModal.classList.add('hidden');
+          return;
+        }
         this.closeAllPopovers();
         if (this.currentTool !== 'interact') {
           this.dropTool();
@@ -1331,7 +1542,10 @@ class DioramaApp {
     const trainRoots = this.trainSys.trains
       .filter(t => t.root && t.root.visible && t.active && t.phase !== 'wait')
       .map(t => t.root);
-    const targets = [...trainRoots, this.worldRoot];
+    const travelerHits = (this.isInteractEffective() && this.travelerSys)
+      ? this.travelerSys.getHitMeshes()
+      : [];
+    const targets = [...travelerHits, ...trainRoots, this.worldRoot];
     const hits = this.raycaster.intersectObjects(targets, true);
     for (const h of hits) {
       if (h.object?.userData?.interactType) {
@@ -1372,10 +1586,12 @@ class DioramaApp {
       if (hit && isInsideBottle(hit.gx, hit.gz)) {
         const sample = pickSampleFromTile(this.state.getTile(hit.gx, hit.gz));
         if (sample && sample.toolId && sample.toolId !== 'interact') {
-          this.selectTool(sample.toolId, { toggleSame: false });
-          if (sample.colorId) this.selectColor(sample.colorId);
-          this.audio.playPickSample();
-          this.showToast('🎨', `已吸取「${sample.label}」`);
+          const switched = this.selectTool(sample.toolId, { toggleSame: false, variant: sample.variant });
+          if (switched) {
+            if (sample.colorId) this.selectColor(sample.colorId);
+            this.audio.playPickSample();
+            this.showToast('🎨', `已吸取「${sample.label}」`);
+          }
         }
       }
       this._skipNextPointerDown = true;
@@ -1432,7 +1648,14 @@ class DioramaApp {
     }
     const hit = this.raycastGrid(e);
     if (hit && isInsideBottle(hit.gx, hit.gz)) {
-      const preview = computeHoverPreview(this.state, hit.gx, hit.gz, this.currentTool, this.currentColor);
+      const preview = computeHoverPreview(
+        this.state,
+        hit.gx,
+        hit.gz,
+        this.currentTool,
+        this.currentColor,
+        this.currentNatureVariant
+      );
       const { wx, wz } = gridToWorld(hit.gx, hit.gz);
       const topY = (preview?.topY ?? WATER_Y) + 0.025;
       this.hoverBox.position.set(wx, topY, wz);
@@ -1582,6 +1805,10 @@ class DioramaApp {
       this.showToast('♨️', '热腾腾的温泉池冒起了暖雾～');
     } else if (t === 'crossing') {
       this.audio.playCrossingBell();
+    } else if (t === 'traveler') {
+      if (ud.wishId) {
+        this.openTravelerModal(ud.wishId);
+      }
     }
   }
 
@@ -1745,27 +1972,30 @@ class DioramaApp {
       animCells.push([gx, gz]);
       changed = true;
     } else if (this.currentTool === 'nature') {
-      this.ensureStrokeHistory();
-      if (tile.level === 0) tile.level = 1;
-      if (tile.trackMask > 0) touched.push(...this.state.removeTrackAt(gx, gz));
-      tile.building = null;
-      tile.road = false;
-
-      const order = ['sakura', 'maple', 'pine', 'flowers'];
-      if (isSingleClick && tile.nature) {
-        const nextIdx = (order.indexOf(tile.nature.type) + 1) % order.length;
-        tile.nature = { type: order[nextIdx], seed: gx * 37 + gz * 19 };
-      } else {
-        tile.nature = { type: 'sakura', seed: gx * 37 + gz * 19 };
+      const variant = this.currentNatureVariant || 'sakura';
+      const alreadySame =
+        tile.level >= 1 &&
+        !tile.building &&
+        !tile.road &&
+        tile.trackMask === 0 &&
+        tile.nature?.type === variant;
+      if (!alreadySame) {
+        this.ensureStrokeHistory();
+        if (tile.level === 0) tile.level = 1;
+        if (tile.trackMask > 0) touched.push(...this.state.removeTrackAt(gx, gz));
+        tile.building = null;
+        tile.road = false;
+        tile.nature = { type: variant, seed: gx * 37 + gz * 19 };
+        touched.push([gx, gz]);
+        animCells.push([gx, gz]);
+        changed = true;
       }
-      touched.push([gx, gz]);
-      animCells.push([gx, gz]);
-      changed = true;
     }
 
     this.lastPaintCell = { gx, gz };
 
     if (changed) {
+      this._lastBuildCell = { gx, gz };
       const { wx, wz } = gridToWorld(gx, gz);
       const topY = tile.level === 0 ? WATER_Y : tile.level * LEVEL_H;
       this.atmosphere.burstDust(wx, topY, wz);
@@ -2102,7 +2332,10 @@ class DioramaApp {
     this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
     this.trainSys.revalidateAllTrains(this.state);
     this.trainSys.rebuildCritters(this.state);
-    this.syncDiscoveryAndWishes(false);
+    const newly = syncUnlockedTools(this.state, { includeTiles: false });
+    this.refreshToolLockUi(newly);
+    this.syncDiscoveryAndWishes(false, { instantTravelers: true, resetTravelers: true });
+    this.clearGuideHints();
     this.scheduleAutoSave();
     if (showToast) {
       this.audio.playDiscoveryChime();
@@ -2110,7 +2343,7 @@ class DioramaApp {
     }
   }
 
-  syncDiscoveryAndWishes(silent) {
+  syncDiscoveryAndWishes(silent, opts = {}) {
     const activeCnt = this.trainSys.trains.filter(t => t.active).length || this.trainCount;
     const scan = scanDiscoveriesAndWishes(this.state, silent, activeCnt);
     this.lastScanResult = scan;
@@ -2143,53 +2376,267 @@ class DioramaApp {
       this.showToast(newlyRankUp.icon, `小镇荣升 Lv.${newlyRankUp.rank}「${newlyRankUp.title}」，解锁新邮戳！`);
     }
 
-    // 兼容可能不存在的旧心愿卡片节点（Task 5 将由旅人系统接管）
-    const idx = this.state.activeWishIdx % wishStatuses.length;
-    const cur = wishStatuses[idx];
-    const wishChapter = document.getElementById('wish-chapter');
-    if (wishChapter) wishChapter.textContent = cur.chapterName;
-    const wishAvatar = document.getElementById('wish-avatar');
-    if (wishAvatar) renderTravelerAvatar(wishAvatar, cur.id, '3d');
-    const wishTravelerName = document.getElementById('wish-traveler-name');
-    if (wishTravelerName) wishTravelerName.textContent = cur.traveler;
-    const wishTitle = document.getElementById('wish-title');
-    if (wishTitle) wishTitle.textContent = cur.title;
-    const wishIndex = document.getElementById('wish-index');
-    if (wishIndex) wishIndex.textContent = `${idx + 1}/${wishStatuses.length}`;
-    const wishDesc = document.getElementById('wish-desc');
-    if (wishDesc) wishDesc.textContent = cur.desc;
-    const wishReward = document.getElementById('wish-reward');
-    if (wishReward) wishReward.textContent = cur.rewardText;
+    if (this.travelerSys) {
+      this.travelerSys.syncFromState(this.state, wishStatuses, {
+        instant: Boolean(opts?.instantTravelers),
+        reset: Boolean(opts?.resetTravelers),
+      });
+    }
 
-    const ul = document.getElementById('wish-checklist');
-    if (ul) {
-      ul.innerHTML = '';
-      for (const item of cur.checklist) {
-        const li = document.createElement('li');
-        li.className = item.ok ? 'ok' : 'todo';
-        li.textContent = `${item.ok ? '✓' : '○'} ${item.label}`;
-        ul.appendChild(li);
+    const entries = this.travelerSys?.logic?.entries || [];
+    const nextHeardSnap = new Map();
+    let bubbleIdx = 0;
+    for (const entry of entries) {
+      if (entry.phase === 'leaving') continue;
+      const status = wishStatuses.find(w => w.id === entry.wishId);
+      if (!status) continue;
+      const okArr = (status.checklist || []).map(item => Boolean(item.ok));
+      const isHeard = entry.heard || this.state.heardWishes.has(entry.wishId);
+      if (isHeard) {
+        nextHeardSnap.set(entry.wishId, okArr);
+        const prevArr = this._lastHeardChecklistOk.get(entry.wishId);
+        if (!silent && entry.phase !== 'due' && Array.isArray(prevArr)) {
+          let newlyDone = 0;
+          for (let i = 0; i < okArr.length; i++) {
+            if (okArr[i] && !prevArr[i]) newlyDone++;
+          }
+          if (newlyDone > 0) {
+            const doneCount = okArr.filter(Boolean).length;
+            const shortName = status.traveler.slice(-2);
+            const cell = this._lastBuildCell || { gx: entry.gx, gz: entry.gz };
+            this.showWorldBubble(cell.gx, cell.gz, `✓ ${shortName} ${doneCount}/${okArr.length}`, bubbleIdx++);
+          }
+        }
+      }
+    }
+    this._lastHeardChecklistOk = nextHeardSnap;
+
+    if (this.guideHintTarget) {
+      const targetWish = wishStatuses.find(w => w.id === this.guideHintTarget.wishId);
+      const targetItem = targetWish?.checklist?.[this.guideHintTarget.itemIdx];
+      if (!targetWish || targetWish.completed || targetItem?.ok) {
+        this.clearGuideHints();
       }
     }
 
-    const readyCount = wishStatuses.filter(w => w.ready && !w.completed).length;
-    const wishBadge = document.getElementById('wish-badge');
-    if (wishBadge) {
-      wishBadge.textContent = readyCount > 0 ? `${readyCount}可寄` : `${this.state.completedWishes.length}/${WISHES.length}`;
-    }
+    this.renderTravelerPill();
+    this._lastTravelerSig = entries.map(e => `${e.wishId}:${e.phase}`).join('|');
 
-    const claimBtn = document.getElementById('btn-claim-wish');
-    const doneTag = document.getElementById('wish-done-tag');
-    claimBtn?.classList.toggle('hidden', cur.completed || !cur.ready);
-    claimBtn?.classList.toggle('pulse', !cur.completed && cur.ready);
-    doneTag?.classList.toggle('hidden', !cur.completed);
+    if (this.activeTravelerWishId) {
+      const trvModal = document.getElementById('modal-traveler');
+      if (trvModal && !trvModal.classList.contains('hidden')) {
+        this._renderTravelerModalContent(this.activeTravelerWishId);
+      }
+    }
   }
 
-  claimActiveWish() {
+  showWorldBubble(gx, gz, text, stackIdx = 0) {
+    const container = document.getElementById('world-bubbles');
+    if (!container || !this.camera || !this.state?.inBounds(gx, gz)) return;
+    const tile = this.state.getTile(gx, gz);
+    const { wx, wz } = gridToWorld(gx, gz);
+    const wy = (!tile || tile.level <= 0 ? WATER_Y : tile.level * LEVEL_H) + 0.55;
+    const v = new THREE.Vector3(wx, wy, wz);
+    const camDir = new THREE.Vector3();
+    this.camera.getWorldDirection(camDir);
+    if (v.clone().sub(this.camera.position).dot(camDir) <= 0.05) return;
+    this.camera.updateMatrixWorld();
+    v.project(this.camera);
+    if (v.z < -1 || v.z > 1) return;
+    const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
+    const sy = (-v.y * 0.5 + 0.5) * window.innerHeight - stackIdx * 28;
+    const el = document.createElement('div');
+    el.className = 'world-bubble';
+    el.textContent = text;
+    el.style.left = `${Math.max(48, Math.min(window.innerWidth - 48, sx)).toFixed(1)}px`;
+    el.style.top = `${Math.max(44, Math.min(window.innerHeight - 44, sy)).toFixed(1)}px`;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), 1650);
+  }
+
+  focusWishGuide(guide, wishId = null, itemIdx = null) {
+    if (!guide) return;
+    if (guide.action === 'trainPanel') {
+      this.openTrainPanel(true);
+      const tipEl = document.getElementById('tool-tip');
+      if (tipEl && guide.tip) tipEl.textContent = guide.tip;
+      if (guide.tip) this.showToast('🚃', guide.tip);
+      return;
+    }
+    if (guide.action === 'album') {
+      this.openAlbumModal('discoveries');
+      if (guide.tip) this.showToast('📖', guide.tip);
+      return;
+    }
+    if (guide.tool) {
+      if (!isToolUnlocked(guide.tool, this.state)) {
+        this.showToast('🔒', getUnlockHintText(guide.tool) || '暂未解锁该工具');
+        return;
+      }
+      this.selectTool(guide.tool, { toggleSame: false, variant: guide.variant });
+      if (guide.hint) {
+        const cells = computeHintCells(this.state, guide.hint, 8);
+        const tip = cells.length > 0 ? (guide.tip || '') : (getHintFallbackTip(guide.hint) || guide.tip || '');
+        this.showGuideHints(cells, tip, wishId, itemIdx);
+      } else if (guide.tip) {
+        const tipEl = document.getElementById('tool-tip');
+        if (tipEl) tipEl.textContent = guide.tip;
+      }
+      return;
+    }
+    if (guide.tip) {
+      const tipEl = document.getElementById('tool-tip');
+      if (tipEl) tipEl.textContent = guide.tip;
+      this.showToast('💡', guide.tip);
+    }
+  }
+
+  focusAndOpenTraveler(wishId) {
+    if (!wishId) return;
+    if (this.followCam) this.toggleFollowCam(false);
+    if (this.roamMode) this.toggleRoamMode(false);
+    const pos = this.travelerSys?.getTravelerWorldPos(wishId);
+    if (pos) {
+      const offsetDir = this.camera.position.clone().sub(this.controls.target);
+      if (offsetDir.lengthSq() < 1e-4) {
+        offsetDir.set(-19.2, 10.2, 26.8);
+      }
+      offsetDir.normalize();
+      const target = new THREE.Vector3(pos.x, pos.y + 0.15, pos.z);
+      const toCamPos = target.clone().addScaledVector(offsetDir, 9.0);
+      toCamPos.y = Math.max(pos.y + 2.2, toCamPos.y);
+      this.startCameraTween(toCamPos, target, 0.45);
+    }
+    this.openTravelerModal(wishId);
+  }
+
+  _renderTravelerModalContent(wishId) {
+    const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
+    if (!wish) return;
+    const avEl = document.getElementById('trv-avatar-img');
+    if (avEl) {
+      if (avEl.tagName === 'IMG') {
+        avEl.src = getTravelerAvatarUrl(wish.id, '3d');
+        avEl.alt = wish.traveler;
+      } else {
+        renderTravelerAvatar(avEl, wish.id, '3d');
+      }
+    }
+    const chEl = document.getElementById('trv-chapter');
+    if (chEl) chEl.textContent = wish.chapterName;
+    const nameEl = document.getElementById('trv-name');
+    if (nameEl) nameEl.textContent = wish.traveler;
+    const titleEl = document.getElementById('trv-title');
+    if (titleEl) titleEl.textContent = wish.title;
+    const descEl = document.getElementById('trv-desc');
+    if (descEl) descEl.textContent = wish.desc;
+    const rewEl = document.getElementById('trv-reward');
+    if (rewEl) rewEl.textContent = wish.rewardText;
+
+    const ul = document.getElementById('trv-checklist');
+    if (ul) {
+      ul.innerHTML = '';
+      wish.checklist.forEach((item, idx) => {
+        const li = document.createElement('li');
+        li.className = item.ok ? 'ok' : 'todo';
+        const span = document.createElement('span');
+        span.textContent = `${item.ok ? '✓' : '○'} ${item.label}`;
+        li.appendChild(span);
+        if (!item.ok && item.guide) {
+          const goBtn = document.createElement('button');
+          goBtn.type = 'button';
+          goBtn.className = 'btn-wish-go';
+          goBtn.textContent = '→ 去做';
+          goBtn.addEventListener('click', () => {
+            document.getElementById('modal-traveler')?.classList.add('hidden');
+            this.focusWishGuide(item.guide, wish.id, idx);
+          });
+          li.appendChild(goBtn);
+        }
+        ul.appendChild(li);
+      });
+    }
+
+    const canClaim = !wish.completed && Boolean(wish.ready);
+    document.getElementById('btn-traveler-claim')?.classList.toggle('hidden', !canClaim);
+    document.getElementById('btn-traveler-close')?.classList.toggle('hidden', canClaim);
+  }
+
+  openTravelerModal(wishId) {
+    if (!wishId) return;
     if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
-    const wishStatuses = this.lastScanResult.wishStatuses;
-    const cur = wishStatuses[this.state.activeWishIdx % wishStatuses.length];
-    if (!cur || !cur.ready || cur.completed) return;
+    const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
+    if (!wish) return;
+
+    this.activeTravelerWishId = wishId;
+    this.closeAllPopovers();
+    const marked = this.travelerSys?.markHeard(wishId, this.state);
+    if (!this._lastHeardChecklistOk.has(wishId)) {
+      this._lastHeardChecklistOk.set(
+        wishId,
+        (wish.checklist || []).map(c => Boolean(c.ok))
+      );
+    }
+    if (marked) {
+      this.scheduleAutoSave();
+    }
+    this.renderTravelerPill();
+    this._renderTravelerModalContent(wishId);
+    document.getElementById('modal-traveler')?.classList.remove('hidden');
+  }
+
+  renderTravelerPill() {
+    const pill = document.getElementById('traveler-pill');
+    if (!pill) return;
+    const entries = (this.travelerSys?.logic?.entries || []).filter(e => e.phase !== 'leaving');
+    if (entries.length === 0) {
+      pill.innerHTML = '';
+      pill.classList.add('hidden');
+      return;
+    }
+    pill.innerHTML = '';
+    pill.classList.remove('hidden');
+    for (const entry of entries) {
+      const wish = WISHES.find(w => w.id === entry.wishId);
+      const name = wish?.traveler || '旅人';
+      const avUrl = getTravelerAvatarUrl(entry.wishId, '3d');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'traveler-pill-btn';
+      btn.dataset.wishId = entry.wishId;
+      btn.title = `${name}：${wish?.title || ''}`;
+
+      const img = document.createElement('img');
+      img.className = 'traveler-pill-av';
+      img.src = avUrl;
+      img.alt = name;
+      btn.appendChild(img);
+
+      const badge = document.createElement('span');
+      if (entry.phase === 'ready') {
+        badge.className = 'traveler-pill-badge ready';
+        badge.textContent = '！';
+      } else if (entry.phase === 'heard') {
+        const list = entry.checklist || [];
+        const okCount = list.filter(c => c.ok).length;
+        badge.className = 'traveler-pill-badge';
+        badge.textContent = list.length > 0 ? `${okCount}/${list.length}` : '…';
+      } else {
+        badge.className = 'traveler-pill-badge waiting';
+        badge.textContent = '…';
+      }
+      btn.appendChild(badge);
+      btn.addEventListener('click', () => this.focusAndOpenTraveler(entry.wishId));
+      pill.appendChild(btn);
+    }
+  }
+
+  claimWishById(wishId) {
+    if (!wishId) return false;
+    if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
+    const wishStatuses = this.lastScanResult?.wishStatuses || [];
+    const cur = wishStatuses.find(w => w.id === wishId);
+    if (!cur || !cur.ready || cur.completed) return false;
 
     this.state.completedWishes.push(cur.id);
     this.state.unlockedTravelerCards.add(cur.id);
@@ -2203,8 +2650,9 @@ class DioramaApp {
       this.showToast('🎁', `解锁新车涂装「${skinInfo?.name || cur.rewardSkin}」${cardHint}`);
     } else if (cur.rewardSlot && cur.rewardSlot > this.state.maxTrainSlots) {
       this.state.maxTrainSlots = cur.rewardSlot;
-      document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
-      const slotHint = ENABLE_SPRITE_STACK ? `双画风明信片` : `明信片`;
+      const cntLbl = document.getElementById('train-count-label');
+      if (cntLbl) cntLbl.textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+      const slotHint = ENABLE_SPRITE_STACK ? '双画风明信片' : '明信片';
       this.showToast('🚊', `已解锁第 ${cur.rewardSlot} 列电车位，并收录${cur.traveler}${slotHint}！`);
     } else {
       const cardMsg = ENABLE_SPRITE_STACK
@@ -2212,6 +2660,21 @@ class DioramaApp {
         : `已收到${cur.traveler}的纪念明信片！`;
       this.showToast('📮', cardMsg);
     }
+
+    document.getElementById('modal-traveler')?.classList.add('hidden');
+    this.activeTravelerWishId = null;
+    this.clearGuideHints?.();
+
+    this.travelerSys?.startLeaving(cur.id, this.state);
+    const newlyUnlockedTools = syncUnlockedTools(this.state, { includeTiles: false });
+    this.refreshToolLockUi(newlyUnlockedTools);
+    for (const toolId of newlyUnlockedTools) {
+      const tDef = TOOLS.find(t => t.id === toolId);
+      if (tDef) {
+        this.showToast('🔓', `新工具「${tDef.name}」：${tDef.tip}`);
+      }
+    }
+
     this.audio.playDiscoveryChime();
     this.syncDiscoveryAndWishes(true);
     this.scheduleAutoSave();
@@ -2224,6 +2687,7 @@ class DioramaApp {
         );
       },
     });
+    return true;
   }
 
   switchAlbumTab(tabId) {
@@ -2295,16 +2759,22 @@ class DioramaApp {
     `;
 
     // Tab 2: 三章心愿
+    const { chapter: activeChapter } = getActiveChapterAndDueWishes(this.state);
+    const onIslandIds = (this.travelerSys?.logic?.entries || [])
+      .filter(e => e.phase !== 'leaving')
+      .map(e => e.wishId);
     renderWishListContent(document.getElementById('tab-wishes'), {
       wishStatuses,
       state: this.state,
       currentStyle: '3d',
+      activeChapter,
+      onIslandIds,
       onLocateWish: wIdx => {
-        this.state.activeWishIdx = wIdx;
-        this.wishCollapsed = false;
-        document.getElementById('wish-card')?.classList.remove('hidden');
-        this.syncDiscoveryAndWishes(true);
+        const w = wishStatuses[wIdx];
         document.getElementById('modal-album')?.classList.add('hidden');
+        if (w) {
+          this.focusAndOpenTraveler(w.id);
+        }
       },
       onOpenCard: wid => showTravelerCardModal(wid, '3d'),
     });
@@ -2376,9 +2846,11 @@ class DioramaApp {
 
   renderPostcardIntoPreview() {
     const prevHover = this.hoverBox.visible;
+    const prevHints = this.guideHintsGroup ? this.guideHintsGroup.visible : true;
     const badge = document.getElementById('hover-badge');
     const prevBadgeHidden = badge ? badge.classList.contains('hidden') : true;
     this.hoverBox.visible = false;
+    if (this.guideHintsGroup) this.guideHintsGroup.visible = false;
     badge?.classList.add('hidden');
     this.requestShadowRefresh();
     this.renderSceneFrame();
@@ -2390,6 +2862,7 @@ class DioramaApp {
       stampStyle: this.state.selectedStamp,
     });
     this.hoverBox.visible = prevHover;
+    if (this.guideHintsGroup) this.guideHintsGroup.visible = prevHints;
     if (badge && !prevBadgeHidden) badge.classList.remove('hidden');
     document.getElementById('postcard-preview-img').src = this.lastPostcardUrl;
   }
@@ -2611,10 +3084,12 @@ class DioramaApp {
       {
         onRailClack: spd => this.audio.playRailClack(spd),
         onCrossingBell: () => this.audio.playCrossingBell(),
-        onStationStop: () => {
+        onStationStop: headPos => {
           this.audio.playStationChime();
           this.state.totalTrips += 1;
           this.syncDiscoveryAndWishes(false);
+          this.travelerSys?.notifyStationStop(headPos, this.state);
+          this.renderTravelerPill();
           this.scheduleAutoSave();
         },
         onSteamPuff: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 0.85),
@@ -2638,6 +3113,34 @@ class DioramaApp {
       this.atmosphere.setShadowFocus(this.controls.target.x, this.controls.target.z, 5.0);
     } else {
       this.controls.update();
+    }
+
+    if (this.guideHintActive) {
+      this.guideHintExpireTimer -= dt;
+      if (this.guideHintExpireTimer <= 0) {
+        this.clearGuideHints();
+      } else {
+        const pulse = 0.5 + 0.5 * Math.sin(this.elapsedTime * 4.2);
+        const s = 0.94 + 0.14 * pulse;
+        if (this.guideRingMat) {
+          this.guideRingMat.opacity = 0.48 + 0.42 * pulse;
+        }
+        for (const ring of this.guideRingPool) {
+          if (ring.visible) ring.scale.set(s, s, 1);
+        }
+      }
+    }
+
+    if (this.travelerSys) {
+      this.camera.updateMatrixWorld();
+      this.travelerSys.update(dt, this.elapsedTime, this.camera, this.state, {
+        hideBubbles: (this.followCam && this.followCabView) || isIntroScreenOpen(),
+      });
+      const sig = this.travelerSys.logic.entries.map(e => `${e.wishId}:${e.phase}`).join('|');
+      if (sig !== this._lastTravelerSig) {
+        this._lastTravelerSig = sig;
+        this.renderTravelerPill();
+      }
     }
 
     const shadowStep = Math.max(1, this.qualityGov.getProfile()?.shadowRefreshStep || 1);
