@@ -93,11 +93,11 @@ def process_image(path: Path, kind: str) -> str:
         im = ImageOps.exif_transpose(im).convert("RGB")
         w, h = im.size
         if kind == "3d_avatar":
-            # 略裁去极边缘留白，使头像贴合圆形徽章框
-            mx, my = int(w * 0.055), int(h * 0.055)
+            # 略裁去极边缘留白，保留帽檐、围巾与完整水彩背景氛围
+            mx, my = int(w * 0.025), int(h * 0.025)
             cropped = im.crop((mx, my, w - mx, h - my))
-            out = ImageOps.fit(cropped, (160, 160), method=Image.Resampling.LANCZOS, centering=(0.5, 0.45))
-            return encode_webp_data_url(out, quality=84)
+            out = ImageOps.fit(cropped, (384, 384), method=Image.Resampling.LANCZOS, centering=(0.5, 0.46))
+            return encode_webp_data_url(out, quality=85)
         if kind == "ss_avatar":
             mx, my = int(w * 0.03), int(h * 0.03)
             cropped = im.crop((mx, my, w - mx, h - my))

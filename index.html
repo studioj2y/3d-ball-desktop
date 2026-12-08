@@ -230,27 +230,29 @@
   <!-- 弹窗 1C：岛上旅人对话与心愿交付 -->
   <div id="modal-traveler" class="modal-backdrop hidden">
     <div class="modal-box washi-card traveler-modal-box">
-      <div class="modal-head">
-        <div class="tc-head-left">
-          <img id="trv-avatar-img" class="tc-head-avatar" alt="旅人头像" />
-          <div>
-            <div id="trv-chapter" class="chap-tag" style="margin-bottom:3px;display:inline-block;"></div>
-            <h3 id="trv-name" style="margin:0;font-size:15px;">旅人</h3>
-            <div id="trv-title" style="font-size:12.5px;font-weight:700;color:var(--accent);margin-top:2px;"></div>
+      <button class="modal-close traveler-modal-close" data-close="modal-traveler" aria-label="关闭">✕</button>
+      <div class="modal-body traveler-modal-layout">
+        <figure class="traveler-portrait-card">
+          <div class="traveler-portrait-frame">
+            <img id="trv-avatar-img" class="traveler-portrait-img" alt="旅人立绘" />
           </div>
-        </div>
-        <button class="modal-close" data-close="modal-traveler">✕</button>
-      </div>
-      <div class="modal-body">
-        <p id="trv-desc" class="traveler-modal-desc"></p>
-        <ul id="trv-checklist" class="traveler-checklist"></ul>
-        <div class="traveler-reward-row">
-          <span class="traveler-reward-label">🎁 达成心愿礼：</span>
-          <span id="trv-reward" class="wish-reward"></span>
-        </div>
-        <div class="traveler-modal-actions">
-          <button id="btn-traveler-close" class="action-btn secondary">好的，我去准备</button>
-          <button id="btn-traveler-claim" class="action-btn pulse hidden">📮 寄出明信片</button>
+          <figcaption class="traveler-portrait-meta">
+            <span id="trv-chapter" class="chap-tag"></span>
+            <h3 id="trv-name" class="traveler-portrait-name">旅人</h3>
+          </figcaption>
+        </figure>
+        <div class="traveler-dialogue-col">
+          <div id="trv-title" class="traveler-modal-title"></div>
+          <p id="trv-desc" class="traveler-modal-desc"></p>
+          <ul id="trv-checklist" class="traveler-checklist"></ul>
+          <div class="traveler-reward-row">
+            <span class="traveler-reward-label">🎁 达成心愿礼：</span>
+            <span id="trv-reward" class="wish-reward"></span>
+          </div>
+          <div class="traveler-modal-actions">
+            <button id="btn-traveler-close" class="action-btn secondary">好的，我去准备</button>
+            <button id="btn-traveler-claim" class="action-btn pulse hidden">📮 寄出明信片</button>
+          </div>
         </div>
       </div>
     </div>
