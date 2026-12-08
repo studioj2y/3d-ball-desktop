@@ -119,6 +119,12 @@ const _INK_FRAG = /* glsl */ `
       col += glowAvg * warmMask * (0.34 * uNightAmt);
     }
 
+    // 纸艺借鉴：为阴影暗部叠加世界色彩倾向（昼暖琥珀、暮红紫、夜深蓝），告别中性灰影
+    float darkMask = (1.0 - smoothstep(0.06, 0.42, luma(col))) * fgMask;
+    vec3 shadowTint = mix(vec3(0.20, 0.115, 0.055), vec3(0.18, 0.075, 0.095), clamp(uSunsetAmt, 0.0, 1.0));
+    shadowTint = mix(shadowTint, vec3(0.035, 0.06, 0.15), clamp(uNightAmt, 0.0, 1.0));
+    col = mix(col, max(col, shadowTint), darkMask * 0.18);
+
     col = mix(col, inkCol, inkMask);
 
     // 远景减弱纸纹噪点，保留水彩干净通透感

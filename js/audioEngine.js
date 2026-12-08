@@ -433,6 +433,25 @@ export class AudioEngine {
     osc.start(now);
     osc.stop(now + 0.2);
 
+    // 纸艺借鉴：叠加极轻柔的 50ms 暖纸片翻折摩擦声，增加立体书手办质感
+    if (this.noiseBuffer) {
+      const pSrc = this.ctx.createBufferSource();
+      pSrc.buffer = this.noiseBuffer;
+      const pFilter = this.ctx.createBiquadFilter();
+      pFilter.type = 'bandpass';
+      pFilter.frequency.setValueAtTime(kind === 'erase' ? 680 : 1120, now);
+      pFilter.Q.value = 1.6;
+      const pGain = this.ctx.createGain();
+      pGain.gain.setValueAtTime(0.001, now);
+      pGain.gain.linearRampToValueAtTime(0.075, now + 0.008);
+      pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+      pSrc.connect(pFilter);
+      pFilter.connect(pGain);
+      pGain.connect(this.sfxGain);
+      const offset = (this.buildStep * 0.31) % Math.max(0.1, this.noiseBuffer.duration - 0.1);
+      pSrc.start(now, offset, 0.065);
+    }
+
     if (kind !== 'erase' && this.buildStep >= 2) {
       const hOsc = this.ctx.createOscillator();
       const hGain = this.ctx.createGain();

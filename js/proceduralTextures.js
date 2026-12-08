@@ -528,9 +528,9 @@ export function createContactShadowTexture() {
   return createSeamlessCanvasTex(128, 128, (ctx, w, h) => {
     ctx.clearRect(0, 0, w, h);
     const g = ctx.createRadialGradient(w * 0.5, h * 0.5, w * 0.08, w * 0.5, h * 0.5, w * 0.48);
-    g.addColorStop(0.0, 'rgba(24, 32, 52, 0.34)');
-    g.addColorStop(0.52, 'rgba(24, 32, 52, 0.16)');
-    g.addColorStop(1.0, 'rgba(24, 32, 52, 0.0)');
+    g.addColorStop(0.0, 'rgba(76, 44, 18, 0.36)');
+    g.addColorStop(0.52, 'rgba(76, 44, 18, 0.16)');
+    g.addColorStop(1.0, 'rgba(76, 44, 18, 0.0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   }, { srgb: true, wrap: false, anisotropy: 1 });

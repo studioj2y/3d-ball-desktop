@@ -679,15 +679,22 @@ class DioramaApp {
       disposeTileGroup(old);
       this.worldRoot.remove(old);
     }
+    const tile = this.state.getTile(gx, gz);
+    const useHinge = Boolean(withPopAnim && tile && (tile.building || tile.nature));
     const localDyn = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
-    const grp = buildTileGroup(this.state, gx, gz, this.assets, localDyn);
+    const grp = buildTileGroup(this.state, gx, gz, this.assets, localDyn, { popHinge: useHinge });
     grp.userData.dyn = localDyn;
     this.tileGroups[idx] = grp;
     this.worldRoot.add(grp);
 
     if (withPopAnim) {
-      grp.scale.set(0.2, 0.2, 0.2);
-      this.animatingTiles.set(idx, 0);
+      if (useHinge && grp.userData.popPivot) {
+        grp.userData.popPivot.rotation.x = -Math.PI * 0.45;
+        this.animatingTiles.set(idx, { age: 0, mode: 'hinge' });
+      } else {
+        grp.scale.set(0.2, 0.2, 0.2);
+        this.animatingTiles.set(idx, { age: 0, mode: 'scale' });
+      }
     }
   }
 
@@ -3222,17 +3229,40 @@ class DioramaApp {
   }
 
   updatePopAnimations(dt) {
-    for (const [idx, age] of this.animatingTiles.entries()) {
-      const next = age + dt;
-      const dur = 0.42;
+    for (const [idx, rawEntry] of this.animatingTiles.entries()) {
+      const entry = typeof rawEntry === 'number' ? { age: rawEntry, mode: 'scale' } : rawEntry;
+      const next = entry.age + dt;
       const grp = this.tileGroups[idx];
       if (!grp) {
         this.animatingTiles.delete(idx);
         continue;
       }
+
+      if (entry.mode === 'hinge' && grp.userData.popPivot) {
+        const dur = 0.88;
+        const popPivot = grp.userData.popPivot;
+        if (next >= dur) {
+          popPivot.rotation.x = 0;
+          popPivot.userData.noMerge = false;
+          this.animatingTiles.delete(idx);
+          this.scheduleBatchRefresh();
+          this.requestShadowRefresh();
+        } else {
+          const p = next / dur;
+          const k = 1 - Math.exp(-6.2 * p) * Math.cos(p * Math.PI * 4.2);
+          popPivot.rotation.x = (-Math.PI * 0.45) * (1 - k);
+          entry.age = next;
+          this.animatingTiles.set(idx, entry);
+          this.requestShadowRefresh();
+        }
+        continue;
+      }
+
+      const dur = 0.38;
       if (next >= dur) {
         grp.scale.set(1, 1, 1);
         this.animatingTiles.delete(idx);
+        this.scheduleBatchRefresh();
       } else {
         const p = next / dur;
         const sPop = MOTION_EASE.pop(p);
@@ -3240,7 +3270,8 @@ class DioramaApp {
         const sXZ = Math.max(0.15, 0.25 + 0.75 * sSettle + (sPop - sSettle) * 0.35);
         const sY = Math.max(0.15, sPop);
         grp.scale.set(sXZ, sY, sXZ);
-        this.animatingTiles.set(idx, next);
+        entry.age = next;
+        this.animatingTiles.set(idx, entry);
       }
     }
   }

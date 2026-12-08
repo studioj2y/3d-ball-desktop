@@ -7,12 +7,12 @@ const TIME_PRESETS = {
     skyMid: new THREE.Color('#a8e0ff'),
     skyBot: new THREE.Color('#fff6f0'),
     fog: new THREE.Color('#e4f5ff'),
-    sunColor: new THREE.Color('#fff9e6'),
-    sunIntensity: 2.35,
+    sunColor: new THREE.Color('#fff5dc'),
+    sunIntensity: 2.45,
     sunPos: new THREE.Vector3(-9.5, 14, 7.5),
-    hemiSky: new THREE.Color('#dcf3ff'),
-    hemiGround: new THREE.Color('#8d9ad4'),
-    hemiIntensity: 0.86,
+    hemiSky: new THREE.Color('#e8f4fa'),
+    hemiGround: new THREE.Color('#c48a58'),
+    hemiIntensity: 0.82,
     waterColor: new THREE.Color('#ffffff'),
     cloudColor: new THREE.Color('#ffffff'),
     beamColor: new THREE.Color('#fff8d4'),
@@ -24,12 +24,12 @@ const TIME_PRESETS = {
     skyMid: new THREE.Color('#cc7f68'),
     skyBot: new THREE.Color('#eed1aa'),
     fog: new THREE.Color('#deb398'),
-    sunColor: new THREE.Color('#ffa76b'),
-    sunIntensity: 1.75,
+    sunColor: new THREE.Color('#ffa260'),
+    sunIntensity: 1.85,
     sunPos: new THREE.Vector3(-12, 6.5, 8.5),
-    hemiSky: new THREE.Color('#f2c4a6'),
-    hemiGround: new THREE.Color('#694f5c'),
-    hemiIntensity: 0.66,
+    hemiSky: new THREE.Color('#f4c5a3'),
+    hemiGround: new THREE.Color('#8c4c4e'),
+    hemiIntensity: 0.68,
     waterColor: new THREE.Color('#dec2ab'),
     cloudColor: new THREE.Color('#f2cfb8'),
     beamColor: new THREE.Color('#ffc184'),
@@ -41,12 +41,12 @@ const TIME_PRESETS = {
     skyMid: new THREE.Color('#1c2948'),
     skyBot: new THREE.Color('#2e3e63'),
     fog: new THREE.Color('#1b2642'),
-    sunColor: new THREE.Color('#9eb4e0'),
-    sunIntensity: 0.8,
+    sunColor: new THREE.Color('#9ab6eb'),
+    sunIntensity: 0.82,
     sunPos: new THREE.Vector3(-8, 12, -9),
-    hemiSky: new THREE.Color('#4a5f8c'),
-    hemiGround: new THREE.Color('#262838'),
-    hemiIntensity: 0.48,
+    hemiSky: new THREE.Color('#466199'),
+    hemiGround: new THREE.Color('#1b264a'),
+    hemiIntensity: 0.50,
     waterColor: new THREE.Color('#5a7ba3'),
     cloudColor: new THREE.Color('#344269'),
     beamColor: new THREE.Color('#9eb8f2'),
@@ -120,10 +120,10 @@ export class AtmosphereSystem {
 
     this.envMaps = {};
 
-    this.hemiLight = new THREE.HemisphereLight('#dcf3ff', '#8d9ad4', 0.86);
+    this.hemiLight = new THREE.HemisphereLight('#e8f4fa', '#c48a58', 0.82);
     scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight('#fff9e6', 2.35);
+    this.dirLight = new THREE.DirectionalLight('#fff5dc', 2.45);
     this.dirLight.position.copy(TIME_PRESETS.day.sunPos);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.width = 2048;

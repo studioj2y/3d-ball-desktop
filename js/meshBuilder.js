@@ -361,14 +361,14 @@ export class SceneAssets {
 
   createSharedMaterials() {
     // 1. 程序化 PBR 纹理集合（明快梦幻吉卜力绘本调色）
-    const grassTex1 = createGroundTextures('#86c458', 'grass');
-    const grassTex2 = createGroundTextures('#72b04c', 'grass');
-    const grassTex3 = createGroundTextures('#9ad468', 'grass');
-    const sandTex = createGroundTextures('#f7e6b8', 'sand');
+    const grassTex1 = createGroundTextures('#9ec482', 'grass');
+    const grassTex2 = createGroundTextures('#8bb374', 'grass');
+    const grassTex3 = createGroundTextures('#b0d195', 'grass');
+    const sandTex = createGroundTextures('#f3e7cb', 'sand');
     const ballastTex = createGroundTextures('#88827a', 'ballast');
 
-    const cliffTex = createStoneMasonryTextures('#a2a5ab', 'cliffStone');
-    const cliffDarkTex = createStoneMasonryTextures('#7a7f88', 'cliffStone');
+    const cliffTex = createStoneMasonryTextures('#b2afa7', 'cliffStone');
+    const cliffDarkTex = createStoneMasonryTextures('#8c877f', 'cliffStone');
     const cobbleTex = createStoneMasonryTextures('#dfd9cd', 'cobble');
     const cobbleTrimTex = createStoneMasonryTextures('#bdb5a7', 'cobble');
     const brickTex = createStoneMasonryTextures('#bf5b48', 'brick');
@@ -379,19 +379,19 @@ export class SceneAssets {
     const sleeperTex = createWoodPlankTextures('#644632', 4, false);
     const trunkTex = createWoodPlankTextures('#745240', 8, true);
 
-    const creamTex = createPlasterTextures('#fffaf0');
+    const creamTex = createPlasterTextures('#fbf5e8');
     const plasterTex = createPlasterTextures('#f7efe0');
-    const whiteTex = createPlasterTextures('#ffffff');
+    const whiteTex = createPlasterTextures('#f6f0e4');
     const winTex = createWindowGridTextures();
     const vendTex = createVendingTexture();
 
-    // 地形与自然材质（柔和手绘笔触与轻凹凸质感，兼顾远景细腻度）
-    this.mat('grass1', () => new THREE.MeshStandardMaterial({ map: grassTex1.map, bumpMap: grassTex1.bumpMap, bumpScale: 0.006, roughness: 0.88 }));
-    this.mat('grass2', () => new THREE.MeshStandardMaterial({ map: grassTex2.map, bumpMap: grassTex2.bumpMap, bumpScale: 0.006, roughness: 0.88 }));
-    this.mat('grass3', () => new THREE.MeshStandardMaterial({ map: grassTex3.map, bumpMap: grassTex3.bumpMap, bumpScale: 0.006, roughness: 0.86 }));
-    this.mat('sand', () => new THREE.MeshStandardMaterial({ map: sandTex.map, bumpMap: sandTex.bumpMap, bumpScale: 0.005, roughness: 0.92 }));
-    this.mat('stone', () => new THREE.MeshStandardMaterial({ map: cliffTex.map, bumpMap: cliffTex.bumpMap, bumpScale: 0.013, roughness: 0.9 }));
-    this.mat('stoneDark', () => new THREE.MeshStandardMaterial({ map: cliffDarkTex.map, bumpMap: cliffDarkTex.bumpMap, bumpScale: 0.013, roughness: 0.92 }));
+    // 地形与自然材质（纸艺启发：柔和低饱和哑光纸底，让建筑与绿意主色更突出）
+    this.mat('grass1', () => new THREE.MeshStandardMaterial({ map: grassTex1.map, bumpMap: grassTex1.bumpMap, bumpScale: 0.006, roughness: 0.94 }));
+    this.mat('grass2', () => new THREE.MeshStandardMaterial({ map: grassTex2.map, bumpMap: grassTex2.bumpMap, bumpScale: 0.006, roughness: 0.94 }));
+    this.mat('grass3', () => new THREE.MeshStandardMaterial({ map: grassTex3.map, bumpMap: grassTex3.bumpMap, bumpScale: 0.006, roughness: 0.92 }));
+    this.mat('sand', () => new THREE.MeshStandardMaterial({ map: sandTex.map, bumpMap: sandTex.bumpMap, bumpScale: 0.005, roughness: 0.96 }));
+    this.mat('stone', () => new THREE.MeshStandardMaterial({ map: cliffTex.map, bumpMap: cliffTex.bumpMap, bumpScale: 0.013, roughness: 0.95 }));
+    this.mat('stoneDark', () => new THREE.MeshStandardMaterial({ map: cliffDarkTex.map, bumpMap: cliffDarkTex.bumpMap, bumpScale: 0.013, roughness: 0.96 }));
     this.mat('foam', () => new THREE.MeshStandardMaterial({ color: '#f2fafc', roughness: 0.62, transparent: true, opacity: 0.78 }));
     this.mat('contactShadow', () => new THREE.MeshBasicMaterial({
       map: createContactShadowTexture(),
@@ -406,44 +406,44 @@ export class SceneAssets {
     this.mat('ballast', () => new THREE.MeshStandardMaterial({ map: ballastTex.map, bumpMap: ballastTex.bumpMap, bumpScale: 0.011, roughness: 0.94 }));
     this.mat('sleeper', () => new THREE.MeshStandardMaterial({ map: sleeperTex.map, bumpMap: sleeperTex.bumpMap, bumpScale: 0.008, roughness: 0.86 }));
     this.mat('steel', () => new THREE.MeshStandardMaterial({ color: '#c4cdd6', metalness: 0.64, roughness: 0.36 }));
-    this.mat('woodDark', () => new THREE.MeshStandardMaterial({ map: woodDarkTex.map, bumpMap: woodDarkTex.bumpMap, bumpScale: 0.009, roughness: 0.84 }));
-    this.mat('woodWarm', () => new THREE.MeshStandardMaterial({ map: woodWarmTex.map, bumpMap: woodWarmTex.bumpMap, bumpScale: 0.009, roughness: 0.82 }));
-    this.mat('woodLight', () => new THREE.MeshStandardMaterial({ map: woodLightTex.map, bumpMap: woodLightTex.bumpMap, bumpScale: 0.008, roughness: 0.8 }));
-    this.mat('brick', () => new THREE.MeshStandardMaterial({ map: brickTex.map, bumpMap: brickTex.bumpMap, bumpScale: 0.013, roughness: 0.86 }));
-    this.mat('tunnelDark', () => new THREE.MeshStandardMaterial({ color: '#1b1d22', roughness: 0.95 }));
+    this.mat('woodDark', () => new THREE.MeshStandardMaterial({ map: woodDarkTex.map, bumpMap: woodDarkTex.bumpMap, bumpScale: 0.009, roughness: 0.88 }));
+    this.mat('woodWarm', () => new THREE.MeshStandardMaterial({ map: woodWarmTex.map, bumpMap: woodWarmTex.bumpMap, bumpScale: 0.009, roughness: 0.86 }));
+    this.mat('woodLight', () => new THREE.MeshStandardMaterial({ map: woodLightTex.map, bumpMap: woodLightTex.bumpMap, bumpScale: 0.008, roughness: 0.84 }));
+    this.mat('brick', () => new THREE.MeshStandardMaterial({ map: brickTex.map, bumpMap: brickTex.bumpMap, bumpScale: 0.013, roughness: 0.90 }));
+    this.mat('tunnelDark', () => new THREE.MeshStandardMaterial({ color: '#241c18', roughness: 0.96 }));
     this.mat('tunnelLiner', () => new THREE.MeshStandardMaterial({ color: '#422d26', roughness: 0.92 }));
     this.mat('tunnelLamp', () => new THREE.MeshStandardMaterial({ color: '#ffe5a8', emissive: '#ffbe55', emissiveIntensity: 1.85, roughness: 0.3 }));
 
     // 道路与红桥
-    this.mat('roadStone', () => new THREE.MeshStandardMaterial({ map: cobbleTex.map, bumpMap: cobbleTex.bumpMap, bumpScale: 0.01, roughness: 0.88 }));
-    this.mat('roadTrim', () => new THREE.MeshStandardMaterial({ map: cobbleTrimTex.map, bumpMap: cobbleTrimTex.bumpMap, bumpScale: 0.01, roughness: 0.9 }));
-    this.mat('vermilion', () => new THREE.MeshStandardMaterial({ color: '#d4493b', roughness: 0.72 }));
-    this.mat('yellowSign', () => new THREE.MeshStandardMaterial({ color: '#ecc048', roughness: 0.64 }));
-    this.mat('redAlert', () => new THREE.MeshStandardMaterial({ color: '#d93e36', roughness: 0.6 }));
+    this.mat('roadStone', () => new THREE.MeshStandardMaterial({ map: cobbleTex.map, bumpMap: cobbleTex.bumpMap, bumpScale: 0.01, roughness: 0.94 }));
+    this.mat('roadTrim', () => new THREE.MeshStandardMaterial({ map: cobbleTrimTex.map, bumpMap: cobbleTrimTex.bumpMap, bumpScale: 0.01, roughness: 0.95 }));
+    this.mat('vermilion', () => new THREE.MeshStandardMaterial({ color: '#d4493b', roughness: 0.84 }));
+    this.mat('yellowSign', () => new THREE.MeshStandardMaterial({ color: '#ecc048', roughness: 0.72 }));
+    this.mat('redAlert', () => new THREE.MeshStandardMaterial({ color: '#d93e36', roughness: 0.68 }));
 
-    // 建筑通用材质与专用装饰贴图
-    this.mat('wallCream', () => new THREE.MeshStandardMaterial({ map: creamTex.map, bumpMap: creamTex.bumpMap, bumpScale: 0.006, roughness: 0.85 }));
-    this.mat('wallPlaster', () => new THREE.MeshStandardMaterial({ map: plasterTex.map, bumpMap: plasterTex.bumpMap, bumpScale: 0.006, roughness: 0.87 }));
-    this.mat('white', () => new THREE.MeshStandardMaterial({ map: whiteTex.map, bumpMap: whiteTex.bumpMap, bumpScale: 0.006, roughness: 0.78 }));
-    this.mat('charcoal', () => new THREE.MeshStandardMaterial({ color: '#39404a', roughness: 0.78 }));
+    // 建筑通用材质与专用装饰贴图（米白/暖墨替代纯白/纯黑 + 卡纸哑光质感）
+    this.mat('wallCream', () => new THREE.MeshStandardMaterial({ map: creamTex.map, bumpMap: creamTex.bumpMap, bumpScale: 0.006, roughness: 0.92 }));
+    this.mat('wallPlaster', () => new THREE.MeshStandardMaterial({ map: plasterTex.map, bumpMap: plasterTex.bumpMap, bumpScale: 0.006, roughness: 0.93 }));
+    this.mat('white', () => new THREE.MeshStandardMaterial({ map: whiteTex.map, bumpMap: whiteTex.bumpMap, bumpScale: 0.006, roughness: 0.90 }));
+    this.mat('charcoal', () => new THREE.MeshStandardMaterial({ color: '#3c3430', roughness: 0.88 }));
     const charcoalRoofTex = createRoofTileTextures('#414c5c');
-    this.mat('roof_charcoal', () => new THREE.MeshStandardMaterial({ map: charcoalRoofTex.map, bumpMap: charcoalRoofTex.bumpMap, bumpScale: 0.016, roughness: 0.82 }));
+    this.mat('roof_charcoal', () => new THREE.MeshStandardMaterial({ map: charcoalRoofTex.map, bumpMap: charcoalRoofTex.bumpMap, bumpScale: 0.016, roughness: 0.90 }));
     this.mat('copper', () => new THREE.MeshStandardMaterial({ color: '#9c7846', metalness: 0.56, roughness: 0.38 }));
-    this.mat('paperWhite', () => new THREE.MeshStandardMaterial({ color: '#faf6ed', roughness: 0.88, side: THREE.DoubleSide }));
+    this.mat('paperWhite', () => new THREE.MeshStandardMaterial({ color: '#faf6ed', roughness: 0.92, side: THREE.DoubleSide }));
     this.mat('onsenWater', () => new THREE.MeshStandardMaterial({ color: '#75ccd6', roughness: 0.22, metalness: 0.1 }));
-    this.mat('catOrange', () => new THREE.MeshStandardMaterial({ color: '#eb9749', roughness: 0.78 }));
+    this.mat('catOrange', () => new THREE.MeshStandardMaterial({ color: '#eb9749', roughness: 0.84 }));
 
-    this.mat('stationSignMat', () => new THREE.MeshStandardMaterial({ map: createStationSignTexture(), roughness: 0.48, metalness: 0.1 }));
-    this.mat('onsenNorenMat', () => new THREE.MeshStandardMaterial({ map: createOnsenNorenTexture('#d4493b'), roughness: 0.86, side: THREE.DoubleSide }));
+    this.mat('stationSignMat', () => new THREE.MeshStandardMaterial({ map: createStationSignTexture(), roughness: 0.58, metalness: 0.1 }));
+    this.mat('onsenNorenMat', () => new THREE.MeshStandardMaterial({ map: createOnsenNorenTexture('#d4493b'), roughness: 0.90, side: THREE.DoubleSide }));
 
-    // 植物色（明快梦幻晴昼自然色）
-    this.mat('trunk', () => new THREE.MeshStandardMaterial({ map: trunkTex.map, bumpMap: trunkTex.bumpMap, bumpScale: 0.009, roughness: 0.9 }));
-    this.mat('sakura1', () => new THREE.MeshStandardMaterial({ color: '#ffb8ce', roughness: 0.85 }));
-    this.mat('sakura2', () => new THREE.MeshStandardMaterial({ color: '#f7a1bc', roughness: 0.85 }));
-    this.mat('maple1', () => new THREE.MeshStandardMaterial({ color: '#f06e48', roughness: 0.84 }));
-    this.mat('maple2', () => new THREE.MeshStandardMaterial({ color: '#fa9f46', roughness: 0.84 }));
-    this.mat('pine', () => new THREE.MeshStandardMaterial({ color: '#3e8558', roughness: 0.86 }));
-    this.mat('shrub', () => new THREE.MeshStandardMaterial({ color: '#64ad54', roughness: 0.88 }));
+    // 植物色（明快哑光卡纸自然色）
+    this.mat('trunk', () => new THREE.MeshStandardMaterial({ map: trunkTex.map, bumpMap: trunkTex.bumpMap, bumpScale: 0.009, roughness: 0.92 }));
+    this.mat('sakura1', () => new THREE.MeshStandardMaterial({ color: '#ffb8ce', roughness: 0.92 }));
+    this.mat('sakura2', () => new THREE.MeshStandardMaterial({ color: '#f7a1bc', roughness: 0.92 }));
+    this.mat('maple1', () => new THREE.MeshStandardMaterial({ color: '#f06e48', roughness: 0.92 }));
+    this.mat('maple2', () => new THREE.MeshStandardMaterial({ color: '#fa9f46', roughness: 0.92 }));
+    this.mat('pine', () => new THREE.MeshStandardMaterial({ color: '#3e8558', roughness: 0.93 }));
+    this.mat('shrub', () => new THREE.MeshStandardMaterial({ color: '#64ad54', roughness: 0.94 }));
 
     // 发光材质（支持木格栅透暖光与昼夜强弱调节）
     const winMat = new THREE.MeshStandardMaterial({
@@ -494,7 +494,7 @@ export class SceneAssets {
         map,
         bumpMap,
         bumpScale: 0.016,
-        roughness: 0.8,
+        roughness: 0.88,
       });
     });
   }
@@ -1037,7 +1037,7 @@ function addCastShadow(obj) {
 /**
  * 根据世界状态生成单个格子 3D 组合体，同时注册动态动画引用
  */
-export function buildTileGroup(state, gx, gz, assets, dynamicRefs) {
+export function buildTileGroup(state, gx, gz, assets, dynamicRefs, opts = {}) {
   const tile = state.getTile(gx, gz);
   const group = new THREE.Group();
   const { wx, wz } = gridToWorld(gx, gz);
@@ -1061,14 +1061,28 @@ export function buildTileGroup(state, gx, gz, assets, dynamicRefs) {
     buildRoadPart(state, gx, gz, tile, group, assets);
   }
 
-  // 4. 建筑（自动朝向 + 细节涌现）
-  if (tile.building) {
-    buildBuildingPart(state, gx, gz, tile, group, assets, dynamicRefs);
-  }
+  // 4 & 5. 建筑与自然植被（如果启用立体书折页铰链，则挂在以地表为轴心的 popPivot 下）
+  const hasStandup = Boolean(tile.building || tile.nature);
+  if (hasStandup && opts?.popHinge) {
+    const topY = tile.level === 0 ? WATER_Y : tile.level * LEVEL_H;
+    const popPivot = new THREE.Group();
+    popPivot.position.set(0, topY, 0);
+    popPivot.userData.noMerge = true;
 
-  // 5. 自然植被（樱花/红枫/松树/野花）
-  if (tile.nature) {
-    buildNaturePart(gx, gz, tile, group, assets, dynamicRefs);
+    const popContent = new THREE.Group();
+    popContent.position.set(0, -topY, 0);
+    popPivot.add(popContent);
+
+    if (tile.building) buildBuildingPart(state, gx, gz, tile, popContent, assets, dynamicRefs);
+    if (tile.nature) buildNaturePart(gx, gz, tile, popContent, assets, dynamicRefs);
+
+    addCastShadow(popContent);
+    mergeStaticGroupByMaterial(popContent, { gx, gz });
+    group.add(popPivot);
+    group.userData.popPivot = popPivot;
+  } else {
+    if (tile.building) buildBuildingPart(state, gx, gz, tile, group, assets, dynamicRefs);
+    if (tile.nature) buildNaturePart(gx, gz, tile, group, assets, dynamicRefs);
   }
 
   addCastShadow(group);
