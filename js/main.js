@@ -2547,7 +2547,8 @@ class DioramaApp {
           goBtn.type = 'button';
           goBtn.className = 'btn-wish-go';
           goBtn.textContent = '→ 去做';
-          goBtn.addEventListener('click', () => {
+          goBtn.addEventListener('click', e => {
+            e.stopPropagation();
             document.getElementById('modal-traveler')?.classList.add('hidden');
             this.focusWishGuide(item.guide, wish.id, idx);
           });
