@@ -19,40 +19,40 @@ ARTIFACT_DIR = Path(
 )
 
 SOURCE_MAPPING = {
-    "wish_loop_bridge_3d_avatar.jpg": "wish_loop_bridge_3d_avatar_ghibli_1795170207959.jpg",
-    "wish_loop_bridge_3d_scene.jpg": "wish_loop_bridge_3d_scene_1795170191118.jpg",
+    "wish_loop_bridge_3d_avatar.jpg": "wish_loop_bridge_3d_avatar_1796723482217.jpg",
+    "wish_loop_bridge_3d_scene.jpg": "art_style_test/new_scene_v3.jpg",
     "wish_loop_bridge_ss_avatar.jpg": "wish_loop_bridge_ss_avatar_1795170434868.jpg",
     "wish_loop_bridge_ss_scene.jpg": "wish_loop_bridge_ss_scene_1795170495096.jpg",
-    "wish_crossing_sakura_3d_avatar.jpg": "wish_crossing_sakura_3d_avatar_1795170186361.jpg",
-    "wish_crossing_sakura_3d_scene.jpg": "wish_crossing_sakura_3d_scene_1795170199775.jpg",
+    "wish_crossing_sakura_3d_avatar.jpg": "wish_crossing_sakura_3d_avatar_1796723505153.jpg",
+    "wish_crossing_sakura_3d_scene.jpg": "wish_crossing_sakura_3d_scene_1796723519803.jpg",
     "wish_crossing_sakura_ss_avatar.jpg": "wish_crossing_sakura_ss_avatar_1795170419228.jpg",
     "wish_crossing_sakura_ss_scene.jpg": "wish_crossing_sakura_ss_scene_1795170424900.jpg",
-    "wish_first_switch_3d_avatar.jpg": "wish_first_switch_3d_avatar_1795170188991.jpg",
-    "wish_first_switch_3d_scene.jpg": "wish_first_switch_3d_scene_v3_1795170241948.jpg",
+    "wish_first_switch_3d_avatar.jpg": "wish_first_switch_3d_avatar_1796723588273.jpg",
+    "wish_first_switch_3d_scene.jpg": "wish_first_switch_3d_scene_1796723605407.jpg",
     "wish_first_switch_ss_avatar.jpg": "wish_first_switch_ss_avatar_1795170424575.jpg",
     "wish_first_switch_ss_scene.jpg": "wish_first_switch_ss_scene_1795170431633.jpg",
-    "wish_tunnel_sea_3d_avatar.jpg": "wish_tunnel_sea_3d_avatar_1795170343948.jpg",
-    "wish_tunnel_sea_3d_scene.jpg": "wish_tunnel_sea_3d_scene_1795170285462.jpg",
+    "wish_tunnel_sea_3d_avatar.jpg": "wish_tunnel_sea_3d_avatar_1796723479709.jpg",
+    "wish_tunnel_sea_3d_scene.jpg": "wish_tunnel_sea_3d_scene_1796723501942.jpg",
     "wish_tunnel_sea_ss_avatar.jpg": "wish_tunnel_sea_ss_avatar_1795170478348.jpg",
     "wish_tunnel_sea_ss_scene.jpg": "wish_tunnel_sea_ss_scene_1795170499283.jpg",
-    "wish_ramen_station_3d_avatar.jpg": "wish_ramen_station_3d_avatar_1795170322625.jpg",
-    "wish_ramen_station_3d_scene.jpg": "wish_ramen_station_3d_scene_notext_1795170320706.jpg",
+    "wish_ramen_station_3d_avatar.jpg": "wish_ramen_station_3d_avatar_1796723644887.jpg",
+    "wish_ramen_station_3d_scene.jpg": "wish_ramen_station_3d_scene_1796723659165.jpg",
     "wish_ramen_station_ss_avatar.jpg": "wish_ramen_station_ss_avatar_1795170584566.jpg",
     "wish_ramen_station_ss_scene.jpg": "wish_ramen_station_ss_scene_1795170478152.jpg",
-    "wish_onsen_lighthouse_3d_avatar.jpg": "wish_onsen_lighthouse_3d_avatar_1795170274591.jpg",
-    "wish_onsen_lighthouse_3d_scene.jpg": "wish_onsen_lighthouse_3d_scene_1795170277815.jpg",
+    "wish_onsen_lighthouse_3d_avatar.jpg": "wish_onsen_lighthouse_3d_avatar_1796723674357.jpg",
+    "wish_onsen_lighthouse_3d_scene.jpg": "wish_onsen_lighthouse_3d_scene_1796723528842.jpg",
     "wish_onsen_lighthouse_ss_avatar.jpg": "wish_onsen_lighthouse_ss_avatar_1795170482312.jpg",
     "wish_onsen_lighthouse_ss_scene.jpg": "wish_onsen_lighthouse_ss_scene_1795170501392.jpg",
-    "wish_dual_loop_3d_avatar.jpg": "wish_dual_loop_3d_avatar_1795170397834.jpg",
-    "wish_dual_loop_3d_scene.jpg": "wish_dual_loop_3d_scene_1795170335372.jpg",
+    "wish_dual_loop_3d_avatar.jpg": "wish_dual_loop_3d_avatar_1796723479302.jpg",
+    "wish_dual_loop_3d_scene.jpg": "wish_dual_loop_3d_scene_1796723713781.jpg",
     "wish_dual_loop_ss_avatar.jpg": "wish_dual_loop_ss_avatar_1795170564764.jpg",
     "wish_dual_loop_ss_scene.jpg": "wish_dual_loop_ss_scene_clean_1795170564246.jpg",
-    "wish_four_flora_3d_avatar.jpg": "wish_four_flora_3d_avatar_1795170413473.jpg",
-    "wish_four_flora_3d_scene.jpg": "wish_four_flora_3d_scene_1795170340031.jpg",
+    "wish_four_flora_3d_avatar.jpg": "wish_four_flora_3d_avatar_1796723647045.jpg",
+    "wish_four_flora_3d_scene.jpg": "wish_four_flora_3d_scene_1796723530628.jpg",
     "wish_four_flora_ss_avatar.jpg": "wish_four_flora_ss_avatar_1795170563628.jpg",
     "wish_four_flora_ss_scene.jpg": "wish_four_flora_ss_scene_1795170551826.jpg",
-    "wish_grand_town_3d_avatar.jpg": "wish_grand_town_3d_avatar_1795170375482.jpg",
-    "wish_grand_town_3d_scene.jpg": "wish_grand_town_3d_scene_1795170342388.jpg",
+    "wish_grand_town_3d_avatar.jpg": "wish_grand_town_3d_avatar_1796723544940.jpg",
+    "wish_grand_town_3d_scene.jpg": "wish_grand_town_3d_scene_1796723561068.jpg",
     "wish_grand_town_ss_avatar.jpg": "wish_grand_town_ss_avatar_1795170573422.jpg",
     "wish_grand_town_ss_scene.jpg": "wish_grand_town_ss_scene_1795170554423.jpg",
 }
@@ -93,8 +93,8 @@ def process_image(path: Path, kind: str) -> str:
         im = ImageOps.exif_transpose(im).convert("RGB")
         w, h = im.size
         if kind == "3d_avatar":
-            # 略裁去极边缘留白，保留帽檐、围巾与完整水彩背景氛围
-            mx, my = int(w * 0.025), int(h * 0.025)
+            # 轻裁极边缘以保留淡彩留白与水晕呼吸感
+            mx, my = int(w * 0.015), int(h * 0.015)
             cropped = im.crop((mx, my, w - mx, h - my))
             out = ImageOps.fit(cropped, (384, 384), method=Image.Resampling.LANCZOS, centering=(0.5, 0.46))
             return encode_webp_data_url(out, quality=85)
@@ -104,8 +104,8 @@ def process_image(path: Path, kind: str) -> str:
             out = ImageOps.fit(cropped, (112, 112), method=Image.Resampling.BOX, centering=(0.5, 0.46))
             return encode_webp_data_url(out, quality=88)
         if kind == "3d_scene":
-            out = ImageOps.fit(im, (620, 348), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
-            return encode_webp_data_url(out, quality=82)
+            out = ImageOps.fit(im, (688, 388), method=Image.Resampling.LANCZOS, centering=(0.5, 0.5))
+            return encode_webp_data_url(out, quality=84)
         if kind == "ss_scene":
             out = ImageOps.fit(im, (340, 192), method=Image.Resampling.BOX, centering=(0.5, 0.5))
             return encode_webp_data_url(out, quality=88)
