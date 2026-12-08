@@ -484,6 +484,33 @@ def run_ui_smoke_test() -> int:
                     result.update(code=19, msg=f"Intro interaction failed: styleCheck={style_ok}, closed={intro_closed}")
                     return
 
+                onboarding_skip = win.evaluate_js("""
+                    (() => {
+                      const skipBtn = document.getElementById('btn-onboarding-skip');
+                      const toast = document.getElementById('onboarding-toast');
+                      const isOnboarding = document.body.classList.contains('onboarding');
+                      const rect = skipBtn ? skipBtn.getBoundingClientRect() : null;
+                      const skipVisible = Boolean(
+                        skipBtn && toast && !toast.classList.contains('hidden') && rect && rect.width > 0 && rect.height > 0
+                      );
+                      if (isOnboarding || skipVisible) {
+                        if (!skipBtn) return { active: true, clicked: false, exited: false };
+                        skipBtn.click();
+                        return {
+                          active: true,
+                          clicked: true,
+                          exited: !document.body.classList.contains('onboarding') && Boolean(toast?.classList.contains('hidden')),
+                        };
+                      }
+                      return { active: false, clicked: false, exited: true };
+                    })()
+                """)
+                time.sleep(0.35)
+                _log(f"[0/5] Onboarding skip check: {onboarding_skip}")
+                if not onboarding_skip or not onboarding_skip.get("exited"):
+                    result.update(code=19, msg=f"Onboarding did not exit cleanly: {onboarding_skip}")
+                    return
+
                 # 1. 验证 3D 下点击陪伴模式真缩放
                 win.evaluate_js("document.getElementById('btn-compact-mode').click()")
                 time.sleep(0.8)
@@ -519,6 +546,22 @@ def run_ui_smoke_test() -> int:
 
                 if not ENABLE_SPRITE_STACK:
                     switch_hidden = win.evaluate_js("Boolean(document.getElementById('btn-switch-style')?.classList.contains('hidden'))")
+                    no_interact_tool = win.evaluate_js(
+                        "Boolean(document.getElementById('tool-list') && !document.querySelector('#tool-list [data-tool=\"interact\"]'))"
+                    )
+                    hud_exists = win.evaluate_js(
+                        "Boolean(document.getElementById('btn-atmo') && document.getElementById('btn-settings') && document.getElementById('traveler-pill'))"
+                    )
+                    win.evaluate_js("document.getElementById('btn-train-chip').click()")
+                    time.sleep(0.25)
+                    train_opened = win.evaluate_js(
+                        "Boolean(document.getElementById('train-panel') && !document.getElementById('train-panel').classList.contains('hidden'))"
+                    )
+                    win.evaluate_js("document.getElementById('btn-train-chip').click()")
+                    time.sleep(0.25)
+                    train_closed = win.evaluate_js(
+                        "Boolean(document.getElementById('train-panel')?.classList.contains('hidden'))"
+                    )
                     win.evaluate_js("document.getElementById('btn-horn').click()")
                     win.evaluate_js("document.getElementById('btn-follow').click()")
                     time.sleep(0.45)
@@ -526,13 +569,27 @@ def run_ui_smoke_test() -> int:
                     win.evaluate_js("document.getElementById('btn-exit-follow').click()")
                     time.sleep(0.45)
                     follow_off = win.evaluate_js("Boolean(window.__dioramaApp && !window.__dioramaApp.followCam)")
-                    _log(f"[3/3] 3D-primary check: switchHidden={switch_hidden}, followOn={follow_on}, followOff={follow_off}")
-                    if not (switch_hidden and follow_on and follow_off):
-                        result.update(code=16, msg=f"3D-primary follow/hide check failed: switchHidden={switch_hidden}, followOn={follow_on}, followOff={follow_off}")
+                    _log(
+                        f"[3/3] 3D-primary check: switchHidden={switch_hidden}, noInteract={no_interact_tool}, "
+                        f"hudExists={hud_exists}, trainOpened={train_opened}, trainClosed={train_closed}, "
+                        f"followOn={follow_on}, followOff={follow_off}"
+                    )
+                    if not (switch_hidden and no_interact_tool and hud_exists and train_opened and train_closed and follow_on and follow_off):
+                        result.update(
+                            code=16,
+                            msg=(
+                                f"3D-primary check failed: switchHidden={switch_hidden}, noInteract={no_interact_tool}, "
+                                f"hudExists={hud_exists}, trainOpened={train_opened}, trainClosed={train_closed}, "
+                                f"followOn={follow_on}, followOff={follow_off}"
+                            ),
+                        )
                         return
                     result.update(
                         code=0,
-                        msg=f"[UI-SMOKE PASS] intro=ok 3D_compact={int(cw_ratio)}x{int(ch_ratio)} 3D_full={int(fw_ratio)} topMost=ok ss_hidden=ok follow=ok",
+                        msg=(
+                            f"[UI-SMOKE PASS] intro=ok onboarding_skip=ok 3D_compact={int(cw_ratio)}x{int(ch_ratio)} "
+                            f"3D_full={int(fw_ratio)} topMost=ok ss_hidden=ok hud=ok train_chip=ok follow=ok"
+                        ),
                     )
                     return
 
