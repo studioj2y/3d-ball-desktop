@@ -69,7 +69,19 @@ export function renderTravelerAvatar(el, wishId, style = '3d') {
 }
 
 export function renderWishListContent(wishTab, opts) {
-  const { wishStatuses, state, currentStyle, onLocateWish, onOpenCard } = opts;
+  if (!wishTab || !opts) return;
+  const {
+    wishStatuses = [],
+    state,
+    currentStyle = '3d',
+    onLocateWish,
+    onOpenCard,
+    activeChapter = null,
+    onIslandIds = null,
+  } = opts;
+  const onIslandSet = onIslandIds
+    ? (onIslandIds instanceof Set ? onIslandIds : new Set(onIslandIds))
+    : null;
   wishTab.innerHTML = '';
   for (const ch of [1, 2, 3]) {
     const chList = wishStatuses.filter(w => w.chapter === ch);
@@ -79,8 +91,21 @@ export function renderWishListContent(wishTab, opts) {
     block.innerHTML = `<div class="chapter-header">${chList[0].chapterName}</div>`;
     for (const w of chList) {
       const wIdx = wishStatuses.findIndex(x => x.id === w.id);
-      const unlockedCard = w.completed || state.unlockedTravelerCards?.has(w.id);
+      const unlockedCard = w.completed || state?.unlockedTravelerCards?.has(w.id);
       const avUrl = getTravelerAvatarUrl(w.id, currentStyle);
+      const isFutureChapter = Boolean(activeChapter && w.chapter > activeChapter && !w.completed);
+      const isOffIslandPending = Boolean(onIslandSet && !w.completed && !isFutureChapter && !onIslandSet.has(w.id));
+      const canLocate = !isFutureChapter && (!onIslandSet || onIslandSet.has(w.id));
+      let statusTagHtml = '';
+      if (w.completed) {
+        statusTagHtml = '<span class="done-tag">✔ 已达成</span>';
+      } else if (isFutureChapter) {
+        statusTagHtml = `<span class="chap-tag">第 ${w.chapter} 章开启后到来</span>`;
+      } else if (isOffIslandPending) {
+        statusTagHtml = '<span class="chap-tag">前位旅人启程后到来</span>';
+      } else if (w.ready) {
+        statusTagHtml = '<span class="chap-tag">可寄出!</span>';
+      }
       const row = document.createElement('div');
       row.className = 'wish-row-card' + (w.completed ? ' done' : '');
       row.innerHTML = `
@@ -92,15 +117,15 @@ export function renderWishListContent(wishTab, opts) {
           </div>
         </div>
         <div class="wish-row-actions">
-          ${w.completed ? '<span class="done-tag">✔ 已达成</span>' : (w.ready ? '<span class="chap-tag">可寄出!</span>' : '')}
+          ${statusTagHtml}
           ${unlockedCard ? `<button class="chip-btn btn-open-card" title="${ENABLE_SPRITE_STACK ? '欣赏双画风明信片' : '欣赏绘本明信片'}">🖼️ 明信片</button>` : ''}
-          <button class="chip-btn btn-locate-wish">定位</button>
+          ${canLocate ? '<button class="chip-btn btn-locate-wish">定位</button>' : ''}
         </div>
       `;
-      row.querySelector('.btn-locate-wish').addEventListener('click', () => onLocateWish(wIdx));
+      row.querySelector('.btn-locate-wish')?.addEventListener('click', () => onLocateWish?.(wIdx));
       const cardBtn = row.querySelector('.btn-open-card');
       if (cardBtn) {
-        cardBtn.addEventListener('click', () => onOpenCard(w.id));
+        cardBtn.addEventListener('click', () => onOpenCard?.(w.id));
       }
       block.appendChild(row);
     }
@@ -109,6 +134,7 @@ export function renderWishListContent(wishTab, opts) {
 }
 
 export function renderPostcardsCollection(cardWrap, opts) {
+  if (!cardWrap || !opts) return;
   const {
     state,
     galleryStyle,
@@ -245,35 +271,43 @@ export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
     const styleSnap = activeStyle;
     const quickUrl = getTravelerPostcardUrl(wishId, styleSnap);
     const avUrl = getTravelerAvatarUrl(wishId, styleSnap);
-    imgEl.src = quickUrl;
-    imgEl.classList.remove('pixel-art');
-    avEl.src = avUrl;
-    avEl.classList.toggle('pixel-art', styleSnap === 'ss');
-    titleEl.textContent = `${meta.traveler} · ${meta.cardTitle}`;
-    quoteEl.textContent = meta.quote;
-    btn3d.classList.toggle('active', styleSnap === '3d');
-    btnSs.classList.toggle('active', styleSnap === 'ss');
+    if (imgEl) {
+      imgEl.src = quickUrl;
+      imgEl.classList.remove('pixel-art');
+    }
+    if (avEl) {
+      avEl.src = avUrl;
+      avEl.classList.toggle('pixel-art', styleSnap === 'ss');
+    }
+    if (titleEl) titleEl.textContent = `${meta.traveler} · ${meta.cardTitle}`;
+    if (quoteEl) quoteEl.textContent = meta.quote;
+    btn3d?.classList.toggle('active', styleSnap === '3d');
+    btnSs?.classList.toggle('active', styleSnap === 'ss');
 
     renderTravelerPostcardAsync(wishId, styleSnap).then(renderedUrl => {
       if (token !== renderToken) return;
-      imgEl.src = renderedUrl;
+      if (imgEl) imgEl.src = renderedUrl;
     }).catch(() => {});
   };
 
-  btn3d.onclick = () => { activeStyle = '3d'; refreshView(); };
-  btnSs.onclick = () => { activeStyle = 'ss'; refreshView(); };
-  btnDl.onclick = async () => {
-    const url = await renderTravelerPostcardAsync(wishId, activeStyle);
-    downloadDataUrl(url, `shiooto-${wishId}-${activeStyle}.png`);
-  };
-  if (opts.onTakeSnapshot) {
-    btnSnap.classList.remove('hidden');
-    btnSnap.onclick = () => {
-      modal.classList.add('hidden');
-      opts.onTakeSnapshot();
+  if (btn3d) btn3d.onclick = () => { activeStyle = '3d'; refreshView(); };
+  if (btnSs) btnSs.onclick = () => { activeStyle = 'ss'; refreshView(); };
+  if (btnDl) {
+    btnDl.onclick = async () => {
+      const url = await renderTravelerPostcardAsync(wishId, activeStyle);
+      downloadDataUrl(url, `shiooto-${wishId}-${activeStyle}.png`);
     };
-  } else {
-    btnSnap.classList.add('hidden');
+  }
+  if (btnSnap) {
+    if (opts.onTakeSnapshot) {
+      btnSnap.classList.remove('hidden');
+      btnSnap.onclick = () => {
+        modal.classList.add('hidden');
+        opts.onTakeSnapshot();
+      };
+    } else {
+      btnSnap.classList.add('hidden');
+    }
   }
 
   refreshView();
@@ -281,6 +315,7 @@ export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
 }
 
 export function syncCycleControlsUi(prefs) {
+  if (!prefs || typeof document === 'undefined') return;
   const on = Boolean(prefs.autoCycle);
   const btnMain = document.getElementById('btn-auto-cycle');
   const btnCompact = document.getElementById('btn-compact-cycle');
@@ -300,6 +335,7 @@ export function syncCycleControlsUi(prefs) {
 }
 
 export function updateSpacePillUi(held) {
+  if (typeof document === 'undefined') return;
   const pill = document.getElementById('space-mode-pill');
   if (pill) pill.classList.toggle('hidden', !held);
   const interactBtn = document.querySelector('#tool-list .tool-btn[data-tool="interact"]');

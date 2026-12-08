@@ -28,6 +28,13 @@ const _UX_TOOL_LABELS = {
   nature: '樱花自然',
 };
 
+const _UX_NATURE_LABELS = {
+  sakura: '🌸 樱花树',
+  maple: '🍁 红枫',
+  pine: '🌲 海松',
+  flowers: '🌼 野花',
+};
+
 function _uxHasAdjacentTrack(state, gx, gz) {
   for (const [dx, dz] of _UX_DIRS) {
     const nb = state.getTile(gx + dx, gz + dz);
@@ -36,7 +43,7 @@ function _uxHasAdjacentTrack(state, gx, gz) {
   return false;
 }
 
-export function computeHoverPreview(state, gx, gz, currentTool, currentColor) {
+export function computeHoverPreview(state, gx, gz, currentTool, currentColor, natureVariant = 'sakura') {
   if (!state || !isInsideBottle(gx, gz)) return null;
   const tile = state.getTile(gx, gz);
   if (!tile) return null;
@@ -160,7 +167,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor) {
   if (currentTool === 'house') {
     let badgeText = '🏮 町屋 / 小店';
     if (tile.building?.type === 'house') {
-      badgeText = (tile.building.floors || 1) === 1 ? '🏮 叠高二层町屋' : '🏮 切换町屋样式';
+      badgeText = (tile.building.floors || 1) === 1 ? '🏮 再点一次可叠高' : '🏮 切换町屋样式';
     }
     return {
       colorHex: '#f29b4b',
@@ -197,7 +204,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor) {
     return {
       colorHex: '#f28ab2',
       fillRgba: 'rgba(242, 138, 178, 0.25)',
-      badgeText: tile.nature ? '🌸 切换植栽品种' : '🌸 樱花自然',
+      badgeText: _UX_NATURE_LABELS[natureVariant] || '🌸 樱花树',
       topY: baseTop,
     };
   }
@@ -219,6 +226,7 @@ export function pickSampleFromTile(tile) {
     return {
       toolId: 'nature',
       colorId: null,
+      variant: tile.nature.type || 'sakura',
       label: _UX_TOOL_LABELS.nature,
     };
   }

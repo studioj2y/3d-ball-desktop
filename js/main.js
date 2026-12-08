@@ -101,6 +101,7 @@ class DioramaApp {
     this._pendingHoverEvent = null;
     this._seaOrbitActive = false;
     this._skipNextPointerDown = false;
+    this._openedTrainFromCanvas = false;
 
     this.wishCollapsed = false;
     this.spaceInteractHeld = false;
@@ -366,9 +367,14 @@ class DioramaApp {
     const spEl = document.getElementById('train-speed');
     if (spEl) {
       spEl.value = String(this.trainSys.speedMultiplier);
-      document.getElementById('speed-readout').textContent =
-        this.trainSys.speedMultiplier === 0 ? '暂停' : `${this.trainSys.speedMultiplier.toFixed(1)}x`;
+      const spReadout = document.getElementById('speed-readout');
+      if (spReadout) {
+        spReadout.textContent = this.trainSys.speedMultiplier === 0 ? '暂停' : `${this.trainSys.speedMultiplier.toFixed(1)}x`;
+      }
     }
+
+    const chkFree = document.getElementById('chk-free-build');
+    if (chkFree) chkFree.checked = Boolean(p.freeBuild);
 
     syncCycleControlsUi(p);
     const inkOn = p.inkOutline !== false;
@@ -379,7 +385,8 @@ class DioramaApp {
 
     this.syncDiscoveryAndWishes(true);
     this.refreshSkinSelect();
-    document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
+    const cntLbl = document.getElementById('train-count-label');
+    if (cntLbl) cntLbl.textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
   }
 
   setAudioUiFromPrefs(aud) {
@@ -586,32 +593,37 @@ class DioramaApp {
   }
 
   initUI() {
-    // 1. 建造工具栏
+    // 1. 建造工具栏（跳过 interact：默认无工具即观赏模式）
     const toolList = document.getElementById('tool-list');
-    TOOLS.forEach(t => {
-      const btn = document.createElement('button');
-      btn.className = 'tool-btn' + (t.id === this.currentTool ? ' active' : '');
-      btn.dataset.tool = t.id;
-      btn.title = `${t.name} (${t.key})`;
-      btn.innerHTML = `<span class="key-hint">${t.key}</span>${t.icon}<span>${t.name}</span>`;
-      btn.addEventListener('click', () => this.selectTool(t.id));
-      toolList.appendChild(btn);
-    });
+    if (toolList) {
+      TOOLS.forEach(t => {
+        if (t.id === 'interact') return;
+        const btn = document.createElement('button');
+        btn.className = 'tool-btn' + (t.id === this.currentTool ? ' active' : '');
+        btn.dataset.tool = t.id;
+        btn.title = `${t.name} (${t.key})`;
+        btn.innerHTML = `<span class="key-hint">${t.key}</span>${t.icon}<span>${t.name}</span>`;
+        btn.addEventListener('click', () => this.selectTool(t.id));
+        toolList.appendChild(btn);
+      });
+    }
 
     // 2. 色板
     const pBar = document.getElementById('palette-bar');
-    PALETTES.forEach(p => {
-      const dot = document.createElement('button');
-      dot.className = 'color-dot' + (p.id === this.currentColor ? ' active' : '');
-      dot.style.background = p.hex;
-      dot.title = p.name;
-      dot.dataset.color = p.id;
-      dot.addEventListener('click', () => {
-        this.currentColor = p.id;
-        pBar.querySelectorAll('.color-dot').forEach(el => el.classList.toggle('active', el.dataset.color === p.id));
+    if (pBar) {
+      PALETTES.forEach(p => {
+        const dot = document.createElement('button');
+        dot.className = 'color-dot' + (p.id === this.currentColor ? ' active' : '');
+        dot.style.background = p.hex;
+        dot.title = p.name;
+        dot.dataset.color = p.id;
+        dot.addEventListener('click', () => {
+          this.currentColor = p.id;
+          pBar.querySelectorAll('.color-dot').forEach(el => el.classList.toggle('active', el.dataset.color === p.id));
+        });
+        pBar.appendChild(dot);
       });
-      pBar.appendChild(dot);
-    });
+    }
 
     this.selectTool(this.currentTool);
   }
@@ -623,16 +635,75 @@ class DioramaApp {
     });
   }
 
+  clearGuideHints() {}
+
+  dropTool() {
+    this.isDrawing = false;
+    this.lastPaintCell = null;
+    this.strokeHistoryPushed = false;
+    this.clearGuideHints?.();
+    if (this.currentTool !== 'interact') {
+      this.selectTool('interact');
+    } else {
+      document.body.classList.remove('tool-held');
+      document.getElementById('btn-drop-tool')?.classList.add('hidden');
+      this.refreshInteractControls();
+    }
+  }
+
   selectTool(toolId) {
+    if (toolId !== 'interact' && toolId === this.currentTool) {
+      this.dropTool();
+      return;
+    }
     this.currentTool = toolId;
+    const held = toolId !== 'interact';
     const toolDef = TOOLS.find(t => t.id === toolId) || TOOLS[0];
+    document.body.classList.toggle('tool-held', held);
+    document.getElementById('btn-drop-tool')?.classList.toggle('hidden', !held);
     document.querySelectorAll('#tool-list .tool-btn').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.tool === toolId);
     });
-    document.getElementById('palette-bar').classList.toggle('hidden', !toolDef.hasColor);
-    document.getElementById('tool-tip').textContent = toolDef.tip;
+    document.getElementById('palette-bar')?.classList.toggle('hidden', !toolDef.hasColor);
+    const tipEl = document.getElementById('tool-tip');
+    if (tipEl) {
+      tipEl.textContent = held
+        ? toolDef.tip
+        : '拖拽旋转 · 点岛上的东西互动 · 选工具开始建造';
+    }
+    if (!held) {
+      this.clearGuideHints?.();
+    }
 
     this.refreshInteractControls();
+  }
+
+  closeAllPopovers(exceptId = null) {
+    const pairs = [
+      ['atmo-popover', 'btn-atmo'],
+      ['settings-popover', 'btn-settings'],
+      ['train-panel', 'btn-train-chip'],
+    ];
+    for (const [popId, btnId] of pairs) {
+      if (popId === exceptId) continue;
+      document.getElementById(popId)?.classList.add('hidden');
+      document.getElementById(btnId)?.classList.remove('active');
+    }
+  }
+
+  openTrainPanel(show) {
+    const panel = document.getElementById('train-panel');
+    const chip = document.getElementById('btn-train-chip');
+    if (!panel) return;
+    const next = typeof show === 'boolean' ? show : panel.classList.contains('hidden');
+    if (next) {
+      this.closeAllPopovers('train-panel');
+      panel.classList.remove('hidden');
+      chip?.classList.add('active');
+    } else {
+      panel.classList.add('hidden');
+      chip?.classList.remove('active');
+    }
   }
 
   isInteractEffective() {
@@ -658,6 +729,7 @@ class DioramaApp {
   enterSpaceInteract() {
     if (this.spaceInteractHeld) return;
     this.spaceInteractHeld = true;
+    document.body.classList.add('space-held');
     this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
@@ -668,6 +740,7 @@ class DioramaApp {
   releaseSpaceInteract() {
     if (!this.spaceInteractHeld) return;
     this.spaceInteractHeld = false;
+    document.body.classList.remove('space-held');
     this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
@@ -826,48 +899,70 @@ class DioramaApp {
       });
     });
 
-    // 自动四季 / 日夜轮转控制
-    const cyclePop = document.getElementById('cycle-popover');
-    document.getElementById('btn-auto-cycle').addEventListener('click', () => this.toggleAutoCycle());
-    document.getElementById('btn-cycle-cfg').addEventListener('click', e => {
+    // 右上角与右下角弹层互斥管理（氛围 / 设置 / 电车面板）
+    const togglePopover = (popId, btnId, onOpen) => {
+      const pop = document.getElementById(popId);
+      const btn = document.getElementById(btnId);
+      if (!pop) return;
+      const willOpen = pop.classList.contains('hidden');
+      this.closeAllPopovers(willOpen ? popId : null);
+      pop.classList.toggle('hidden', !willOpen);
+      btn?.classList.toggle('active', willOpen);
+      if (willOpen && onOpen) onOpen();
+    };
+    document.getElementById('btn-atmo')?.addEventListener('click', e => {
       e.stopPropagation();
-      audioPop.classList.add('hidden');
-      cyclePop.classList.toggle('hidden');
+      togglePopover('atmo-popover', 'btn-atmo');
     });
-    document.getElementById('chk-auto-cycle').addEventListener('change', e => this.toggleAutoCycle(e.target.checked));
-    document.getElementById('sel-cycle-mode').addEventListener('change', e => {
+    document.getElementById('btn-settings')?.addEventListener('click', e => {
+      e.stopPropagation();
+      togglePopover('settings-popover', 'btn-settings', () => this.audio.unlock());
+    });
+    document.getElementById('btn-train-chip')?.addEventListener('click', e => {
+      e.stopPropagation();
+      this.openTrainPanel();
+    });
+    document.getElementById('btn-drop-tool')?.addEventListener('click', () => this.dropTool());
+    document.addEventListener('click', e => {
+      if (this._openedTrainFromCanvas && e.target === this.renderer?.domElement) {
+        this._openedTrainFromCanvas = false;
+        return;
+      }
+      this._openedTrainFromCanvas = false;
+      const target = e.target;
+      const insideAtmo = document.getElementById('atmo-popover')?.contains(target) || target?.closest?.('#btn-atmo');
+      const insideSettings = document.getElementById('settings-popover')?.contains(target) || target?.closest?.('#btn-settings');
+      const insideTrain = document.getElementById('train-panel')?.contains(target) || target?.closest?.('#btn-train-chip');
+      if (!insideAtmo && !insideSettings && !insideTrain) {
+        this.closeAllPopovers();
+      }
+    });
+
+    // 自动四季 / 日夜轮转控制
+    document.getElementById('btn-auto-cycle')?.addEventListener('click', () => this.toggleAutoCycle());
+    document.getElementById('chk-auto-cycle')?.addEventListener('change', e => this.toggleAutoCycle(e.target.checked));
+    document.getElementById('sel-cycle-mode')?.addEventListener('change', e => {
       this.state.prefs.autoCycleMode = e.target.value;
       this.autoCycleElapsed = 0;
       this.scheduleAutoSave();
     });
-    document.getElementById('sel-cycle-sec').addEventListener('change', e => {
+    document.getElementById('sel-cycle-sec')?.addEventListener('change', e => {
       this.state.prefs.autoCycleSec = Number(e.target.value) || 30;
       this.autoCycleElapsed = 0;
       this.scheduleAutoSave();
     });
 
-    // 音频弹层
-    const audioPop = document.getElementById('audio-popover');
-    document.getElementById('btn-audio-pop').addEventListener('click', e => {
-      e.stopPropagation();
-      cyclePop.classList.add('hidden');
-      this.audio.unlock();
-      audioPop.classList.toggle('hidden');
+    // 音频与自由建造设置
+    document.getElementById('chk-sfx')?.addEventListener('change', e => { this.audio.setSetting('sfxEnabled', e.target.checked); this.scheduleAutoSave(); });
+    document.getElementById('rng-sfx')?.addEventListener('input', e => { this.audio.setSetting('sfxVol', Number(e.target.value)); this.scheduleAutoSave(); });
+    document.getElementById('chk-amb')?.addEventListener('change', e => { this.audio.setSetting('ambientEnabled', e.target.checked); this.scheduleAutoSave(); });
+    document.getElementById('rng-amb')?.addEventListener('input', e => { this.audio.setSetting('ambientVol', Number(e.target.value)); this.scheduleAutoSave(); });
+    document.getElementById('chk-mus')?.addEventListener('change', e => { this.audio.setSetting('musicEnabled', e.target.checked); this.scheduleAutoSave(); });
+    document.getElementById('rng-mus')?.addEventListener('input', e => { this.audio.setSetting('musicVol', Number(e.target.value)); this.scheduleAutoSave(); });
+    document.getElementById('chk-free-build')?.addEventListener('change', e => {
+      this.state.prefs.freeBuild = Boolean(e.target.checked);
+      this.scheduleAutoSave();
     });
-    document.addEventListener('click', e => {
-      if (!audioPop.contains(e.target) && e.target.id !== 'btn-audio-pop') {
-        audioPop.classList.add('hidden');
-      }
-      if (!cyclePop.contains(e.target) && e.target.id !== 'btn-cycle-cfg') {
-        cyclePop.classList.add('hidden');
-      }
-    });
-    document.getElementById('chk-sfx').addEventListener('change', e => { this.audio.setSetting('sfxEnabled', e.target.checked); this.scheduleAutoSave(); });
-    document.getElementById('rng-sfx').addEventListener('input', e => { this.audio.setSetting('sfxVol', Number(e.target.value)); this.scheduleAutoSave(); });
-    document.getElementById('chk-amb').addEventListener('change', e => { this.audio.setSetting('ambientEnabled', e.target.checked); this.scheduleAutoSave(); });
-    document.getElementById('rng-amb').addEventListener('input', e => { this.audio.setSetting('ambientVol', Number(e.target.value)); this.scheduleAutoSave(); });
-    document.getElementById('chk-mus').addEventListener('change', e => { this.audio.setSetting('musicEnabled', e.target.checked); this.scheduleAutoSave(); });
-    document.getElementById('rng-mus').addEventListener('input', e => { this.audio.setSetting('musicVol', Number(e.target.value)); this.scheduleAutoSave(); });
 
     // 铁道控制器
     const speedSlider = document.getElementById('train-speed');
@@ -957,28 +1052,25 @@ class DioramaApp {
       }
     });
 
-    // 心愿卡片交互
-    document.getElementById('btn-toggle-wish').addEventListener('click', () => {
-      this.wishCollapsed = !this.wishCollapsed;
-      document.getElementById('wish-card').classList.toggle('hidden', this.wishCollapsed);
-    });
-    document.getElementById('btn-wish-prev').addEventListener('click', () => {
-      this.state.activeWishIdx = (this.state.activeWishIdx - 1 + WISHES.length) % WISHES.length;
-      this.syncDiscoveryAndWishes(true);
-    });
-    document.getElementById('btn-wish-next').addEventListener('click', () => {
-      this.state.activeWishIdx = (this.state.activeWishIdx + 1) % WISHES.length;
-      this.syncDiscoveryAndWishes(true);
-    });
-    document.getElementById('btn-claim-wish').addEventListener('click', () => this.claimActiveWish());
-
     // 隐藏 / 恢复 UI
-    document.getElementById('btn-hide-ui').addEventListener('click', () => document.body.classList.add('ui-hidden'));
-    document.getElementById('btn-show-ui').addEventListener('click', () => document.body.classList.remove('ui-hidden'));
+    document.getElementById('btn-hide-ui')?.addEventListener('click', () => {
+      this.closeAllPopovers();
+      document.body.classList.add('ui-hidden');
+    });
+    document.getElementById('btn-show-ui')?.addEventListener('click', () => document.body.classList.remove('ui-hidden'));
 
     // 等级与图鉴 & 相册弹窗
-    document.getElementById('btn-rank-pill').addEventListener('click', () => this.openAlbumModal('overview'));
-    document.getElementById('btn-open-album').addEventListener('click', () => this.openAlbumModal('discoveries'));
+    document.getElementById('btn-rank-pill')?.addEventListener('click', () => {
+      this.closeAllPopovers();
+      this.openAlbumModal('overview');
+    });
+    document.getElementById('btn-open-album')?.addEventListener('click', () => {
+      this.closeAllPopovers();
+      this.openAlbumModal('discoveries');
+    });
+    document.getElementById('btn-traveler-close')?.addEventListener('click', () => {
+      document.getElementById('modal-traveler')?.classList.add('hidden');
+    });
     document.querySelectorAll('#modal-album .tab-btn').forEach(btn => {
       btn.addEventListener('click', () => this.switchAlbumTab(btn.dataset.tab));
     });
@@ -1008,8 +1100,9 @@ class DioramaApp {
     });
 
     // 预设与存档弹窗
-    document.getElementById('btn-world-menu').addEventListener('click', () => {
-      document.getElementById('modal-world').classList.remove('hidden');
+    document.getElementById('btn-world-menu')?.addEventListener('click', () => {
+      this.closeAllPopovers();
+      document.getElementById('modal-world')?.classList.remove('hidden');
     });
     document.querySelectorAll('.preset-card').forEach(card => {
       card.addEventListener('click', () => {
@@ -1170,9 +1263,20 @@ class DioramaApp {
         this.toggleFollowCam();
         return;
       }
-      if (k === 'escape' && (this.followCam || this.roamMode)) {
-        if (this.followCam) this.toggleFollowCam(false);
-        if (this.roamMode) this.toggleRoamMode(false);
+      if (k === 'escape') {
+        if (this.followCam || this.roamMode) {
+          if (this.followCam) this.toggleFollowCam(false);
+          if (this.roamMode) this.toggleRoamMode(false);
+          return;
+        }
+        this.closeAllPopovers();
+        if (this.currentTool !== 'interact') {
+          this.dropTool();
+        }
+        return;
+      }
+      if (k === '1' && !this.followCam && !this.roamMode) {
+        this.dropTool();
         return;
       }
       if (k === 'p') {
@@ -1180,11 +1284,12 @@ class DioramaApp {
         return;
       }
       if (k === 'h') {
+        this.closeAllPopovers();
         document.body.classList.toggle('ui-hidden');
         return;
       }
       const matched = TOOLS.find(t => t.key.toLowerCase() === k);
-      if (matched) this.selectTool(matched.id);
+      if (matched && matched.id !== 'interact') this.selectTool(matched.id);
     });
 
     window.addEventListener('keyup', e => {
@@ -1219,12 +1324,35 @@ class DioramaApp {
   raycastInteractable(e) {
     this.updatePointerNDC(e);
     this.raycaster.setFromCamera(this.pointerNDC, this.camera);
-    const targets = [...this.trainSys.trains.map(t => t.root), this.worldRoot];
+    const trainRoots = this.trainSys.trains
+      .filter(t => t.root && t.root.visible && t.active && t.phase !== 'wait')
+      .map(t => t.root);
+    const targets = [...trainRoots, this.worldRoot];
     const hits = this.raycaster.intersectObjects(targets, true);
     for (const h of hits) {
       if (h.object?.userData?.interactType) {
         return { userData: h.object.userData, point: h.point };
       }
+    }
+    return null;
+  }
+
+  raycastTrainOnly(e) {
+    if (!this.trainSys?.trains?.length) return null;
+    this.updatePointerNDC(e);
+    this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+    const trainRoots = this.trainSys.trains
+      .filter(t => t.root && t.root.visible && t.active && t.phase !== 'wait')
+      .map(t => t.root);
+    if (trainRoots.length === 0) return null;
+    const targets = [...trainRoots, this.worldRoot, this.staticBatchGroup].filter(Boolean);
+    const hits = this.raycaster.intersectObjects(targets, true);
+    for (const h of hits) {
+      if (!h.object?.visible) continue;
+      if (h.object.userData?.interactType === 'train') {
+        return { userData: h.object.userData, point: h.point };
+      }
+      return null;
     }
     return null;
   }
@@ -1248,6 +1376,10 @@ class DioramaApp {
       }
       this._skipNextPointerDown = true;
       e.stopPropagation();
+      return;
+    }
+
+    if (this.raycastTrainOnly(e)) {
       return;
     }
 
@@ -1332,6 +1464,11 @@ class DioramaApp {
     if (this.followCam || this._seaOrbitActive) return;
 
     if (!this.isInteractEffective() && e.button === 0) {
+      const trainHit = this.raycastTrainOnly(e);
+      if (trainHit) {
+        this.handleToyInteraction(trainHit.userData, trainHit.point);
+        return;
+      }
       const hit = this.raycastGrid(e);
       if (hit && isInsideBottle(hit.gx, hit.gz)) {
         this.isDrawing = true;
@@ -1397,6 +1534,9 @@ class DioramaApp {
       const tr = this.trainSys.trains[ud.trainId];
       this.audio.playHorn(Boolean(tr?.skin?.isSteam));
       this.showToast('🚃', `${tr?.skin?.name || '小电车'}：呜——鸣笛出发！`);
+      this._openedTrainFromCanvas = true;
+      setTimeout(() => { this._openedTrainFromCanvas = false; }, 200);
+      this.openTrainPanel(true);
     } else if (t === 'switch') {
       const tile = this.state.getTile(ud.gx, ud.gz);
       if (tile && isSwitchTile(tile)) {
@@ -1958,11 +2098,19 @@ class DioramaApp {
     this.lastScanResult = scan;
     const { newlyUnlocked, newlyIslandStamps, newlyRankUp, wishStatuses, progression } = scan;
 
-    document.getElementById('rank-icon').textContent = progression.curRank.icon;
-    document.getElementById('rank-text').textContent = `Lv.${progression.curRank.rank} ${progression.curRank.title}`;
-    document.getElementById('charm-badge').textContent = String(progression.totalCharm);
-    document.getElementById('discovery-badge').textContent = `${this.state.discovered.size}/${DISCOVERIES.length}`;
-    document.getElementById('trip-readout').textContent = `👤 ${this.state.totalTrips}`;
+    const rankIcon = document.getElementById('rank-icon');
+    if (rankIcon) rankIcon.textContent = progression.curRank.icon;
+    const rankText = document.getElementById('rank-text');
+    if (rankText) rankText.textContent = `Lv.${progression.curRank.rank} ${progression.curRank.title}`;
+    const charmBadge = document.getElementById('charm-badge');
+    if (charmBadge) charmBadge.textContent = String(progression.totalCharm);
+    const discBadge = document.getElementById('discovery-badge');
+    if (discBadge) discBadge.textContent = `${this.state.discovered.size}/${DISCOVERIES.length}`;
+    const tripText = `👤 ${this.state.totalTrips}`;
+    const tripReadout = document.getElementById('trip-readout');
+    if (tripReadout) tripReadout.textContent = tripText;
+    const trainChipTrips = document.getElementById('train-chip-trips');
+    if (trainChipTrips) trainChipTrips.textContent = tripText;
 
     for (const d of newlyUnlocked) {
       this.audio.playDiscoveryChime();
@@ -1977,35 +2125,46 @@ class DioramaApp {
       this.showToast(newlyRankUp.icon, `小镇荣升 Lv.${newlyRankUp.rank}「${newlyRankUp.title}」，解锁新邮戳！`);
     }
 
-    // 更新左上角心愿卡片（渲染 3D 绘本旅人头像）
+    // 兼容可能不存在的旧心愿卡片节点（Task 5 将由旅人系统接管）
     const idx = this.state.activeWishIdx % wishStatuses.length;
     const cur = wishStatuses[idx];
-    document.getElementById('wish-chapter').textContent = cur.chapterName;
-    renderTravelerAvatar(document.getElementById('wish-avatar'), cur.id, '3d');
-    document.getElementById('wish-traveler-name').textContent = cur.traveler;
-    document.getElementById('wish-title').textContent = cur.title;
-    document.getElementById('wish-index').textContent = `${idx + 1}/${wishStatuses.length}`;
-    document.getElementById('wish-desc').textContent = cur.desc;
-    document.getElementById('wish-reward').textContent = cur.rewardText;
+    const wishChapter = document.getElementById('wish-chapter');
+    if (wishChapter) wishChapter.textContent = cur.chapterName;
+    const wishAvatar = document.getElementById('wish-avatar');
+    if (wishAvatar) renderTravelerAvatar(wishAvatar, cur.id, '3d');
+    const wishTravelerName = document.getElementById('wish-traveler-name');
+    if (wishTravelerName) wishTravelerName.textContent = cur.traveler;
+    const wishTitle = document.getElementById('wish-title');
+    if (wishTitle) wishTitle.textContent = cur.title;
+    const wishIndex = document.getElementById('wish-index');
+    if (wishIndex) wishIndex.textContent = `${idx + 1}/${wishStatuses.length}`;
+    const wishDesc = document.getElementById('wish-desc');
+    if (wishDesc) wishDesc.textContent = cur.desc;
+    const wishReward = document.getElementById('wish-reward');
+    if (wishReward) wishReward.textContent = cur.rewardText;
 
     const ul = document.getElementById('wish-checklist');
-    ul.innerHTML = '';
-    for (const item of cur.checklist) {
-      const li = document.createElement('li');
-      li.className = item.ok ? 'ok' : 'todo';
-      li.textContent = `${item.ok ? '✓' : '○'} ${item.label}`;
-      ul.appendChild(li);
+    if (ul) {
+      ul.innerHTML = '';
+      for (const item of cur.checklist) {
+        const li = document.createElement('li');
+        li.className = item.ok ? 'ok' : 'todo';
+        li.textContent = `${item.ok ? '✓' : '○'} ${item.label}`;
+        ul.appendChild(li);
+      }
     }
 
     const readyCount = wishStatuses.filter(w => w.ready && !w.completed).length;
     const wishBadge = document.getElementById('wish-badge');
-    wishBadge.textContent = readyCount > 0 ? `${readyCount}可寄` : `${this.state.completedWishes.length}/${WISHES.length}`;
+    if (wishBadge) {
+      wishBadge.textContent = readyCount > 0 ? `${readyCount}可寄` : `${this.state.completedWishes.length}/${WISHES.length}`;
+    }
 
     const claimBtn = document.getElementById('btn-claim-wish');
     const doneTag = document.getElementById('wish-done-tag');
-    claimBtn.classList.toggle('hidden', cur.completed || !cur.ready);
-    claimBtn.classList.toggle('pulse', !cur.completed && cur.ready);
-    doneTag.classList.toggle('hidden', !cur.completed);
+    claimBtn?.classList.toggle('hidden', cur.completed || !cur.ready);
+    claimBtn?.classList.toggle('pulse', !cur.completed && cur.ready);
+    doneTag?.classList.toggle('hidden', !cur.completed);
   }
 
   claimActiveWish() {
@@ -2125,9 +2284,9 @@ class DioramaApp {
       onLocateWish: wIdx => {
         this.state.activeWishIdx = wIdx;
         this.wishCollapsed = false;
-        document.getElementById('wish-card').classList.remove('hidden');
+        document.getElementById('wish-card')?.classList.remove('hidden');
         this.syncDiscoveryAndWishes(true);
-        document.getElementById('modal-album').classList.add('hidden');
+        document.getElementById('modal-album')?.classList.add('hidden');
       },
       onOpenCard: wid => showTravelerCardModal(wid, '3d'),
     });
@@ -2168,6 +2327,7 @@ class DioramaApp {
   }
 
   openPostcardPreview(defaultTitle, defaultCaption) {
+    this.closeAllPopovers();
     if (defaultTitle) document.getElementById('postcard-title-input').value = defaultTitle;
     if (defaultCaption) document.getElementById('postcard-caption-input').value = defaultCaption;
     this.audio.playShutter();
