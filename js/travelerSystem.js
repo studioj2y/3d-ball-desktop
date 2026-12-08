@@ -18,10 +18,72 @@ const _tsTmpVec = new THREE.Vector3();
 const _tsTmpCamDir = new THREE.Vector3();
 const _tsTmpDiff = new THREE.Vector3();
 
-function _tsMakeMat(materials, color, roughness = 0.78, metalness = 0.04) {
-  const mat = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+function _tsMakeMat(materials, color) {
+  const mat = new THREE.MeshBasicMaterial({ color });
   materials.push(mat);
   return mat;
+}
+
+function _tsMergeVertexColored(rootGroup, targetMat) {
+  rootGroup.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(rootGroup.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+  const meshes = [];
+  rootGroup.traverse(o => {
+    if (o.isMesh && o.geometry) meshes.push(o);
+  });
+  if (meshes.length === 0) return null;
+
+  const prepared = [];
+  let totalVerts = 0;
+  for (const m of meshes) {
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    relMat.multiplyMatrices(invRoot, m.matrixWorld);
+    g.applyMatrix4(relMat);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const count = g.attributes.position?.count || 0;
+    if (count > 0) {
+      const col = m.material?.color;
+      prepared.push({ g, count, r: col ? col.r : 1, gg: col ? col.g : 1, b: col ? col.b : 1 });
+      totalVerts += count;
+    } else {
+      g.dispose();
+    }
+  }
+  for (const m of meshes) {
+    if (m.parent) m.parent.remove(m);
+    if (m.geometry && !m.userData?.sharedGeo) m.geometry.dispose();
+  }
+  if (totalVerts === 0) return null;
+
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  const colArr = new Float32Array(totalVerts * 3);
+  let vOff = 0;
+  for (const item of prepared) {
+    const { g, count, r, gg, b } = item;
+    posArr.set(g.attributes.position.array.subarray(0, count * 3), vOff * 3);
+    normArr.set(g.attributes.normal.array.subarray(0, count * 3), vOff * 3);
+    for (let i = 0; i < count; i++) {
+      const idx = (vOff + i) * 3;
+      colArr[idx] = r;
+      colArr[idx + 1] = gg;
+      colArr[idx + 2] = b;
+    }
+    vOff += count;
+    g.dispose();
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  geo.computeBoundingSphere();
+  const merged = new THREE.Mesh(geo, targetMat);
+  merged.castShadow = true;
+  merged.receiveShadow = false;
+  merged.raycast = () => {};
+  rootGroup.add(merged);
+  return merged;
 }
 
 function _tsBuildHat(hatStyle, hatColor, materials) {
@@ -278,13 +340,12 @@ function _tsBuildHumanMesh(wishId, cfg, hitGeo, hitMat, shadowGeo, shadowMat) {
 
   _tsAttachHumanProp(cfg, bodyPivot, headGroup, armR, materials);
 
-  bodyPivot.traverse(o => {
-    if (o.isMesh) {
-      o.castShadow = true;
-      o.receiveShadow = false;
-      o.raycast = () => {};
-    }
-  });
+  bodyPivot.remove(armR);
+  const sharedMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  _tsMergeVertexColored(bodyPivot, sharedMat);
+  bodyPivot.add(armR);
+  _tsMergeVertexColored(armR, sharedMat);
+  for (const m of materials) m.dispose();
 
   const hitMesh = new THREE.Mesh(hitGeo, hitMat);
   hitMesh.position.y = 0.14;
@@ -298,7 +359,7 @@ function _tsBuildHumanMesh(wishId, cfg, hitGeo, hitMat, shadowGeo, shadowMat) {
     bodyPivot,
     armR,
     hitMesh,
-    materials,
+    materials: [sharedMat],
   };
 }
 
@@ -394,13 +455,12 @@ function _tsBuildCatMesh(wishId, cfg, hitGeo, hitMat, shadowGeo, shadowMat) {
     bodyPivot.add(cap);
   }
 
-  bodyPivot.traverse(o => {
-    if (o.isMesh) {
-      o.castShadow = true;
-      o.receiveShadow = false;
-      o.raycast = () => {};
-    }
-  });
+  bodyPivot.remove(armR);
+  const sharedMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  _tsMergeVertexColored(bodyPivot, sharedMat);
+  bodyPivot.add(armR);
+  _tsMergeVertexColored(armR, sharedMat);
+  for (const m of materials) m.dispose();
 
   const hitMesh = new THREE.Mesh(hitGeo, hitMat);
   hitMesh.position.y = 0.13;
@@ -414,7 +474,7 @@ function _tsBuildCatMesh(wishId, cfg, hitGeo, hitMat, shadowGeo, shadowMat) {
     bodyPivot,
     armR,
     hitMesh,
-    materials,
+    materials: [sharedMat],
   };
 }
 
@@ -431,7 +491,11 @@ function _tsSetEntryOpacity(vis, alpha) {
   vis.lastAlpha = alpha;
   const isTransparent = alpha < 0.995;
   for (const mat of vis.materials) {
-    mat.transparent = isTransparent;
+    if (mat.transparent !== isTransparent) {
+      mat.transparent = isTransparent;
+      mat.depthWrite = !isTransparent;
+      mat.needsUpdate = true;
+    }
     mat.opacity = alpha;
   }
 }
@@ -507,6 +571,7 @@ export class TravelerSystem {
     });
 
     this.visuals = new Map();
+    this._lastSyncSig = '';
   }
 
   _ensureDomElements(entry, vis) {
@@ -599,6 +664,15 @@ export class TravelerSystem {
         vis.bubbleEl = null;
         vis.arrowEl = null;
         vis.bubbleRenderKey = '';
+        vis._lastBx = -9999;
+        vis._lastBy = -9999;
+        vis._lastAx = -9999;
+        vis._lastAy = -9999;
+        vis._lastBubbleHidden = true;
+        vis._lastArrowHidden = true;
+        vis._lastShowAvatar = false;
+        vis._lastArrowReady = false;
+        vis._lastArrowDir = '';
         this.root.add(vis.group);
         this.visuals.set(entry.wishId, vis);
       }
@@ -677,9 +751,14 @@ export class TravelerSystem {
 
   update(dt, time, camera, state, opts = {}) {
     this.logic.step(dt, state);
-    this._syncVisuals();
+    const syncSig = this.logic.entries.map(e => `${e.wishId}:${e.phase}`).join('|');
+    if (syncSig !== this._lastSyncSig) {
+      this._lastSyncSig = syncSig;
+      this._syncVisuals();
+    }
 
-    const entries = this.logic.entries.slice(0, 3);
+    const entries = this.logic.entries;
+    const maxLoop = Math.min(3, entries.length);
     const hideBubbles = Boolean(opts?.hideBubbles);
     const showAvatarDist = Number.isFinite(opts?.showAvatarDist) ? opts.showAvatarDist : 12;
     const vw = typeof window !== 'undefined' ? window.innerWidth : 0;
@@ -690,15 +769,22 @@ export class TravelerSystem {
       camera.getWorldDirection(_tsTmpCamDir);
     }
 
-    for (const entry of entries) {
+    for (let idx = 0; idx < maxLoop; idx++) {
+      const entry = entries[idx];
       const vis = this.visuals.get(entry.wishId);
       if (!vis) continue;
 
       if (entry.phase === 'due') {
         vis.group.visible = false;
         vis.hitMesh.visible = false;
-        vis.bubbleEl?.classList.add('hidden');
-        vis.arrowEl?.classList.add('hidden');
+        if (!vis._lastBubbleHidden) {
+          vis.bubbleEl?.classList.add('hidden');
+          vis._lastBubbleHidden = true;
+        }
+        if (!vis._lastArrowHidden) {
+          vis.arrowEl?.classList.add('hidden');
+          vis._lastArrowHidden = true;
+        }
         continue;
       }
 
@@ -759,11 +845,17 @@ export class TravelerSystem {
         _tsSetEntryOpacity(vis, 1);
       }
 
-      // 2. DOM 气泡与边缘箭头（每帧最多 <= 3 次投影）
+      // 2. DOM 气泡与边缘箭头（translate 合成零回流 + 位置脏检测）
       const showUiForPhase = entry.phase === 'waiting' || entry.phase === 'heard' || entry.phase === 'ready';
       if (!canProject || !showUiForPhase) {
-        vis.bubbleEl?.classList.add('hidden');
-        vis.arrowEl?.classList.add('hidden');
+        if (!vis._lastBubbleHidden) {
+          vis.bubbleEl?.classList.add('hidden');
+          vis._lastBubbleHidden = true;
+        }
+        if (!vis._lastArrowHidden) {
+          vis.arrowEl?.classList.add('hidden');
+          vis._lastArrowHidden = true;
+        }
         continue;
       }
 
@@ -785,25 +877,54 @@ export class TravelerSystem {
 
       if (onScreen) {
         if (vis.bubbleEl) {
-          vis.bubbleEl.classList.remove('hidden');
-          vis.bubbleEl.classList.toggle('show-avatar', camDist < showAvatarDist);
-          vis.bubbleEl.style.left = `${sx.toFixed(1)}px`;
-          vis.bubbleEl.style.top = `${sy.toFixed(1)}px`;
+          if (vis._lastBubbleHidden) {
+            vis.bubbleEl.classList.remove('hidden');
+            vis._lastBubbleHidden = false;
+          }
+          const showAv = camDist < showAvatarDist;
+          if (showAv !== vis._lastShowAvatar) {
+            vis.bubbleEl.classList.toggle('show-avatar', showAv);
+            vis._lastShowAvatar = showAv;
+          }
+          if (Math.abs(sx - vis._lastBx) >= 0.4 || Math.abs(sy - vis._lastBy) >= 0.4) {
+            vis._lastBx = sx;
+            vis._lastBy = sy;
+            vis.bubbleEl.style.translate = `${sx.toFixed(1)}px ${sy.toFixed(1)}px`;
+          }
         }
-        vis.arrowEl?.classList.add('hidden');
+        if (!vis._lastArrowHidden) {
+          vis.arrowEl?.classList.add('hidden');
+          vis._lastArrowHidden = true;
+        }
       } else {
-        vis.bubbleEl?.classList.add('hidden');
+        if (!vis._lastBubbleHidden) {
+          vis.bubbleEl?.classList.add('hidden');
+          vis._lastBubbleHidden = true;
+        }
         if (vis.arrowEl && (entry.phase === 'waiting' || entry.phase === 'ready')) {
           const { ax, ay, dx, dy } = _tsClampArrowToViewport(sx, sy, vw, vh);
-          vis.arrowEl.classList.remove('hidden');
-          vis.arrowEl.classList.toggle('ready', entry.phase === 'ready');
-          vis.arrowEl.style.left = `${ax.toFixed(1)}px`;
-          vis.arrowEl.style.top = `${ay.toFixed(1)}px`;
-          if (vis.arrowDirEl) {
-            vis.arrowDirEl.textContent = _tsGetArrowGlyph(dx, dy);
+          if (vis._lastArrowHidden) {
+            vis.arrowEl.classList.remove('hidden');
+            vis._lastArrowHidden = false;
           }
-        } else {
+          const isReady = entry.phase === 'ready';
+          if (isReady !== vis._lastArrowReady) {
+            vis.arrowEl.classList.toggle('ready', isReady);
+            vis._lastArrowReady = isReady;
+          }
+          if (Math.abs(ax - vis._lastAx) >= 0.4 || Math.abs(ay - vis._lastAy) >= 0.4) {
+            vis._lastAx = ax;
+            vis._lastAy = ay;
+            vis.arrowEl.style.translate = `${ax.toFixed(1)}px ${ay.toFixed(1)}px`;
+          }
+          const glyph = _tsGetArrowGlyph(dx, dy);
+          if (vis.arrowDirEl && glyph !== vis._lastArrowDir) {
+            vis._lastArrowDir = glyph;
+            vis.arrowDirEl.textContent = glyph;
+          }
+        } else if (!vis._lastArrowHidden) {
           vis.arrowEl?.classList.add('hidden');
+          vis._lastArrowHidden = true;
         }
       }
     }

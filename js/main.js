@@ -22,6 +22,7 @@ import {
   gridToWorld,
   worldToGrid,
   isSwitchTile,
+  isCrossingTile,
   isTunnelTile,
   maskToDirs,
   isInsideBottle,
@@ -198,14 +199,14 @@ class DioramaApp {
   initScene() {
     const wrap = document.getElementById('canvas-wrap');
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -293,6 +294,7 @@ class DioramaApp {
     this.inkPipeline = new InkPostPipeline(this.renderer, window.innerWidth, window.innerHeight);
     this.tunnelLight = new THREE.PointLight('#ffd28a', 0, 3.8, 1.8);
     this.tunnelLight.castShadow = false;
+    this.tunnelLight.visible = false;
     this.scene.add(this.tunnelLight);
     this.applyQualityProfile(this.qualityGov.getProfile());
   }
@@ -313,7 +315,13 @@ class DioramaApp {
     if (!profile) return;
     const dpr = Math.min(window.devicePixelRatio || 1, profile.dprCap);
     this.renderer.setPixelRatio(dpr);
-    this.inkPipeline?.setSize(window.innerWidth, window.innerHeight, dpr, Boolean(profile.halfResInk));
+    this.inkPipeline?.setSize(
+      window.innerWidth,
+      window.innerHeight,
+      dpr,
+      Boolean(profile.halfResInk),
+      profile.inkSamples ?? 0
+    );
     const el = document.getElementById('quality-status-readout');
     if (el) el.textContent = `画质：自适应 · ${profile.label}`;
   }
@@ -563,7 +571,7 @@ class DioramaApp {
     const dpr = Math.min(window.devicePixelRatio || 1, prof?.dprCap || 1.5);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    this.inkPipeline?.setSize(w, h, dpr, Boolean(prof?.halfResInk));
+    this.inkPipeline?.setSize(w, h, dpr, Boolean(prof?.halfResInk), prof?.inkSamples ?? 0);
   }
 
   refreshStaticWorldBatch() {
@@ -1625,11 +1633,33 @@ class DioramaApp {
     const travelerHits = (this.isInteractEffective() && this.travelerSys)
       ? this.travelerSys.getHitMeshes()
       : [];
-    const targets = [...travelerHits, ...trainRoots, this.worldRoot];
+    const targets = [...travelerHits, ...trainRoots, this.worldRoot, this.staticBatchGroup].filter(Boolean);
     const hits = this.raycaster.intersectObjects(targets, true);
     for (const h of hits) {
       if (h.object?.userData?.interactType) {
         return { userData: h.object.userData, point: h.point };
+      }
+      if (h.object?.userData?.isStaticWorldBatch) {
+        const { gx, gz } = worldToGrid(h.point.x, h.point.z);
+        if (!this.state.inBounds(gx, gz)) continue;
+        const tile = this.state.getTile(gx, gz);
+        if (!tile) continue;
+        if (tile.building?.type === 'onsen') {
+          return { userData: { interactType: 'onsen', gx, gz }, point: h.point };
+        }
+        if (isSwitchTile(tile)) {
+          return { userData: { interactType: 'switch', gx, gz }, point: h.point };
+        }
+        if (isCrossingTile(tile)) {
+          return { userData: { interactType: 'crossing', gx, gz }, point: h.point };
+        }
+        if (tile.nature?.type === 'pine') {
+          return { userData: { interactType: 'sakura', gx, gz }, point: h.point };
+        }
+        if (tile.building) {
+          return { userData: { interactType: 'building', gx, gz }, point: h.point };
+        }
+        return { userData: { interactType: 'terrain', gx, gz }, point: h.point };
       }
     }
     return null;
@@ -2165,7 +2195,10 @@ class DioramaApp {
       this.tunnelCamBlend = 0;
       this._lastBannerInTunnel = false;
       this.audio.setTunnelMuffle(0);
-      if (this.tunnelLight) this.tunnelLight.intensity = 0;
+      if (this.tunnelLight) {
+        this.tunnelLight.intensity = 0;
+        this.tunnelLight.visible = false;
+      }
       this.camera.near = 0.1;
       this.onWindowResize();
     }
@@ -2173,7 +2206,7 @@ class DioramaApp {
     document.getElementById('btn-follow').classList.toggle('active', next);
     syncTopBannerBodyClass();
     if (!next) {
-      this.atmosphere.setShadowFocus(0, 0, 8.4);
+      this.atmosphere.setShadowFocus(0, 0, 7.8);
       this.requestShadowRefresh();
       this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.42);
     } else {
@@ -2229,7 +2262,7 @@ class DioramaApp {
       this.roamKeys.clear();
       this.controls.minDistance = 4.5;
       this.controls.maxDistance = 36.0;
-      this.atmosphere.setShadowFocus(0, 0, 8.4);
+      this.atmosphere.setShadowFocus(0, 0, 7.8);
       this.requestShadowRefresh();
       this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.45);
     }
@@ -3351,7 +3384,9 @@ class DioramaApp {
     const fwdZ = Math.cos(tr.headYaw);
     if (this.tunnelLight) {
       this.tunnelLight.position.set(clampedX + fwdX * 0.65, tr.headPos.y + 0.34, tr.headPos.z + fwdZ * 0.65);
-      this.tunnelLight.intensity = this.tunnelCamBlend * 2.4;
+      const tInt = this.tunnelCamBlend * 2.4;
+      this.tunnelLight.intensity = tInt;
+      this.tunnelLight.visible = tInt > 0.03;
     }
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);

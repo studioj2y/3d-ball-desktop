@@ -167,8 +167,91 @@ export function mergeStaticGroupByMaterial(rootGroup, tileMeta = null) {
 }
 
 /**
- * 跨格子全岛静态合批：将所有非交互、非动态的静态网格跨 14×14 地块按材质合并，
- * 大幅削减全岛 Draw Call（保留交互体、动画体与单格局部热刷新能力）
+ * 将同组多颜色静态子网格烘焙为单个带顶点色的高效 Mesh（大幅减少 Draw Call 与材质切换）
+ */
+function _mbMergeToVertexColoredMesh(rootGroup, material, opts = {}) {
+  const {
+    preserveRelative = true,
+    keepTag = false,
+  } = opts;
+  rootGroup.updateMatrixWorld(true);
+  const invRoot = preserveRelative ? new THREE.Matrix4().copy(rootGroup.matrixWorld).invert() : null;
+  const relMat = new THREE.Matrix4();
+  const children = [];
+  rootGroup.traverse(obj => {
+    if (obj.isMesh && obj.geometry) children.push(obj);
+  });
+  if (children.length === 0) return null;
+
+  const prepared = [];
+  let totalVerts = 0;
+  let firstTag = null;
+  for (const m of children) {
+    if (!firstTag && m.userData?.interactType) {
+      firstTag = m.userData;
+    }
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    if (invRoot) {
+      relMat.multiplyMatrices(invRoot, m.matrixWorld);
+      g.applyMatrix4(relMat);
+    } else {
+      g.applyMatrix4(m.matrixWorld);
+    }
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const count = g.attributes.position?.count || 0;
+    if (count > 0) {
+      const col = m.userData?.bakeColor ? new THREE.Color(m.userData.bakeColor) : m.material?.color;
+      prepared.push({ g, count, r: col ? col.r : 1, gg: col ? col.g : 1, b: col ? col.b : 1 });
+      totalVerts += count;
+    } else {
+      g.dispose();
+    }
+  }
+  if (totalVerts === 0) return null;
+
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  const colArr = new Float32Array(totalVerts * 3);
+  let vOff = 0;
+  for (const item of prepared) {
+    const { g, count, r, gg, b } = item;
+    posArr.set(g.attributes.position.array.subarray(0, count * 3), vOff * 3);
+    normArr.set(g.attributes.normal.array.subarray(0, count * 3), vOff * 3);
+    for (let i = 0; i < count; i++) {
+      const idx = (vOff + i) * 3;
+      colArr[idx] = r;
+      colArr[idx + 1] = gg;
+      colArr[idx + 2] = b;
+    }
+    vOff += count;
+    g.dispose();
+  }
+
+  const mergedGeo = new THREE.BufferGeometry();
+  mergedGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  mergedGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  mergedGeo.computeBoundingSphere();
+
+  for (const m of children) {
+    if (m.parent) m.parent.remove(m);
+    if (m.geometry && !m.geometry.userData?.shared) m.geometry.dispose();
+  }
+
+  const mergedMesh = new THREE.Mesh(mergedGeo, material);
+  if (keepTag && firstTag) {
+    mergedMesh.userData = { ...firstTag };
+  }
+  rootGroup.add(mergedMesh);
+  return mergedMesh;
+}
+
+const _MB_STATIC_FLAT_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
+const _MB_STATIC_FLAT_DOUBLE_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+
+/**
+ * 跨格子全岛静态合批：将所有非动画静态网格（含地形、接触阴影、静止建筑与道岔）跨 14×14 地块按材质合并，
+ * 大幅削减全岛 Draw Call（所有无贴图纯色材质自动合并为统一顶点色合批网格）
  */
 export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
   const batchGroup = new THREE.Group();
@@ -182,16 +265,26 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
     grp.updateMatrixWorld(true);
 
     const walk = (obj, blocked) => {
-      const isBlocked = blocked || Boolean(obj.userData?.noMerge) || Boolean(obj.userData?.interactType);
+      const isBlocked = blocked || Boolean(obj.userData?.noMerge);
       if (obj.isMesh && obj.geometry && obj.visible) {
-        if (!isBlocked && !Array.isArray(obj.material) && obj.raycast === THREE.Mesh.prototype.raycast) {
-          const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+        if (!isBlocked && !Array.isArray(obj.material)) {
+          const mat = obj.material;
+          const isRaycastable = obj.raycast === THREE.Mesh.prototype.raycast ? 1 : 0;
+          const isFlatCol = Boolean(
+            mat.isMeshLambertMaterial &&
+            !mat.map &&
+            !mat.transparent &&
+            (!mat.emissive || mat.emissive.getHex() === 0)
+          );
+          const key = isFlatCol
+            ? `flat|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${mat.side}`
+            : `mat|${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${obj.geometry.attributes.color ? 1 : 0}`;
           let arr = buckets.get(key);
           if (!arr) {
-            arr = [];
+            arr = { isFlatCol, list: [] };
             buckets.set(key, arr);
           }
-          arr.push(obj);
+          arr.list.push(obj);
         }
       }
       if (obj.children) {
@@ -201,8 +294,14 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
     walk(grp, false);
   }
 
-  for (const list of buckets.values()) {
-    if (list.length < 2) continue;
+  for (const bucket of buckets.values()) {
+    const { isFlatCol, list } = bucket;
+    if (!isFlatCol && list.length < 2) continue;
+    if (list.length === 0) continue;
+    const sample = list[0];
+    const isRaycastable = sample.raycast === THREE.Mesh.prototype.raycast;
+    const hasSrcColor = Boolean(sample.geometry.attributes.color);
+    const needColor = isFlatCol || hasSrcColor;
     const prepared = [];
     let totalVerts = 0;
 
@@ -212,7 +311,8 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
       if (!g.attributes.normal) g.computeVertexNormals();
       const cnt = g.attributes.position?.count || 0;
       if (cnt > 0) {
-        prepared.push(g);
+        const mc = m.material?.color;
+        prepared.push({ g, cnt, r: mc ? mc.r : 1, gg: mc ? mc.g : 1, b: mc ? mc.b : 1 });
         totalVerts += cnt;
       } else {
         g.dispose();
@@ -222,18 +322,39 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
 
     const posArr = new Float32Array(totalVerts * 3);
     const normArr = new Float32Array(totalVerts * 3);
-    const uvArr = new Float32Array(totalVerts * 2);
+    const uvArr = !isFlatCol ? new Float32Array(totalVerts * 2) : null;
+    const colArr = needColor ? new Float32Array(totalVerts * 3) : null;
     let vOff = 0;
 
-    for (const g of prepared) {
+    for (const item of prepared) {
+      const { g, cnt, r, gg, b } = item;
       const pAttr = g.attributes.position;
       const nAttr = g.attributes.normal;
       const uAttr = g.attributes.uv;
-      const cnt = pAttr.count;
+      const cAttr = g.attributes.color;
       posArr.set(pAttr.array.subarray(0, cnt * 3), vOff * 3);
       normArr.set(nAttr.array.subarray(0, cnt * 3), vOff * 3);
-      if (uAttr) {
+      if (uvArr && uAttr) {
         uvArr.set(uAttr.array.subarray(0, cnt * 2), vOff * 2);
+      }
+      if (colArr) {
+        if (cAttr) {
+          const ca = cAttr.array;
+          for (let i = 0; i < cnt; i++) {
+            const si = i * 3;
+            const di = (vOff + i) * 3;
+            colArr[di] = ca[si] * r;
+            colArr[di + 1] = ca[si + 1] * gg;
+            colArr[di + 2] = ca[si + 2] * b;
+          }
+        } else {
+          for (let i = 0; i < cnt; i++) {
+            const di = (vOff + i) * 3;
+            colArr[di] = r;
+            colArr[di + 1] = gg;
+            colArr[di + 2] = b;
+          }
+        }
       }
       vOff += cnt;
       g.dispose();
@@ -242,14 +363,26 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
     const mergedGeo = new THREE.BufferGeometry();
     mergedGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
     mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
-    mergedGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    if (uvArr) {
+      mergedGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    }
+    if (colArr) {
+      mergedGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+    }
     mergedGeo.computeBoundingSphere();
 
-    const sample = list[0];
-    const mergedMesh = new THREE.Mesh(mergedGeo, sample.material);
+    const mergedMat = isFlatCol
+      ? (sample.material.side === THREE.DoubleSide ? _MB_STATIC_FLAT_DOUBLE_MAT : _MB_STATIC_FLAT_MAT)
+      : sample.material;
+    const mergedMesh = new THREE.Mesh(mergedGeo, mergedMat);
     mergedMesh.castShadow = sample.castShadow;
     mergedMesh.receiveShadow = sample.receiveShadow;
     mergedMesh.matrixAutoUpdate = false;
+    if (!isRaycastable) {
+      mergedMesh.raycast = () => {};
+    } else {
+      mergedMesh.userData.isStaticWorldBatch = true;
+    }
     batchGroup.add(mergedMesh);
 
     for (const m of list) {
@@ -360,39 +493,40 @@ export class SceneAssets {
   }
 
   createSharedMaterials() {
-    // 1. 程序化 PBR 纹理集合（明快梦幻吉卜力绘本调色）
-    const grassTex1 = createGroundTextures('#9ec482', 'grass');
-    const grassTex2 = createGroundTextures('#8bb374', 'grass');
-    const grassTex3 = createGroundTextures('#b0d195', 'grass');
-    const sandTex = createGroundTextures('#f3e7cb', 'sand');
-    const ballastTex = createGroundTextures('#88827a', 'ballast');
+    // 1. 程序化绘本纹理集合（哑光卡纸/黏土采用轻量 Lambert 材质，跳过无用 bumpMap 开销）
+    const texOpts = { bump: false };
+    const grassTex1 = createGroundTextures('#9ec482', 'grass', texOpts);
+    const grassTex2 = createGroundTextures('#8bb374', 'grass', texOpts);
+    const grassTex3 = createGroundTextures('#b0d195', 'grass', texOpts);
+    const sandTex = createGroundTextures('#f3e7cb', 'sand', texOpts);
+    const ballastTex = createGroundTextures('#88827a', 'ballast', texOpts);
 
-    const cliffTex = createStoneMasonryTextures('#b2afa7', 'cliffStone');
-    const cliffDarkTex = createStoneMasonryTextures('#8c877f', 'cliffStone');
-    const cobbleTex = createStoneMasonryTextures('#dfd9cd', 'cobble');
-    const cobbleTrimTex = createStoneMasonryTextures('#bdb5a7', 'cobble');
-    const brickTex = createStoneMasonryTextures('#bf5b48', 'brick');
+    const cliffTex = createStoneMasonryTextures('#b2afa7', 'cliffStone', texOpts);
+    const cliffDarkTex = createStoneMasonryTextures('#8c877f', 'cliffStone', texOpts);
+    const cobbleTex = createStoneMasonryTextures('#dfd9cd', 'cobble', texOpts);
+    const cobbleTrimTex = createStoneMasonryTextures('#bdb5a7', 'cobble', texOpts);
+    const brickTex = createStoneMasonryTextures('#bf5b48', 'brick', texOpts);
 
-    const woodDarkTex = createWoodPlankTextures('#6e4831', 6, false);
-    const woodWarmTex = createWoodPlankTextures('#a67048', 6, false);
-    const woodLightTex = createWoodPlankTextures('#dab186', 6, true);
-    const sleeperTex = createWoodPlankTextures('#644632', 4, false);
-    const trunkTex = createWoodPlankTextures('#745240', 8, true);
+    const woodDarkTex = createWoodPlankTextures('#6e4831', 6, false, texOpts);
+    const woodWarmTex = createWoodPlankTextures('#a67048', 6, false, texOpts);
+    const woodLightTex = createWoodPlankTextures('#dab186', 6, true, texOpts);
+    const sleeperTex = createWoodPlankTextures('#644632', 4, false, texOpts);
+    const trunkTex = createWoodPlankTextures('#745240', 8, true, texOpts);
 
-    const creamTex = createPlasterTextures('#fbf5e8');
-    const plasterTex = createPlasterTextures('#f7efe0');
-    const whiteTex = createPlasterTextures('#f6f0e4');
+    const creamTex = createPlasterTextures('#fbf5e8', texOpts);
+    const plasterTex = createPlasterTextures('#f7efe0', texOpts);
+    const whiteTex = createPlasterTextures('#f6f0e4', texOpts);
     const winTex = createWindowGridTextures();
     const vendTex = createVendingTexture();
 
-    // 地形与自然材质（纸艺启发：柔和低饱和哑光纸底，让建筑与绿意主色更突出）
-    this.mat('grass1', () => new THREE.MeshStandardMaterial({ map: grassTex1.map, bumpMap: grassTex1.bumpMap, bumpScale: 0.006, roughness: 0.94 }));
-    this.mat('grass2', () => new THREE.MeshStandardMaterial({ map: grassTex2.map, bumpMap: grassTex2.bumpMap, bumpScale: 0.006, roughness: 0.94 }));
-    this.mat('grass3', () => new THREE.MeshStandardMaterial({ map: grassTex3.map, bumpMap: grassTex3.bumpMap, bumpScale: 0.006, roughness: 0.92 }));
-    this.mat('sand', () => new THREE.MeshStandardMaterial({ map: sandTex.map, bumpMap: sandTex.bumpMap, bumpScale: 0.005, roughness: 0.96 }));
-    this.mat('stone', () => new THREE.MeshStandardMaterial({ map: cliffTex.map, bumpMap: cliffTex.bumpMap, bumpScale: 0.013, roughness: 0.95 }));
-    this.mat('stoneDark', () => new THREE.MeshStandardMaterial({ map: cliffDarkTex.map, bumpMap: cliffDarkTex.bumpMap, bumpScale: 0.013, roughness: 0.96 }));
-    this.mat('foam', () => new THREE.MeshStandardMaterial({ color: '#f2fafc', roughness: 0.62, transparent: true, opacity: 0.78 }));
+    // 地形与自然材质（纸艺哑光底，让建筑与绿意主色更突出）
+    this.mat('grass1', () => new THREE.MeshLambertMaterial({ map: grassTex1.map }));
+    this.mat('grass2', () => new THREE.MeshLambertMaterial({ map: grassTex2.map }));
+    this.mat('grass3', () => new THREE.MeshLambertMaterial({ map: grassTex3.map }));
+    this.mat('sand', () => new THREE.MeshLambertMaterial({ map: sandTex.map }));
+    this.mat('stone', () => new THREE.MeshLambertMaterial({ map: cliffTex.map }));
+    this.mat('stoneDark', () => new THREE.MeshLambertMaterial({ map: cliffDarkTex.map }));
+    this.mat('foam', () => new THREE.MeshLambertMaterial({ color: '#f2fafc', transparent: true, opacity: 0.78 }));
     this.mat('contactShadow', () => new THREE.MeshBasicMaterial({
       map: createContactShadowTexture(),
       transparent: true,
@@ -402,48 +536,50 @@ export class SceneAssets {
       polygonOffsetUnits: -1,
     }));
 
-    // 铁轨、道床、隧道、桥木材质
-    this.mat('ballast', () => new THREE.MeshStandardMaterial({ map: ballastTex.map, bumpMap: ballastTex.bumpMap, bumpScale: 0.011, roughness: 0.94 }));
-    this.mat('sleeper', () => new THREE.MeshStandardMaterial({ map: sleeperTex.map, bumpMap: sleeperTex.bumpMap, bumpScale: 0.008, roughness: 0.86 }));
+    // 铁轨、道床、隧道、桥木材质（仅金属铁轨保留 Standard+IBL 高光）
+    this.mat('ballast', () => new THREE.MeshLambertMaterial({ map: ballastTex.map }));
+    this.mat('sleeper', () => new THREE.MeshLambertMaterial({ map: sleeperTex.map }));
     this.mat('steel', () => new THREE.MeshStandardMaterial({ color: '#c4cdd6', metalness: 0.64, roughness: 0.36 }));
-    this.mat('woodDark', () => new THREE.MeshStandardMaterial({ map: woodDarkTex.map, bumpMap: woodDarkTex.bumpMap, bumpScale: 0.009, roughness: 0.88 }));
-    this.mat('woodWarm', () => new THREE.MeshStandardMaterial({ map: woodWarmTex.map, bumpMap: woodWarmTex.bumpMap, bumpScale: 0.009, roughness: 0.86 }));
-    this.mat('woodLight', () => new THREE.MeshStandardMaterial({ map: woodLightTex.map, bumpMap: woodLightTex.bumpMap, bumpScale: 0.008, roughness: 0.84 }));
-    this.mat('brick', () => new THREE.MeshStandardMaterial({ map: brickTex.map, bumpMap: brickTex.bumpMap, bumpScale: 0.013, roughness: 0.90 }));
-    this.mat('tunnelDark', () => new THREE.MeshStandardMaterial({ color: '#241c18', roughness: 0.96 }));
-    this.mat('tunnelLiner', () => new THREE.MeshStandardMaterial({ color: '#422d26', roughness: 0.92 }));
+    this.mat('woodDark', () => new THREE.MeshLambertMaterial({ map: woodDarkTex.map }));
+    this.mat('woodWarm', () => new THREE.MeshLambertMaterial({ map: woodWarmTex.map }));
+    this.mat('woodLight', () => new THREE.MeshLambertMaterial({ map: woodLightTex.map }));
+    this.mat('brick', () => new THREE.MeshLambertMaterial({ map: brickTex.map }));
+    this.mat('tunnelDark', () => new THREE.MeshLambertMaterial({ color: '#241c18' }));
+    this.mat('tunnelLiner', () => new THREE.MeshLambertMaterial({ color: '#422d26' }));
     this.mat('tunnelLamp', () => new THREE.MeshStandardMaterial({ color: '#ffe5a8', emissive: '#ffbe55', emissiveIntensity: 1.85, roughness: 0.3 }));
 
     // 道路与红桥
-    this.mat('roadStone', () => new THREE.MeshStandardMaterial({ map: cobbleTex.map, bumpMap: cobbleTex.bumpMap, bumpScale: 0.01, roughness: 0.94 }));
-    this.mat('roadTrim', () => new THREE.MeshStandardMaterial({ map: cobbleTrimTex.map, bumpMap: cobbleTrimTex.bumpMap, bumpScale: 0.01, roughness: 0.95 }));
-    this.mat('vermilion', () => new THREE.MeshStandardMaterial({ color: '#d4493b', roughness: 0.84 }));
-    this.mat('yellowSign', () => new THREE.MeshStandardMaterial({ color: '#ecc048', roughness: 0.72 }));
-    this.mat('redAlert', () => new THREE.MeshStandardMaterial({ color: '#d93e36', roughness: 0.68 }));
+    this.mat('roadStone', () => new THREE.MeshLambertMaterial({ map: cobbleTex.map }));
+    this.mat('roadTrim', () => new THREE.MeshLambertMaterial({ map: cobbleTrimTex.map }));
+    this.mat('vermilion', () => new THREE.MeshLambertMaterial({ color: '#d4493b' }));
+    this.mat('yellowSign', () => new THREE.MeshLambertMaterial({ color: '#ecc048' }));
+    this.mat('redAlert', () => new THREE.MeshLambertMaterial({ color: '#d93e36' }));
 
-    // 建筑通用材质与专用装饰贴图（米白/暖墨替代纯白/纯黑 + 卡纸哑光质感）
-    this.mat('wallCream', () => new THREE.MeshStandardMaterial({ map: creamTex.map, bumpMap: creamTex.bumpMap, bumpScale: 0.006, roughness: 0.92 }));
-    this.mat('wallPlaster', () => new THREE.MeshStandardMaterial({ map: plasterTex.map, bumpMap: plasterTex.bumpMap, bumpScale: 0.006, roughness: 0.93 }));
-    this.mat('white', () => new THREE.MeshStandardMaterial({ map: whiteTex.map, bumpMap: whiteTex.bumpMap, bumpScale: 0.006, roughness: 0.90 }));
-    this.mat('charcoal', () => new THREE.MeshStandardMaterial({ color: '#3c3430', roughness: 0.88 }));
-    const charcoalRoofTex = createRoofTileTextures('#414c5c');
-    this.mat('roof_charcoal', () => new THREE.MeshStandardMaterial({ map: charcoalRoofTex.map, bumpMap: charcoalRoofTex.bumpMap, bumpScale: 0.016, roughness: 0.90 }));
+    // 建筑通用材质与专用装饰贴图（仅铜/水面/窗贴图保留 Standard+IBL）
+    this.mat('wallCream', () => new THREE.MeshLambertMaterial({ map: creamTex.map }));
+    this.mat('wallPlaster', () => new THREE.MeshLambertMaterial({ map: plasterTex.map }));
+    this.mat('white', () => new THREE.MeshLambertMaterial({ map: whiteTex.map }));
+    this.mat('charcoal', () => new THREE.MeshLambertMaterial({ color: '#3c3430' }));
+    const charcoalRoofTex = createRoofTileTextures('#414c5c', texOpts);
+    this.mat('roof_charcoal', () => new THREE.MeshLambertMaterial({ map: charcoalRoofTex.map }));
     this.mat('copper', () => new THREE.MeshStandardMaterial({ color: '#9c7846', metalness: 0.56, roughness: 0.38 }));
-    this.mat('paperWhite', () => new THREE.MeshStandardMaterial({ color: '#faf6ed', roughness: 0.92, side: THREE.DoubleSide }));
+    this.mat('paperWhite', () => new THREE.MeshLambertMaterial({ color: '#faf6ed', side: THREE.DoubleSide }));
     this.mat('onsenWater', () => new THREE.MeshStandardMaterial({ color: '#75ccd6', roughness: 0.22, metalness: 0.1 }));
-    this.mat('catOrange', () => new THREE.MeshStandardMaterial({ color: '#eb9749', roughness: 0.84 }));
+    this.mat('catOrange', () => new THREE.MeshLambertMaterial({ color: '#eb9749' }));
 
     this.mat('stationSignMat', () => new THREE.MeshStandardMaterial({ map: createStationSignTexture(), roughness: 0.58, metalness: 0.1 }));
-    this.mat('onsenNorenMat', () => new THREE.MeshStandardMaterial({ map: createOnsenNorenTexture('#d4493b'), roughness: 0.90, side: THREE.DoubleSide }));
+    this.mat('onsenNorenMat', () => new THREE.MeshLambertMaterial({ map: createOnsenNorenTexture('#d4493b'), side: THREE.DoubleSide }));
 
-    // 植物色（明快哑光卡纸自然色）
-    this.mat('trunk', () => new THREE.MeshStandardMaterial({ map: trunkTex.map, bumpMap: trunkTex.bumpMap, bumpScale: 0.009, roughness: 0.92 }));
-    this.mat('sakura1', () => new THREE.MeshStandardMaterial({ color: '#ffb8ce', roughness: 0.92 }));
-    this.mat('sakura2', () => new THREE.MeshStandardMaterial({ color: '#f7a1bc', roughness: 0.92 }));
-    this.mat('maple1', () => new THREE.MeshStandardMaterial({ color: '#f06e48', roughness: 0.92 }));
-    this.mat('maple2', () => new THREE.MeshStandardMaterial({ color: '#fa9f46', roughness: 0.92 }));
-    this.mat('pine', () => new THREE.MeshStandardMaterial({ color: '#3e8558', roughness: 0.93 }));
-    this.mat('shrub', () => new THREE.MeshStandardMaterial({ color: '#64ad54', roughness: 0.94 }));
+    // 植物色（明快哑光卡纸自然色 + 樱花/枫树合批顶点色）
+    this.mat('trunk', () => new THREE.MeshLambertMaterial({ map: trunkTex.map }));
+    this.mat('sakura1', () => new THREE.MeshLambertMaterial({ color: '#ffb8ce' }));
+    this.mat('sakura2', () => new THREE.MeshLambertMaterial({ color: '#f7a1bc' }));
+    this.mat('maple1', () => new THREE.MeshLambertMaterial({ color: '#f06e48' }));
+    this.mat('maple2', () => new THREE.MeshLambertMaterial({ color: '#fa9f46' }));
+    this.mat('pine', () => new THREE.MeshLambertMaterial({ color: '#3e8558' }));
+    this.mat('shrub', () => new THREE.MeshLambertMaterial({ color: '#64ad54' }));
+    this.mat('treeVertexCol', () => new THREE.MeshLambertMaterial({ vertexColors: true }));
+    this.mat('satVertexCol', () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
 
     // 发光材质（支持木格栅透暖光与昼夜强弱调节）
     const winMat = new THREE.MeshStandardMaterial({
@@ -456,20 +592,18 @@ export class SceneAssets {
     this.mats['windowWarm'] = winMat;
     this.emissiveWindows.push(winMat);
 
-    const lanternMat = new THREE.MeshStandardMaterial({
+    const lanternMat = new THREE.MeshLambertMaterial({
       color: '#ff9c5e',
       emissive: '#ff7b3b',
       emissiveIntensity: 0.55,
-      roughness: 0.45,
     });
     this.mats['lanternWarm'] = lanternMat;
     this.emissiveLanterns.push(lanternMat);
 
-    const lampMat = new THREE.MeshStandardMaterial({
+    const lampMat = new THREE.MeshLambertMaterial({
       color: '#fff1c4',
       emissive: '#ffd573',
       emissiveIntensity: 0.65,
-      roughness: 0.35,
     });
     this.mats['lampWarm'] = lampMat;
     this.emissiveLanterns.push(lampMat);
@@ -489,13 +623,8 @@ export class SceneAssets {
     const p = PALETTE_MAP[colorId] || PALETTE_MAP.slate;
     const roofHex = GHIBLI_ROOF_HEX[p.id] || p.hex;
     return this.mat(`roof_${p.id}`, () => {
-      const { map, bumpMap } = createRoofTileTextures(roofHex);
-      return new THREE.MeshStandardMaterial({
-        map,
-        bumpMap,
-        bumpScale: 0.016,
-        roughness: 0.88,
-      });
+      const { map } = createRoofTileTextures(roofHex, { bump: false });
+      return new THREE.MeshLambertMaterial({ map });
     });
   }
 
@@ -569,10 +698,10 @@ export function createDioramaBase(scene, assets) {
     emissiveIntensity: 0.75,
     roughness: 0.3,
   });
-  const seabedMat = new THREE.MeshStandardMaterial({ color: '#285e7a', roughness: 0.92 });
-  const stoneRimHiMat = assets?.mat('stone') || new THREE.MeshStandardMaterial({ color: '#a2a5ab', roughness: 0.9 });
-  const mossMat = new THREE.MeshStandardMaterial({ color: '#62b359', roughness: 0.86, flatShading: true });
-  const grassCapMat = new THREE.MeshStandardMaterial({ color: '#88cc5c', roughness: 0.84, flatShading: true });
+  const seabedMat = new THREE.MeshLambertMaterial({ color: '#285e7a' });
+  const stoneRimHiMat = assets?.mat('stone') || new THREE.MeshLambertMaterial({ color: '#a2a5ab' });
+  const mossMat = new THREE.MeshLambertMaterial({ color: '#62b359', flatShading: true });
+  const grassCapMat = new THREE.MeshLambertMaterial({ color: '#88cc5c', flatShading: true });
 
   // 1. 深邃 3D 浮空岛雕塑感岩锥 (y ≈ 0.17 下延至 -5.63，采用饱满弧形肩部轮廓)
   const rockGeo = new THREE.CylinderGeometry(7.08, 0.14, 5.8, 28, 8, false);
@@ -616,10 +745,9 @@ export function createDioramaBase(scene, assets) {
   rockGeo.setAttribute('color', new THREE.BufferAttribute(rCols, 3));
   rockGeo.computeVertexNormals();
 
-  const rockMat = new THREE.MeshStandardMaterial({
+  const rockMat = new THREE.MeshLambertMaterial({
     vertexColors: true,
     flatShading: true,
-    roughness: 0.94,
   });
   const rockMesh = new THREE.Mesh(rockGeo, rockMat);
   rockMesh.position.y = WATER_Y - 2.95;
@@ -629,7 +757,7 @@ export function createDioramaBase(scene, assets) {
 
   // 3 处侧垂小石笋副锥（合并为单个 Mesh）
   const spireGroup = new THREE.Group();
-  const spireMat = new THREE.MeshStandardMaterial({ color: '#7b6e78', flatShading: true, roughness: 0.92 });
+  const spireMat = new THREE.MeshLambertMaterial({ color: '#7b6e78', flatShading: true });
   const spurs = [
     { angle: 2.15, radial: 5.0, topY: -1.1, height: 3.3, rad: 1.35 },
     { angle: 4.15, radial: 4.8, topY: -1.3, height: 3.6, rad: 1.25 },
@@ -661,13 +789,13 @@ export function createDioramaBase(scene, assets) {
     moss.rotation.x = Math.PI;
     moss.rotation.y = a;
     moss.position.set(vx * 0.99, WATER_Y - 0.12 - h * 0.45, vz * 0.99);
-    moss.castShadow = true;
+    moss.castShadow = false;
     mossGroup.add(moss);
   }
   mergeStaticGroupByMaterial(mossGroup);
   baseGroup.add(mossGroup);
 
-  // 5 块绕浮空锥体缓慢上下呼吸的悬浮碎岩（附小草帽）
+  // 5 块绕浮空锥体缓慢上下呼吸的悬浮碎岩（每块合并为单 Draw Call，无阴影开销）
   const satellites = [];
   const satDefs = [
     { x: -4.9, y: -2.6, z: 3.6, r: 0.42, grass: true, phase: 0.3 },
@@ -676,18 +804,23 @@ export function createDioramaBase(scene, assets) {
     { x: 4.3, y: -4.1, z: -4.2, r: 0.38, grass: true, phase: 4.9 },
     { x: -1.1, y: -4.4, z: 4.9, r: 0.30, grass: false, phase: 5.7 },
   ];
-  const satRockMat = new THREE.MeshStandardMaterial({ color: '#78685c', flatShading: true, roughness: 0.92 });
+  const satRockMat = new THREE.MeshLambertMaterial({ color: '#78685c', flatShading: true });
+  const satMergedMat = assets?.mat('satVertexCol') || new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   for (const sd of satDefs) {
     const g = new THREE.Group();
     const body = new THREE.Mesh(new THREE.DodecahedronGeometry(sd.r, 0), satRockMat);
     body.scale.set(1.1, 0.85, 1.0);
-    body.castShadow = true;
     g.add(body);
     if (sd.grass) {
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(sd.r * 0.95, sd.r * 1.02, sd.r * 0.3, 6), grassCapMat);
       cap.position.y = sd.r * 0.65;
-      cap.castShadow = true;
       g.add(cap);
+    }
+    const mergedSat = _mbMergeToVertexColoredMesh(g, satMergedMat);
+    if (mergedSat) {
+      mergedSat.castShadow = false;
+      mergedSat.receiveShadow = false;
+      mergedSat.raycast = () => {};
     }
     g.position.set(sd.x, sd.y, sd.z);
     baseGroup.add(g);
@@ -730,14 +863,12 @@ export function createDioramaBase(scene, assets) {
   hitPlane.name = 'gridHitPlane';
   baseGroup.add(hitPlane);
 
-  // 极坐标圆盘水体几何体，支持渐深海青->深海蓝顶点着色及平滑波浪更新
-  const rings = 16;
-  const sectors = 48;
+  // 极坐标圆盘水体几何体，通过 GPU 顶点着色器驱动平滑波浪（零 JS 逐帧缓冲更新）
+  const rings = 12;
+  const sectors = 36;
   const vertCount = 1 + rings * sectors;
   const wPositions = new Float32Array(vertCount * 3);
   const wColors = new Float32Array(vertCount * 3);
-  const wBaseX = new Float32Array(vertCount);
-  const wBaseZ = new Float32Array(vertCount);
   const shallowCol = new THREE.Color('#82ecec');
   const midCol = new THREE.Color('#42b8dc');
   const deepCol = new THREE.Color('#247cb5');
@@ -746,8 +877,6 @@ export function createDioramaBase(scene, assets) {
   wPositions[0] = 0;
   wPositions[1] = 0;
   wPositions[2] = 0;
-  wBaseX[0] = 0;
-  wBaseZ[0] = 0;
   wColors[0] = shallowCol.r;
   wColors[1] = shallowCol.g;
   wColors[2] = shallowCol.b;
@@ -766,8 +895,6 @@ export function createDioramaBase(scene, assets) {
       wPositions[vIdx * 3] = vx;
       wPositions[vIdx * 3 + 1] = 0;
       wPositions[vIdx * 3 + 2] = vz;
-      wBaseX[vIdx] = vx;
-      wBaseZ[vIdx] = vz;
       wColors[vIdx * 3] = wColTmp.r;
       wColors[vIdx * 3 + 1] = wColTmp.g;
       wColors[vIdx * 3 + 2] = wColTmp.b;
@@ -799,6 +926,7 @@ export function createDioramaBase(scene, assets) {
   waterGeo.setIndex(wIndices);
   waterGeo.computeVertexNormals();
 
+  const waterUniforms = { uWaterTime: { value: 0 } };
   const waterMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     vertexColors: true,
@@ -807,6 +935,21 @@ export function createDioramaBase(scene, assets) {
     transparent: true,
     opacity: 0.86,
   });
+  waterMat.onBeforeCompile = shader => {
+    shader.uniforms.uWaterTime = waterUniforms.uWaterTime;
+    shader.vertexShader = 'uniform float uWaterTime;\n' + shader.vertexShader;
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <beginnormal_vertex>',
+      `float _wArgX = position.x * 1.1 + uWaterTime * 1.7;
+      float _wArgZ = position.z * 1.3 + uWaterTime * 1.3;
+      vec3 objectNormal = normalize(vec3(-0.0165 * cos(_wArgX), 1.0, 0.0156 * sin(_wArgZ)));`
+    );
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `vec3 transformed = vec3(position);
+      transformed.y += sin(_wArgX) * 0.015 + cos(_wArgZ) * 0.012;`
+    );
+  };
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = WATER_Y;
   waterMesh.receiveShadow = true;
@@ -847,14 +990,17 @@ export function createDioramaBase(scene, assets) {
     });
   }
   const mistMat = new THREE.MeshBasicMaterial({ color: '#f2fbff', transparent: true, opacity: 0.36, depthWrite: false });
+  const mistGroup = new THREE.Group();
   for (let i = -1; i <= 1; i++) {
     const puff = new THREE.Mesh(new THREE.SphereGeometry(0.38 - Math.abs(i) * 0.08, 8, 8), mistMat);
     puff.scale.set(1.3, 0.7, 1.0);
     puff.position.set(i * 0.34, -4.15, 6.96);
     puff.castShadow = false;
     puff.raycast = () => {};
-    baseGroup.add(puff);
+    mistGroup.add(puff);
   }
+  mergeStaticGroupByMaterial(mistGroup);
+  baseGroup.add(mistGroup);
 
   // 5. 透明玻璃球 + 赤道细铜环 + 东西金色穿球门环
   const glassMat = new THREE.ShaderMaterial({
@@ -880,12 +1026,20 @@ export function createDioramaBase(scene, assets) {
       void main() {
         vec3 N = normalize(vWorldNormal);
         vec3 V = normalize(vViewDir);
-        float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 2.8);
+        float fBase = 1.0 - clamp(abs(dot(N, V)), 0.0, 1.0);
+        float fresnel = fBase * fBase * sqrt(fBase);
         vec3 L1 = normalize(uSunDir);
         vec3 H1 = normalize(L1 + V);
-        float spec = pow(max(dot(N, H1), 0.0), 42.0);
+        float ndh = max(dot(N, H1), 0.0);
+        float s2 = ndh * ndh;
+        float s4 = s2 * s2;
+        float s8 = s4 * s4;
+        float s16 = s8 * s8;
+        float spec = s16 * s16 * s8;
         vec3 L2 = normalize(vec3(0.55, -0.65, 0.52));
-        float bounce = pow(max(dot(N, L2), 0.0), 4.0) * 0.25;
+        float b1 = max(dot(N, L2), 0.0);
+        float b2 = b1 * b1;
+        float bounce = b2 * b2 * 0.25;
         float yMix = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
         vec3 irid = mix(vec3(0.86, 0.96, 1.0), vec3(1.0, 0.90, 0.98), yMix);
         vec3 dayCol = mix(vec3(0.88, 0.96, 1.0), irid, fresnel * 0.85);
@@ -899,7 +1053,7 @@ export function createDioramaBase(scene, assets) {
     depthWrite: false,
     side: THREE.FrontSide,
   });
-  const glassSphere = new THREE.Mesh(new THREE.SphereGeometry(sphereR, 48, 36), glassMat);
+  const glassSphere = new THREE.Mesh(new THREE.SphereGeometry(sphereR, 32, 24), glassMat);
   glassSphere.position.set(0, sphereCenterY, 0);
   glassSphere.renderOrder = 12;
   glassSphere.castShadow = false;
@@ -907,63 +1061,95 @@ export function createDioramaBase(scene, assets) {
   glassSphere.raycast = () => {};
   baseGroup.add(glassSphere);
 
-  // 赤道细铜框
-  const eqRing = new THREE.Mesh(new THREE.TorusGeometry(7.96, 0.04, 10, 84), brassMat);
+  // 赤道细铜框 + 西/东穿球黄铜门环与小信号灯（同材质全部合批）
+  const portalZ = (6 - (GRID_SIZE - 1) / 2) * TILE_SIZE; // -0.5
+  const portalRingGeo = new THREE.TorusGeometry(0.66, 0.05, 10, 24);
+  const portalGroup = new THREE.Group();
+  const eqRing = new THREE.Mesh(new THREE.TorusGeometry(7.96, 0.04, 8, 64), brassMat);
   eqRing.position.set(0, sphereCenterY, 0);
   eqRing.rotation.x = Math.PI / 2;
   eqRing.castShadow = false;
   eqRing.receiveShadow = false;
   eqRing.raycast = () => {};
-  baseGroup.add(eqRing);
+  portalGroup.add(eqRing);
 
-  // 西/东穿球黄铜门环与小信号灯（恰好与 (0,6) & (13,6) 接轨）
-  const portalZ = (6 - (GRID_SIZE - 1) / 2) * TILE_SIZE; // -0.5
-  const portalRingGeo = new THREE.TorusGeometry(0.66, 0.05, 12, 32);
   for (const pxPos of [-7.05, 7.05]) {
     const pRing = new THREE.Mesh(portalRingGeo, brassMat);
     pRing.position.set(pxPos, RAIL_Y + 0.24, portalZ);
     pRing.rotation.y = Math.PI / 2;
-    pRing.castShadow = true;
+    pRing.castShadow = false;
     pRing.raycast = () => {};
-    baseGroup.add(pRing);
+    portalGroup.add(pRing);
 
-    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.08, 10, 10), portalLampMat);
+    const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.08, 8, 8), portalLampMat);
     lamp.position.set(pxPos, RAIL_Y + 0.92, portalZ);
+    lamp.castShadow = false;
     lamp.raycast = () => {};
-    baseGroup.add(lamp);
+    portalGroup.add(lamp);
   }
+  mergeStaticGroupByMaterial(portalGroup);
+  baseGroup.add(portalGroup);
 
-  // 6. 球外渐隐天际轨道栈桥 (|x| = 7.0..10.6)
+  // 6. 球外渐隐天际轨道栈桥 (|x| = 7.0..10.6) — 合并为单个 ShaderMesh（1 Draw Call 替代 72 个独立网格）
+  const skyGroup = new THREE.Group();
   const sleeperBaseGeo = new THREE.BoxGeometry(0.06, 0.024, 0.34);
   const railBaseGeo = new THREE.BoxGeometry(0.30, 0.026, 0.026);
+  const sleeperColMat = new THREE.MeshBasicMaterial({ color: '#6c4932' });
+  const railColMat = new THREE.MeshBasicMaterial({ color: '#dce4ec' });
   for (const side of [-1, 1]) {
     for (let i = 0; i < 12; i++) {
       const frac = i / 12;
       const op = 0.85 * Math.pow(1 - frac, 1.35);
       if (op <= 0.03) continue;
-      const sMat = new THREE.MeshStandardMaterial({ color: '#6c4932', transparent: true, opacity: op, roughness: 0.88 });
-      const rMat = new THREE.MeshStandardMaterial({ color: '#dce4ec', transparent: true, opacity: op, metalness: 0.55, roughness: 0.35 });
       const wx = side * (7.0 + (i + 0.5) * 0.3);
 
-      const sl = new THREE.Mesh(sleeperBaseGeo, sMat);
+      const sl = new THREE.Mesh(sleeperBaseGeo, sleeperColMat);
       sl.position.set(wx, RAIL_Y - 0.02, portalZ);
-      sl.castShadow = false;
-      sl.receiveShadow = false;
-      sl.raycast = () => {};
-      baseGroup.add(sl);
+      skyGroup.add(sl);
 
       for (const rzSide of [-0.12, 0.12]) {
-        const rail = new THREE.Mesh(railBaseGeo, rMat);
+        const rail = new THREE.Mesh(railBaseGeo, railColMat);
         rail.position.set(wx, RAIL_Y + 0.008, portalZ + rzSide);
-        rail.castShadow = false;
-        rail.receiveShadow = false;
-        rail.raycast = () => {};
-        baseGroup.add(rail);
+        skyGroup.add(rail);
       }
     }
   }
+  const skyFadeMat = new THREE.ShaderMaterial({
+    vertexShader: `
+      varying vec3 vColor;
+      varying float vAbsX;
+      void main() {
+        vColor = color;
+        vAbsX = abs(position.x);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vAbsX;
+      void main() {
+        float frac = clamp((vAbsX - 7.0) / 3.6, 0.0, 1.0);
+        float alpha = 0.85 * pow(max(0.0, 1.0 - frac), 1.35);
+        if (alpha <= 0.02) discard;
+        gl_FragColor = vec4(vColor, alpha);
+      }
+    `,
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+  });
+  const skyMesh = _mbMergeToVertexColoredMesh(skyGroup, skyFadeMat, { preserveRelative: false });
+  if (skyMesh) {
+    skyMesh.castShadow = false;
+    skyMesh.receiveShadow = false;
+    skyMesh.raycast = () => {};
+    baseGroup.add(skyMesh);
+  }
+  sleeperBaseGeo.dispose();
+  railBaseGeo.dispose();
+  sleeperColMat.dispose();
+  railColMat.dispose();
 
-  let lastWaterUpdate = -1;
   scene.add(baseGroup);
   return {
     baseGroup,
@@ -971,24 +1157,7 @@ export function createDioramaBase(scene, assets) {
     waterMesh,
     waterMat,
     updateWater(time) {
-      if (lastWaterUpdate >= 0 && time - lastWaterUpdate < 0.04) return;
-      lastWaterUpdate = time;
-      const p = waterGeo.attributes.position;
-      const nAttr = waterGeo.attributes.normal;
-      for (let i = 0; i < p.count; i++) {
-        const x = wBaseX[i];
-        const z = wBaseZ[i];
-        const argX = x * 1.1 + time * 1.7;
-        const argZ = z * 1.3 + time * 1.3;
-        const wave = Math.sin(argX) * 0.015 + Math.cos(argZ) * 0.012;
-        p.setY(i, wave);
-        const nx = -0.0165 * Math.cos(argX);
-        const nz = 0.0156 * Math.sin(argZ);
-        const invL = 1 / Math.hypot(nx, 1, nz);
-        nAttr.setXYZ(i, nx * invL, invL, nz * invL);
-      }
-      p.needsUpdate = true;
-      nAttr.needsUpdate = true;
+      waterUniforms.uWaterTime.value = time;
     },
     updateBottleAmbient(time, dt, nightAmt) {
       glassMat.uniforms.uNightAmt.value = nightAmt;
@@ -1533,7 +1702,6 @@ function buildCrossingPart(gx, gz, tile, group, assets, dynamicRefs) {
 
   const crossGroup = new THREE.Group();
   crossGroup.rotation.y = crossRot;
-  crossGroup.userData.noMerge = true;
 
   const armPivots = [];
   const alertMats = [];
@@ -1553,7 +1721,7 @@ function buildCrossingPart(gx, gz, tile, group, assets, dynamicRefs) {
       crossGroup.add(sign);
     }
 
-    // 独立闪烁红灯材质
+    // 独立闪烁红灯材质（仅灯珠与栏杆臂保留 noMerge 动画）
     const redMat = new THREE.MeshStandardMaterial({
       color: '#5a1815',
       emissive: '#ff2b2b',
@@ -1567,10 +1735,12 @@ function buildCrossingPart(gx, gz, tile, group, assets, dynamicRefs) {
 
     const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.028, 8, 8), redMat);
     bulb.position.set(side * 0.36, RAIL_Y + 0.28, side * 0.3 + side * 0.025);
+    bulb.userData = { noMerge: true, noCastShadow: true };
     crossGroup.add(bulb);
 
     // 可动画抬落的道口栏杆臂
     const pivot = new THREE.Group();
+    pivot.userData.noMerge = true;
     pivot.position.set(side * 0.33, RAIL_Y + 0.13, side * 0.3);
     // 默认抬起 75 度
     pivot.rotation.z = side > 0 ? 1.28 : -1.28;
@@ -2238,6 +2408,12 @@ function buildHouseMesh(state, gx, gz, b, bGroup, roofMat, assets, dynamicRefs) 
     tail.userData.noCastShadow = true;
     cat.add(tail);
 
+    cat.traverse(o => {
+      if (o.isMesh) {
+        o.userData = { interactType: 'cat', gx, gz, noShadow: true };
+      }
+    });
+    mergeStaticGroupByMaterial(cat, { gx, gz });
     bGroup.add(cat);
     dynamicRefs.cats.push({ mesh: cat, baseY: cat.position.y, gx, gz, bounceTimer: 0 });
   }
@@ -2594,6 +2770,7 @@ function buildLighthouseMesh(bGroup, assets, gx, gz, baseY, dynamicRefs) {
 
   const spotLight = new THREE.SpotLight('#ffe49e', 0, 12.0, Math.PI * 0.22, 0.72, 1.45);
   spotLight.castShadow = false;
+  spotLight.visible = false;
   spotLight.position.set(0, 0, 0);
   spotLight.target.position.set(0, -0.55, 3.6);
   beamPivot.add(spotLight);
@@ -2624,11 +2801,11 @@ function buildNaturePart(gx, gz, tile, group, assets, dynamicRefs) {
   }
 
   if (type === 'sakura' || type === 'maple') {
-    addContactShadow(nGroup, assets, 0.68, 0.68, 0.007);
+    addContactShadow(group, assets, 0.68, 0.68, baseY + 0.007);
     const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.07, 0.42, 7), assets.mat('trunk'));
     trunk.position.y = 0.21;
     trunk.rotation.z = ((seed % 7) - 3) * 0.03;
-    trunk.userData = { interactType: 'sakura', gx, gz };
+    trunk.userData = { interactType: 'sakura', gx, gz, bakeColor: '#745240' };
     nGroup.add(trunk);
 
     const m1 = type === 'sakura' ? assets.mat('sakura1') : assets.mat('maple1');
@@ -2683,8 +2860,12 @@ function buildNaturePart(gx, gz, tile, group, assets, dynamicRefs) {
   }
 
   if (type === 'sakura' || type === 'maple') {
-    addCastShadow(nGroup);
-    mergeStaticGroupByMaterial(nGroup, { gx, gz });
+    const mergedTree = _mbMergeToVertexColoredMesh(nGroup, assets.mat('treeVertexCol'));
+    if (mergedTree) {
+      mergedTree.castShadow = true;
+      mergedTree.receiveShadow = true;
+      mergedTree.userData = { interactType: 'sakura', gx, gz };
+    }
   }
   group.add(nGroup);
 }

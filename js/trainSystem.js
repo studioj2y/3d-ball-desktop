@@ -24,169 +24,240 @@ import {
 import { createVolumetricBeamMaterial } from './meshBuilder.js';
 import { onTwos, MOTION_EASE } from './motionAndQuality.js';
 
+function _trMergeMeshes(meshes, material, withVertexColors = true) {
+  if (!meshes || meshes.length === 0) return null;
+  const mat4 = new THREE.Matrix4();
+  const prepared = [];
+  let totalVerts = 0;
+
+  for (const m of meshes) {
+    m.updateMatrix();
+    const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    g.applyMatrix4(m.matrix);
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const count = g.attributes.position?.count || 0;
+    if (count > 0) {
+      const col = m.material?.color;
+      prepared.push({ g, count, r: col ? col.r : 1, gg: col ? col.g : 1, b: col ? col.b : 1 });
+      totalVerts += count;
+    } else {
+      g.dispose();
+    }
+    m.geometry.dispose();
+  }
+  if (totalVerts === 0) return null;
+
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  const colArr = withVertexColors ? new Float32Array(totalVerts * 3) : null;
+  let vOff = 0;
+
+  for (const item of prepared) {
+    const { g, count, r, gg, b } = item;
+    posArr.set(g.attributes.position.array.subarray(0, count * 3), vOff * 3);
+    normArr.set(g.attributes.normal.array.subarray(0, count * 3), vOff * 3);
+    if (colArr) {
+      for (let i = 0; i < count; i++) {
+        const idx = (vOff + i) * 3;
+        colArr[idx] = r;
+        colArr[idx + 1] = gg;
+        colArr[idx + 2] = b;
+      }
+    }
+    vOff += count;
+    g.dispose();
+  }
+
+  const mergedGeo = new THREE.BufferGeometry();
+  mergedGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  if (colArr) {
+    mergedGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  }
+  mergedGeo.computeBoundingSphere();
+  void mat4;
+  return new THREE.Mesh(mergedGeo, material);
+}
+
 function createCarMesh(skin, isLead, trainId) {
   const car = new THREE.Group();
 
-  const primaryMat = new THREE.MeshStandardMaterial({ color: skin.primary, roughness: 0.55 });
-  const secondaryMat = new THREE.MeshStandardMaterial({ color: skin.secondary, roughness: 0.6 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: skin.roof, roughness: 0.72 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: skin.accent, metalness: 0.4, roughness: 0.4 });
-  const darkMat = new THREE.MeshStandardMaterial({ color: '#2b2e33', roughness: 0.75 });
-  const winMat = new THREE.MeshStandardMaterial({
+  const primaryMat = new THREE.MeshBasicMaterial({ color: skin.primary });
+  const secondaryMat = new THREE.MeshBasicMaterial({ color: skin.secondary });
+  const roofMat = new THREE.MeshBasicMaterial({ color: skin.roof });
+  const accentMat = new THREE.MeshBasicMaterial({ color: skin.accent });
+  const darkMat = new THREE.MeshBasicMaterial({ color: '#2b2e33' });
+  const winMat = new THREE.MeshLambertMaterial({
     color: '#ffeec2',
     emissive: '#ffcf6b',
     emissiveIntensity: 0.65,
-    roughness: 0.3,
   });
+
+  const bodyParts = [];
+  const winParts = [];
 
   if (skin.isSteam && isLead) {
     // 复古蒸汽机车头
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.7), darkMat);
     chassis.position.y = 0.07;
-    car.add(chassis);
+    bodyParts.push(chassis);
 
     // 圆形卧式锅炉
-    const boiler = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.44, 12), darkMat);
+    const boiler = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.44, 10), darkMat);
     boiler.rotation.x = Math.PI / 2;
     boiler.position.set(0, 0.22, 0.1);
-    car.add(boiler);
+    bodyParts.push(boiler);
 
     // 黄铜环
     for (const bz of [-0.04, 0.16]) {
-      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.146, 0.146, 0.025, 12), accentMat);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.146, 0.146, 0.025, 10), accentMat);
       band.rotation.x = Math.PI / 2;
       band.position.set(0, 0.22, bz);
-      car.add(band);
+      bodyParts.push(band);
     }
 
     // 烟囱
     const chimney = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.035, 0.16, 8), darkMat);
     chimney.position.set(0, 0.38, 0.24);
-    car.add(chimney);
+    bodyParts.push(chimney);
 
     // 驾驶室
     const cab = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.3, 0.24), primaryMat);
     cab.position.set(0, 0.25, -0.2);
-    car.add(cab);
+    bodyParts.push(cab);
 
     const cabRoof = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.04, 0.28), roofMat);
     cabRoof.position.set(0, 0.41, -0.2);
-    car.add(cabRoof);
+    bodyParts.push(cabRoof);
 
     const cabWin = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.12), winMat);
     cabWin.position.set(0, 0.29, -0.2);
-    car.add(cabWin);
+    winParts.push(cabWin);
   } else {
     // 日系复古海滨电车厢
     const bogie = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.07, 0.64), darkMat);
     bogie.position.y = 0.055;
-    car.add(bogie);
+    bodyParts.push(bogie);
 
     // 下半车身
     const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.15, 0.72), primaryMat);
     lowerBody.position.y = 0.155;
-    car.add(lowerBody);
+    bodyParts.push(lowerBody);
 
     // 上半奶油/拼色车身
     const upperBody = new THREE.Mesh(new THREE.BoxGeometry(0.325, 0.16, 0.71), secondaryMat);
     upperBody.position.y = 0.305;
-    car.add(upperBody);
+    bodyParts.push(upperBody);
 
     // 金色或亮色腰线
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.336, 0.025, 0.725), accentMat);
     stripe.position.y = 0.23;
-    car.add(stripe);
+    bodyParts.push(stripe);
 
     // 侧面暖光车窗（每侧三扇）
     for (const wz of [-0.21, 0, 0.21]) {
       const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.338, 0.095, 0.14), winMat);
       sideWin.position.set(0, 0.31, wz);
-      car.add(sideWin);
+      winParts.push(sideWin);
     }
 
     // 前后挡风窗
     const endWin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.722), winMat);
     endWin.position.set(0, 0.31, 0);
-    car.add(endWin);
+    winParts.push(endWin);
 
     // 车顶与冷气设备
     const roof = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.045, 0.68), roofMat);
     roof.position.y = 0.405;
-    car.add(roof);
+    bodyParts.push(roof);
 
     const acBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.24), secondaryMat);
     acBox.position.y = 0.445;
-    car.add(acBox);
+    bodyParts.push(acBox);
 
     // 主车配备受电弓
     if (isLead) {
       const pantoBase = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.14), darkMat);
       pantoBase.position.set(0, 0.435, -0.2);
-      car.add(pantoBase);
+      bodyParts.push(pantoBase);
       const pantoTop = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.015, 0.03), accentMat);
       pantoTop.position.set(0, 0.51, -0.2);
-      car.add(pantoTop);
+      bodyParts.push(pantoTop);
       for (const sx of [-0.05, 0.05]) {
         const strut = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.08, 0.015), darkMat);
         strut.position.set(sx, 0.47, -0.2);
-        car.add(strut);
+        bodyParts.push(strut);
       }
     }
   }
 
+  const bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const bodyMesh = _trMergeMeshes(bodyParts, bodyMat, true);
+  if (bodyMesh) {
+    bodyMesh.castShadow = true;
+    bodyMesh.receiveShadow = true;
+    bodyMesh.userData = { interactType: 'train', trainId };
+    car.add(bodyMesh);
+  }
+  const winMesh = _trMergeMeshes(winParts, winMat, false);
+  if (winMesh) {
+    winMesh.castShadow = false;
+    winMesh.receiveShadow = false;
+    winMesh.userData = { interactType: 'train', trainId };
+    car.add(winMesh);
+  }
+
+  primaryMat.dispose();
+  secondaryMat.dispose();
+  roofMat.dispose();
+  accentMat.dispose();
+  darkMat.dispose();
+
   // 头灯与柔和体积光束（不投射阴影、外围羽化，配真实聚光灯）
   let beamMat = null;
+  let beamMesh = null;
   let headSpot = null;
   let headlightMat = null;
   if (isLead) {
-    headlightMat = new THREE.MeshStandardMaterial({
+    headlightMat = new THREE.MeshLambertMaterial({
       color: '#fff8d4',
       emissive: '#ffe68a',
       emissiveIntensity: 1.4,
     });
     const hl = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), headlightMat);
     hl.position.set(0, skin.isSteam ? 0.25 : 0.17, 0.365);
+    hl.castShadow = false;
+    hl.receiveShadow = false;
+    hl.userData = { interactType: 'train', trainId };
     car.add(hl);
 
     beamMat = createVolumetricBeamMaterial('#ffeaa1', 0.02);
-    const coneGeo = new THREE.ConeGeometry(0.24, 1.35, 12, 1, true);
+    const coneGeo = new THREE.ConeGeometry(0.24, 1.35, 10, 1, true);
     coneGeo.translate(0, -0.675, 0);
     coneGeo.rotateX(-Math.PI / 2);
-    const beam = new THREE.Mesh(coneGeo, beamMat);
-    beam.position.set(0, 0.18, 0.38);
-    beam.userData.noShadow = true;
-    beam.castShadow = false;
-    beam.receiveShadow = false;
-    beam.raycast = () => {};
-    car.add(beam);
+    beamMesh = new THREE.Mesh(coneGeo, beamMat);
+    beamMesh.position.set(0, 0.18, 0.38);
+    beamMesh.visible = false;
+    beamMesh.castShadow = false;
+    beamMesh.receiveShadow = false;
+    beamMesh.raycast = () => {};
+    car.add(beamMesh);
 
     headSpot = new THREE.SpotLight('#ffe8a6', 0, 5.8, Math.PI * 0.25, 0.72, 1.6);
     headSpot.castShadow = false;
+    headSpot.visible = false;
     headSpot.position.set(0, 0.22, 0.38);
     headSpot.target.position.set(0, 0.05, 3.2);
     car.add(headSpot);
     car.add(headSpot.target);
   }
 
-  const fadeMats = [primaryMat, secondaryMat, roofMat, accentMat, darkMat, winMat];
+  const fadeMats = [bodyMat, winMat];
   if (headlightMat) fadeMats.push(headlightMat);
 
-  const shadowMeshes = [];
-  car.traverse(obj => {
-    if (obj.isMesh) {
-      if (obj.userData?.noShadow) {
-        obj.castShadow = false;
-        obj.receiveShadow = false;
-      } else {
-        obj.castShadow = true;
-        obj.receiveShadow = true;
-        obj.userData = { interactType: 'train', trainId };
-        shadowMeshes.push(obj);
-      }
-    }
-  });
+  const shadowMeshes = bodyMesh ? [bodyMesh] : [];
 
-  return { group: car, winMat, beamMat, headSpot, fadeMats, shadowMeshes };
+  return { group: car, winMat, beamMat, beamMesh, headSpot, fadeMats, shadowMeshes };
 }
 
 function setCarAlpha(car, alpha) {
@@ -616,10 +687,14 @@ class TrainInstance {
       setCarAlpha(c, carAlpha);
       c.winMat.emissiveIntensity = 0.22 + lightGain * 1.45;
       if (c.beamMat) {
-        c.beamMat.uniforms.uOpacity.value = lightGain * 0.24 * carAlpha;
+        const beamOp = lightGain * 0.24 * carAlpha;
+        c.beamMat.uniforms.uOpacity.value = beamOp;
+        if (c.beamMesh) c.beamMesh.visible = beamOp > 0.01;
       }
       if (c.headSpot) {
-        c.headSpot.intensity = lightGain * 3.8 * carAlpha;
+        const hsInt = lightGain * 3.8 * carAlpha;
+        c.headSpot.intensity = hsInt;
+        c.headSpot.visible = hsInt > 0.03;
       }
     }
   }
@@ -690,11 +765,17 @@ export class TrainAndLifeSystem {
     this.speedMultiplier = 1.0;
     this.activeTrainIdx = 0;
 
-    // 生态微生灵集合
+    // 生态微生灵集合（InstancedMesh 批渲染）
     this.crittersGroup = new THREE.Group();
     this.scene.add(this.crittersGroup);
+    this._dummy = new THREE.Object3D();
+    this._lastCritterStep = -1;
     this.villagers = [];
+    this.villagerBodyInst = null;
+    this.villagerHeadInst = null;
     this.seagulls = [];
+    this.gullBodyInst = null;
+    this.gullWingInst = null;
     this.boats = [];
   }
 
@@ -755,20 +836,31 @@ export class TrainAndLifeSystem {
   }
 
   /**
-   * 重建微缩生灵：散步小居民、盘旋海鸥、海上小船
+   * 重建微缩生灵：Instanced 散步小居民与海鸥 + 合并顶点色海上小船
    */
   rebuildCritters(state) {
+    this.crittersGroup.traverse(o => {
+      if ((o.isMesh || o.isInstancedMesh) && o.geometry) o.geometry.dispose();
+      if (o.material) {
+        if (Array.isArray(o.material)) o.material.forEach(m => m?.dispose?.());
+        else o.material.dispose?.();
+      }
+    });
     while (this.crittersGroup.children.length > 0) {
       this.crittersGroup.remove(this.crittersGroup.children[0]);
     }
     this.villagers = [];
+    this.villagerBodyInst = null;
+    this.villagerHeadInst = null;
     this.seagulls = [];
+    this.gullBodyInst = null;
+    this.gullWingInst = null;
     this.boats = [];
+    this._lastCritterStep = -1;
 
     const villagerColors = ['#e07a5f', '#81b29a', '#f2cc8f', '#6d9dc5', '#e5989b', '#9b8ec4'];
-    const headMat = new THREE.MeshStandardMaterial({ color: '#f7d8c0', roughness: 0.8 });
 
-    // 1. 在道路与车站旁边放置漫步小居民
+    // 1. 在道路与车站旁边放置漫步小居民（2 个 InstancedMesh，零阴影消耗）
     const roadCells = [];
     const seaCells = [];
     for (let z = 0; z < state.size; z++) {
@@ -787,73 +879,100 @@ export class TrainAndLifeSystem {
     }
 
     const maxVillagers = Math.min(10, roadCells.length);
-    for (let i = 0; i < maxVillagers; i++) {
-      const cell = roadCells[Math.floor((i * roadCells.length) / maxVillagers)];
-      const vg = new THREE.Group();
-      const coatMat = new THREE.MeshStandardMaterial({
-        color: villagerColors[i % villagerColors.length],
-        roughness: 0.78,
-      });
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.044, 0.11, 7), coatMat);
-      body.position.y = 0.06;
-      vg.add(body);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.034, 8, 8), headMat);
-      head.position.y = 0.14;
-      vg.add(head);
-      vg.traverse(o => { if (o.isMesh) o.castShadow = true; });
+    if (maxVillagers > 0) {
+      const vBodyGeo = new THREE.CylinderGeometry(0.036, 0.044, 0.11, 7);
+      vBodyGeo.translate(0, 0.06, 0);
+      const vHeadGeo = new THREE.SphereGeometry(0.034, 8, 6);
+      vHeadGeo.translate(0, 0.14, 0);
+      this.villagerBodyInst = new THREE.InstancedMesh(
+        vBodyGeo,
+        new THREE.MeshLambertMaterial({ color: '#ffffff' }),
+        maxVillagers
+      );
+      this.villagerHeadInst = new THREE.InstancedMesh(
+        vHeadGeo,
+        new THREE.MeshLambertMaterial({ color: '#f7d8c0' }),
+        maxVillagers
+      );
+      for (const inst of [this.villagerBodyInst, this.villagerHeadInst]) {
+        inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        inst.castShadow = false;
+        inst.receiveShadow = false;
+        inst.frustumCulled = false;
+        inst.raycast = () => {};
+        this.crittersGroup.add(inst);
+      }
 
-      const { wx, wz } = gridToWorld(cell.x, cell.z);
-      const baseY = cell.level * LEVEL_H + 0.025;
-      vg.position.set(wx, baseY, wz);
-      this.crittersGroup.add(vg);
-      this.villagers.push({
-        mesh: vg,
-        cx: wx,
-        cz: wz,
-        baseY,
-        phase: i * 1.7,
-        radius: 0.16,
-      });
+      const tmpColor = new THREE.Color();
+      for (let i = 0; i < maxVillagers; i++) {
+        const cell = roadCells[Math.floor((i * roadCells.length) / maxVillagers)];
+        const { wx, wz } = gridToWorld(cell.x, cell.z);
+        const baseY = cell.level * LEVEL_H + 0.025;
+        tmpColor.set(villagerColors[i % villagerColors.length]);
+        this.villagerBodyInst.setColorAt(i, tmpColor);
+        this._dummy.position.set(wx, baseY, wz);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(1, 1, 1);
+        this._dummy.updateMatrix();
+        this.villagerBodyInst.setMatrixAt(i, this._dummy.matrix);
+        this.villagerHeadInst.setMatrixAt(i, this._dummy.matrix);
+        this.villagers.push({
+          cx: wx,
+          cz: wz,
+          baseY,
+          phase: i * 1.7,
+          radius: 0.16,
+        });
+      }
+      if (this.villagerBodyInst.instanceColor) {
+        this.villagerBodyInst.instanceColor.needsUpdate = true;
+      }
+      this.villagerBodyInst.instanceMatrix.needsUpdate = true;
+      this.villagerHeadInst.instanceMatrix.needsUpdate = true;
     }
 
-    // 2. 在空白外海放 2 只小木船随浪摇晃
+    // 2. 在空白外海放 2 只小木船随浪摇晃（每艘合并为 1 个顶点色 Mesh）
     if (seaCells.length > 0) {
       const picks = [seaCells[2] || seaCells[0], seaCells[Math.floor(seaCells.length * 0.75)]].filter(Boolean);
-      const boatMat = new THREE.MeshStandardMaterial({ color: '#a86b3e', roughness: 0.85 });
-      const canopyMat = new THREE.MeshStandardMaterial({ color: '#f3ebd8', roughness: 0.8 });
+      const boatMat = new THREE.MeshBasicMaterial({ color: '#a86b3e' });
+      const canopyMat = new THREE.MeshBasicMaterial({ color: '#f3ebd8' });
+      const sharedBoatMat = new THREE.MeshLambertMaterial({ vertexColors: true });
       picks.slice(0, 2).forEach((sc, idx) => {
         const { wx, wz } = gridToWorld(sc.x, sc.z);
-        const bg = new THREE.Group();
         const hull = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.42), boatMat);
-        bg.add(hull);
         const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.16), canopyMat);
         cabin.position.set(0, 0.065, -0.02);
-        bg.add(cabin);
-        bg.position.set(wx, WATER_Y + 0.02, wz);
-        bg.rotation.y = idx * 1.4 + 0.5;
-        bg.traverse(o => { if (o.isMesh) o.castShadow = true; });
-        this.crittersGroup.add(bg);
-        this.boats.push({ mesh: bg, baseY: WATER_Y + 0.02, phase: idx * 2.1 });
+        const boatMesh = _trMergeMeshes([hull, cabin], sharedBoatMat, true);
+        if (boatMesh) {
+          boatMesh.position.set(wx, WATER_Y + 0.02, wz);
+          boatMesh.rotation.y = idx * 1.4 + 0.5;
+          boatMesh.castShadow = false;
+          boatMesh.receiveShadow = false;
+          boatMesh.raycast = () => {};
+          this.crittersGroup.add(boatMesh);
+          this.boats.push({ mesh: boatMesh, baseY: WATER_Y + 0.02, phase: idx * 2.1 });
+        }
       });
+      boatMat.dispose();
+      canopyMat.dispose();
     }
 
-    // 3. 盘旋海鸥 3 只
-    const gullMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65 });
+    // 3. 盘旋海鸥 3 只（躯干 + 翅膀共用 2 个 InstancedMesh）
+    const gullMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+    this.gullBodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.04, 0.16), gullMat, 3);
+    const wingGeo = new THREE.BoxGeometry(0.16, 0.015, 0.06);
+    wingGeo.translate(0.08, 0, 0);
+    this.gullWingInst = new THREE.InstancedMesh(wingGeo, gullMat, 6);
+    for (const inst of [this.gullBodyInst, this.gullWingInst]) {
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      inst.frustumCulled = false;
+      inst.raycast = () => {};
+      this.crittersGroup.add(inst);
+    }
     for (let i = 0; i < 3; i++) {
-      const gg = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.04, 0.16), gullMat);
-      gg.add(body);
-      const wingL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.06), gullMat);
-      wingL.position.x = -0.08;
-      gg.add(wingL);
-      const wingR = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.015, 0.06), gullMat);
-      wingR.position.x = 0.08;
-      gg.add(wingR);
-      this.crittersGroup.add(gg);
       this.seagulls.push({
-        mesh: gg,
-        wingL,
-        wingR,
         cx: (i - 1) * 2.1,
         cz: (i % 2 === 0 ? -2.2 : 2.5),
         radius: 2.2 + i * 0.55,
@@ -906,14 +1025,16 @@ export class TrainAndLifeSystem {
       }
     }
 
-    // 3. 更新灯塔旋转体积光与真实聚光灯（最多开启2盏，保证高帧率且零阴影实体）
+    // 3. 更新灯塔旋转体积光与真实聚光灯（白天或超出 2 盏时主动关闭，避免无效光照着色开销）
     dynamicRefs.lighthouses.forEach((lh, idx) => {
       lh.beamPivot.rotation.y = time * 0.75 + lh.phase;
       if (lh.beamMat?.uniforms?.uOpacity) {
         lh.beamMat.uniforms.uOpacity.value = 0.03 + nightAmt * 0.26;
       }
       if (lh.spotLight) {
-        lh.spotLight.intensity = idx < 2 ? (0.15 + nightAmt * 7.5) : 0;
+        const sInt = (idx < 2 && nightAmt > 0.05) ? (0.15 + nightAmt * 7.5) : 0;
+        lh.spotLight.intensity = sInt;
+        lh.spotLight.visible = sInt > 0.03;
       }
     });
 
@@ -947,31 +1068,63 @@ export class TrainAndLifeSystem {
       }
     }
 
-    // 6. 位移一拍一平滑（行进/巡游/光束），姿态一拍二错相（翅膀/船身摇曳/步态弹跳）
-    for (const v of this.villagers) {
-      const a = time * 0.9 + v.phase;
-      v.mesh.position.x = v.cx + Math.cos(a) * v.radius;
-      v.mesh.position.z = v.cz + Math.sin(a * 0.8) * v.radius;
-      const poseT = onTwos(time, v.phase * 0.13);
-      v.mesh.position.y = v.baseY + Math.abs(Math.sin(poseT * 6.0 + v.phase)) * 0.017;
+    // 6. 位移一拍一平滑（海鸥巡游），姿态一拍二错相（居民步态/船身摇曳）按 12fps 节流上传矩阵
+    const critterStep = Math.floor(time * 12);
+    if (critterStep !== this._lastCritterStep) {
+      this._lastCritterStep = critterStep;
+      const stepT = critterStep / 12;
+      if (this.villagers.length > 0 && this.villagerBodyInst && this.villagerHeadInst) {
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(1, 1, 1);
+        for (let i = 0; i < this.villagers.length; i++) {
+          const v = this.villagers[i];
+          const a = stepT * 0.9 + v.phase;
+          const poseT = onTwos(stepT, v.phase * 0.13);
+          this._dummy.position.set(
+            v.cx + Math.cos(a) * v.radius,
+            v.baseY + Math.abs(Math.sin(poseT * 6.0 + v.phase)) * 0.017,
+            v.cz + Math.sin(a * 0.8) * v.radius
+          );
+          this._dummy.updateMatrix();
+          this.villagerBodyInst.setMatrixAt(i, this._dummy.matrix);
+          this.villagerHeadInst.setMatrixAt(i, this._dummy.matrix);
+        }
+        this.villagerBodyInst.instanceMatrix.needsUpdate = true;
+        this.villagerHeadInst.instanceMatrix.needsUpdate = true;
+      }
+      for (const b of this.boats) {
+        const poseT = onTwos(stepT, b.phase * 0.19);
+        b.mesh.position.y = b.baseY + Math.sin(poseT * 1.8 + b.phase) * 0.02;
+        b.mesh.rotation.z = Math.sin(poseT * 1.4 + b.phase) * 0.06;
+        b.mesh.rotation.x = Math.cos(poseT * 1.2 + b.phase) * 0.038;
+      }
     }
-    for (const b of this.boats) {
-      const poseT = onTwos(time, b.phase * 0.19);
-      b.mesh.position.y = b.baseY + Math.sin(poseT * 1.8 + b.phase) * 0.02;
-      b.mesh.rotation.z = Math.sin(poseT * 1.4 + b.phase) * 0.06;
-      b.mesh.rotation.x = Math.cos(poseT * 1.2 + b.phase) * 0.038;
-    }
-    for (const g of this.seagulls) {
-      const a = time * g.speed + g.phase;
-      const nx = g.cx + Math.cos(a) * g.radius;
-      const nz = g.cz + Math.sin(a) * g.radius;
-      const ny = g.height + Math.sin(time * 1.6 + g.phase) * 0.22;
-      g.mesh.position.set(nx, ny, nz);
-      g.mesh.rotation.y = Math.atan2(-Math.sin(a), Math.cos(a));
-      const poseT = onTwos(time, g.phase * 0.21);
-      const flap = Math.sin(poseT * 7.8 + g.phase) * 0.48;
-      g.wingL.rotation.z = flap;
-      g.wingR.rotation.z = -flap;
+
+    if (this.seagulls.length > 0 && this.gullBodyInst && this.gullWingInst) {
+      this._dummy.scale.set(1, 1, 1);
+      for (let i = 0; i < this.seagulls.length; i++) {
+        const g = this.seagulls[i];
+        const a = time * g.speed + g.phase;
+        const nx = g.cx + Math.cos(a) * g.radius;
+        const nz = g.cz + Math.sin(a) * g.radius;
+        const ny = g.height + Math.sin(time * 1.6 + g.phase) * 0.22;
+        const yaw = Math.atan2(-Math.sin(a), Math.cos(a));
+        this._dummy.position.set(nx, ny, nz);
+        this._dummy.rotation.set(0, yaw, 0);
+        this._dummy.updateMatrix();
+        this.gullBodyInst.setMatrixAt(i, this._dummy.matrix);
+
+        const poseT = onTwos(time, g.phase * 0.21);
+        const flap = Math.sin(poseT * 7.8 + g.phase) * 0.48;
+        this._dummy.rotation.set(0, yaw, flap);
+        this._dummy.updateMatrix();
+        this.gullWingInst.setMatrixAt(i * 2, this._dummy.matrix);
+        this._dummy.rotation.set(0, yaw + Math.PI, flap);
+        this._dummy.updateMatrix();
+        this.gullWingInst.setMatrixAt(i * 2 + 1, this._dummy.matrix);
+      }
+      this.gullBodyInst.instanceMatrix.needsUpdate = true;
+      this.gullWingInst.instanceMatrix.needsUpdate = true;
     }
   }
 }

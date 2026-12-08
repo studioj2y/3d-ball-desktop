@@ -57,7 +57,8 @@ function createSeamlessCanvasTex(w, h, drawFn, opts = {}) {
 /**
  * 1. 和风和瓦楞纹（纵 8 列凹瓦槽 + 横 8 层搭接瓦缘 + 手涂釉色差）
  */
-export function createRoofTileTextures(baseHex) {
+export function createRoofTileTextures(baseHex, opts = {}) {
+  const { bump = true } = opts;
   const [br, bg, bb] = parseHexRgb(baseHex);
   const size = 256;
   const cols = 8;
@@ -90,7 +91,7 @@ export function createRoofTileTextures(baseHex) {
     ctx.putImageData(img, 0, 0);
   }, { srgb: true });
 
-  const bumpMap = createSeamlessCanvasTex(size, size, ctx => {
+  const bumpMap = bump ? createSeamlessCanvasTex(size, size, ctx => {
     const img = ctx.createImageData(size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
@@ -108,7 +109,7 @@ export function createRoofTileTextures(baseHex) {
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, { srgb: false });
+  }, { srgb: false }) : null;
 
   return { map, bumpMap };
 }
@@ -116,7 +117,8 @@ export function createRoofTileTextures(baseHex) {
 /**
  * 2. 手抹灰泥墙面肌理（细腻砂粒 + 墙脚岁月泛旧）
  */
-export function createPlasterTextures(baseHex) {
+export function createPlasterTextures(baseHex, opts = {}) {
+  const { bump = true } = opts;
   const [br, bg, bb] = parseHexRgb(baseHex);
   const size = 256;
 
@@ -140,7 +142,7 @@ export function createPlasterTextures(baseHex) {
     ctx.putImageData(img, 0, 0);
   }, { srgb: true });
 
-  const bumpMap = createSeamlessCanvasTex(size, size, ctx => {
+  const bumpMap = bump ? createSeamlessCanvasTex(size, size, ctx => {
     const img = ctx.createImageData(size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
@@ -157,7 +159,7 @@ export function createPlasterTextures(baseHex) {
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, { srgb: false });
+  }, { srgb: false }) : null;
 
   return { map, bumpMap };
 }
@@ -165,7 +167,8 @@ export function createPlasterTextures(baseHex) {
 /**
  * 3. 原木拼接板材（板间深缝 + 柔顺年轮波纹）
  */
-export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = false) {
+export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = false, opts = {}) {
+  const { bump = true } = opts;
   const [br, bg, bb] = parseHexRgb(baseHex);
   const size = 256;
   const plankSpan = size / plankCount;
@@ -193,7 +196,7 @@ export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = fals
     ctx.putImageData(img, 0, 0);
   }, { srgb: true });
 
-  const bumpMap = createSeamlessCanvasTex(size, size, ctx => {
+  const bumpMap = bump ? createSeamlessCanvasTex(size, size, ctx => {
     const img = ctx.createImageData(size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
@@ -211,7 +214,7 @@ export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = fals
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, { srgb: false });
+  }, { srgb: false }) : null;
 
   return { map, bumpMap };
 }
@@ -219,7 +222,8 @@ export function createWoodPlankTextures(baseHex, plankCount = 6, vertical = fals
 /**
  * 4. 砌石 / 路面砖 / 明治红砖（cliffStone | cobble | brick）
  */
-export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
+export function createStoneMasonryTextures(baseHex, style = 'cliffStone', opts = {}) {
+  const { bump = true } = opts;
   const [br, bg, bb] = parseHexRgb(baseHex);
   const size = 256;
   const rows = style === 'brick' ? 8 : 5;
@@ -272,7 +276,7 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
     ctx.putImageData(img, 0, 0);
   }, { srgb: true });
 
-  const bumpMap = createSeamlessCanvasTex(size, size, ctx => {
+  const bumpMap = bump ? createSeamlessCanvasTex(size, size, ctx => {
     const img = ctx.createImageData(size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
@@ -288,7 +292,7 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, { srgb: false });
+  }, { srgb: false }) : null;
 
   return { map, bumpMap };
 }
@@ -296,7 +300,8 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone') {
 /**
  * 5. 自然地面（grass | sand | ballast）
  */
-export function createGroundTextures(baseHex, style = 'grass') {
+export function createGroundTextures(baseHex, style = 'grass', opts = {}) {
+  const { bump = true } = opts;
   const [br, bg, bb] = parseHexRgb(baseHex);
   const size = 256;
 
@@ -337,7 +342,7 @@ export function createGroundTextures(baseHex, style = 'grass') {
     ctx.putImageData(img, 0, 0);
   }, { srgb: true });
 
-  const bumpMap = createSeamlessCanvasTex(size, size, ctx => {
+  const bumpMap = bump ? createSeamlessCanvasTex(size, size, ctx => {
     const img = ctx.createImageData(size, size);
     const data = img.data;
     for (let y = 0; y < size; y++) {
@@ -359,7 +364,7 @@ export function createGroundTextures(baseHex, style = 'grass') {
       }
     }
     ctx.putImageData(img, 0, 0);
-  }, { srgb: false });
+  }, { srgb: false }) : null;
 
   return { map, bumpMap };
 }

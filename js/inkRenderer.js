@@ -64,14 +64,24 @@ const _INK_FRAG = /* glsl */ `
     vec3 col = texture2D(tColor, vUv).rgb;
     float dC = readLinearDepth(vUv);
 
+    if (dC > 68.0) {
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      return;
+    }
+
     float farFactor = smoothstep(16.0, 40.0, uCamDist);
 
     // 仅近中景保留轻微手绘笔尖抖动，拉远后平滑归零防止锯齿与闪烁
     vec2 px = vUv / max(uTexel, vec2(1e-5));
     float wobAmp = mix(0.36, 0.0, farFactor);
-    float wobX = (inkNoise(px * 0.11) - 0.5) * wobAmp;
-    float wobY = (inkNoise(px * 0.11 + vec2(19.3, 7.1)) - 0.5) * wobAmp;
-    vec2 baseUv = vUv + vec2(wobX, wobY) * uTexel;
+    vec2 baseUv = vUv;
+    if (wobAmp > 0.02) {
+      float wobX = (inkNoise(px * 0.11) - 0.5) * wobAmp;
+      float wobY = (inkNoise(px * 0.11 + vec2(19.3, 7.1)) - 0.5) * wobAmp;
+      baseUv += vec2(wobX, wobY) * uTexel;
+    }
 
     vec2 stepUv = uTexel * clamp(uLineScale, 0.72, 1.24);
     float dL = readLinearDepth(baseUv - vec2(stepUv.x, 0.0));
@@ -80,21 +90,24 @@ const _INK_FRAG = /* glsl */ `
     float dD = readLinearDepth(baseUv + vec2(0.0, stepUv.y));
 
     float minD = min(dC, min(min(dL, dR), min(dU, dD)));
-    float fgMask = 1.0 - smoothstep(56.0, 98.0, minD);
+    float fgMask = 1.0 - smoothstep(52.0, 68.0, minD);
 
     // 二阶深度差：远景适当抬高触发阈值，保证远观铁轨与屋檐干爽利落
     float d2 = (abs(dL + dR - 2.0 * dC) + abs(dU + dD - 2.0 * dC)) / max(0.7, dC * 0.055);
     float depthEdge = smoothstep(mix(0.34, 0.56, farFactor), mix(1.05, 1.38, farFactor), d2) * fgMask;
 
-    // 色彩接缝细线严格限定在近景区域，避免远看糊成杂点
-    vec2 seamStep = uTexel * 0.9;
-    vec3 cL = texture2D(tColor, vUv - vec2(seamStep.x, 0.0)).rgb;
-    vec3 cR = texture2D(tColor, vUv + vec2(seamStep.x, 0.0)).rgb;
-    vec3 cU = texture2D(tColor, vUv - vec2(0.0, seamStep.y)).rgb;
-    vec3 cD = texture2D(tColor, vUv + vec2(0.0, seamStep.y)).rgb;
-    float cGrad = length(cR - cL) + length(cD - cU);
-    float closeMask = 1.0 - smoothstep(14.0, 26.0, dC);
-    float seamEdge = smoothstep(0.38, 0.94, cGrad) * closeMask * 0.28;
+    // 色彩接缝细线严格限定在近景区域（远景跳过 4 次额外色彩采样）
+    float seamEdge = 0.0;
+    if (dC < 26.0) {
+      vec2 seamStep = uTexel * 0.9;
+      vec3 cL = texture2D(tColor, vUv - vec2(seamStep.x, 0.0)).rgb;
+      vec3 cR = texture2D(tColor, vUv + vec2(seamStep.x, 0.0)).rgb;
+      vec3 cU = texture2D(tColor, vUv - vec2(0.0, seamStep.y)).rgb;
+      vec3 cD = texture2D(tColor, vUv + vec2(0.0, seamStep.y)).rgb;
+      float cGrad = length(cR - cL) + length(cD - cU);
+      float closeMask = 1.0 - smoothstep(14.0, 26.0, dC);
+      seamEdge = smoothstep(0.38, 0.94, cGrad) * closeMask * 0.28;
+    }
 
     float distInk = uInkStrength * mix(1.0, 0.44, farFactor);
     float inkMask = clamp(max(depthEdge, seamEdge) * distInk, 0.0, 0.72);
@@ -127,8 +140,8 @@ const _INK_FRAG = /* glsl */ `
 
     col = mix(col, inkCol, inkMask);
 
-    // 远景减弱纸纹噪点，保留水彩干净通透感
-    float tooth = (inkNoise(px * 0.45) - 0.5) * 0.65 + (inkHash(floor(px * 0.85)) - 0.5) * 0.35;
+    // 轻量和纸纸纹
+    float tooth = inkHash(floor(px * 0.75)) - 0.5;
     float paperAmt = uPaperAmt * mix(0.75, 0.26, farFactor);
     col = max(vec3(0.0), col + tooth * paperAmt);
 
@@ -156,36 +169,17 @@ export class InkPostPipeline {
 
     if (!this.supported) return;
 
-    const maxSamples = isWebGL2 ? Math.min(4, renderer.capabilities?.maxSamples || 0) : 0;
-    const canHalfFloat = isWebGL2 && Boolean(
-      renderer.extensions?.has?.('EXT_color_buffer_float') ||
-      renderer.extensions?.has?.('EXT_color_buffer_half_float')
-    );
-
-    const rt = new THREE.WebGLRenderTarget(this.rw, this.rh, {
-      minFilter: THREE.LinearFilter,
-      magFilter: THREE.LinearFilter,
-      format: THREE.RGBAFormat,
-      type: canHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
-      depthBuffer: true,
-      stencilBuffer: false,
-      samples: maxSamples,
-    });
-    const depthTex = new THREE.DepthTexture(this.rw, this.rh);
-    depthTex.format = THREE.DepthFormat;
-    depthTex.type = THREE.UnsignedIntType;
-    depthTex.minFilter = THREE.NearestFilter;
-    depthTex.magFilter = THREE.NearestFilter;
-    rt.depthTexture = depthTex;
-    this.rt = rt;
+    this._maxSamples = isWebGL2 ? Math.min(4, renderer.capabilities?.maxSamples || 0) : 0;
+    this.samples = this._maxSamples > 0 ? Math.min(2, this._maxSamples) : 0;
+    this.rt = this._buildRT(this.rw, this.rh, this.samples);
 
     this.quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.quadScene = new THREE.Scene();
     this.quadGeo = new THREE.PlaneGeometry(2, 2);
     this.quadMat = new THREE.ShaderMaterial({
       uniforms: {
-        tColor: { value: rt.texture },
-        tDepth: { value: depthTex },
+        tColor: { value: this.rt.texture },
+        tDepth: { value: this.rt.depthTexture },
         uTexel: { value: new THREE.Vector2(1 / this.rw, 1 / this.rh) },
         uNear: { value: 0.1 },
         uFar: { value: 160.0 },
@@ -208,15 +202,50 @@ export class InkPostPipeline {
     this.quadScene.add(mesh);
   }
 
+  _buildRT(width, height, samples) {
+    const rt = new THREE.WebGLRenderTarget(width, height, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: true,
+      stencilBuffer: false,
+      samples,
+    });
+    const depthTex = new THREE.DepthTexture(width, height);
+    depthTex.format = THREE.DepthFormat;
+    depthTex.type = THREE.UnsignedIntType;
+    depthTex.minFilter = THREE.NearestFilter;
+    depthTex.magFilter = THREE.NearestFilter;
+    rt.depthTexture = depthTex;
+    return rt;
+  }
+
   setEnabled(flag) {
     this.enabled = Boolean(flag);
   }
 
-  setSize(width, height, dpr = 1, halfResInk = false) {
+  setSize(width, height, dpr = 1, halfResInk = false, samples = 2) {
     if (!this.supported || !this.rt) return;
     const scale = halfResInk ? Math.max(0.6, dpr * 0.65) : dpr;
     const nextW = Math.max(2, Math.round(width * scale));
     const nextH = Math.max(2, Math.round(height * scale));
+    const nextSamples = this._maxSamples > 0 ? Math.max(0, Math.min(this._maxSamples, samples | 0)) : 0;
+
+    if (nextSamples !== this.samples) {
+      const oldRT = this.rt;
+      this.rw = nextW;
+      this.rh = nextH;
+      this.samples = nextSamples;
+      this.rt = this._buildRT(nextW, nextH, nextSamples);
+      this.quadMat.uniforms.tColor.value = this.rt.texture;
+      this.quadMat.uniforms.tDepth.value = this.rt.depthTexture;
+      this.quadMat.uniforms.uTexel.value.set(1 / nextW, 1 / nextH);
+      oldRT.depthTexture?.dispose?.();
+      oldRT.dispose();
+      return;
+    }
+
     if (nextW === this.rw && nextH === this.rh) return;
     this.rw = nextW;
     this.rh = nextH;
