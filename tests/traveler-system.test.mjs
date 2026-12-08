@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { WISHES } from '../js/constants.js';
 import { WorldState } from '../js/worldState.js';
 import { inspectWorldMetrics, getWishChecklist } from '../js/discoveryAndWishes.js';
-import { PORTAL_WEST, PORTAL_EAST } from '../js/railGraph.js';
+import { PORTAL_WEST, PORTAL_EAST, gridToWorld } from '../js/railGraph.js';
 import {
   TRAVELER_VISUALS,
   computeNextTravelerPhase,
@@ -253,4 +253,24 @@ test('all wishes completed leaves 0 travelers and all-sea island never throws', 
   smSea.step(2.1, seaState);
   assert.equal(smSea.getActiveEntries()[0].state, 'waiting');
   assert.doesNotThrow(() => smSea.relocateIfBlocked(seaState));
+});
+
+test('relocateIfBlocked recomputes yaw when arriving traveler is redirected', () => {
+  const st = new WorldState('test_trv_arriving_yaw');
+  st.loadPreset('bottle');
+  const sm = new TravelerStateMachine();
+  sm.syncFromState(st, _buildWishStatuses(st));
+  sm.notifyStationStop({ x: -2.5, y: 0.6, z: -0.5 }, st);
+  const entry = sm.getEntry('wish_loop_bridge');
+  assert.equal(entry.phase, 'arriving');
+  sm.step(0.5, st);
+
+  // Block current target cell so arriving traveler redirects
+  st.getTile(entry.gx, entry.gz).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  const oldTarget = `${entry.gx},${entry.gz}`;
+  assert.equal(sm.relocateIfBlocked(st), true);
+  assert.notEqual(`${entry.gx},${entry.gz}`, oldTarget);
+  const { wx: nextWx, wz: nextWz } = gridToWorld(entry.gx, entry.gz);
+  const expectedYaw = Math.atan2(nextWx - entry.wx, nextWz - entry.wz);
+  assert.ok(Math.abs(entry.yaw - expectedYaw) < 1e-6);
 });

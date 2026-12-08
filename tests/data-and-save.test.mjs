@@ -62,6 +62,27 @@ test('WorldState serializes new fields and migrates legacy saves safely', () => 
   assert.equal(ch2Restored.heardWishes.has('wish_ramen_station'), true);
   assert.equal(ch2Restored.heardWishes.has('wish_onsen_lighthouse'), true);
   assert.equal(ch2Restored.heardWishes.has('wish_dual_loop'), false);
+
+  // Legacy save with completedWishes: [] and totalTrips: 5 (missing unlockedTools/heardWishes/onboardingDone)
+  const tripsOnlyLegacy = fresh.serialize();
+  delete tripsOnlyLegacy.unlockedTools;
+  delete tripsOnlyLegacy.heardWishes;
+  delete tripsOnlyLegacy.prefs.onboardingDone;
+  tripsOnlyLegacy.completedWishes = [];
+  tripsOnlyLegacy.totalTrips = 5;
+  const tripsOnlyRestored = new WorldState('test_key');
+  assert.equal(tripsOnlyRestored.deserialize(tripsOnlyLegacy), true);
+  assert.equal(tripsOnlyRestored.prefs.onboardingDone, true);
+  assert.equal(tripsOnlyRestored.heardWishes.has('wish_loop_bridge'), true);
+
+  // deserialize filters empty/non-string entries in unlockedTools and heardWishes
+  const dirtyPayload = fresh.serialize();
+  dirtyPayload.unlockedTools = ['house', '', null, 42];
+  dirtyPayload.heardWishes = ['wish_loop_bridge', '', undefined, 7];
+  const dirtyRestored = new WorldState('test_key');
+  assert.equal(dirtyRestored.deserialize(dirtyPayload), true);
+  assert.deepEqual([...dirtyRestored.unlockedTools], ['house']);
+  assert.deepEqual([...dirtyRestored.heardWishes], ['wish_loop_bridge']);
 });
 
 test('WorldState preserves freeBuild and onboardingDone prefs across serialize/deserialize', () => {

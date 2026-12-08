@@ -725,7 +725,7 @@ export class TravelerSystem {
           }
           vis.bodyPivot.rotation.z = Math.sin(wt * Math.PI * 4) * 0.16;
           vis.armR.rotation.x = 0;
-          vis.armR.rotation.z = -2.1 + Math.sin(wt * Math.PI * 6) * 0.45;
+          vis.armR.rotation.z = 2.1 - Math.sin(wt * Math.PI * 6) * 0.45;
           _tsSetEntryOpacity(vis, 1);
         } else {
           const poseT = onTwos(time, entry.seed * 0.13);

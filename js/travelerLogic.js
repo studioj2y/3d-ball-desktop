@@ -627,7 +627,13 @@ export class TravelerStateMachine {
           entry.wx = nextWx;
           entry.wy = nextWy;
           entry.wz = nextWz;
-        } else if (entry.phase !== 'arriving') {
+        } else if (entry.phase === 'arriving') {
+          const dx = nextWx - entry.wx;
+          const dz = nextWz - entry.wz;
+          if (Math.hypot(dx, dz) > 1e-4) {
+            entry.yaw = Math.atan2(dx, dz);
+          }
+        } else {
           entry.fromX = entry.wx;
           entry.fromY = entry.wy;
           entry.fromZ = entry.wz;

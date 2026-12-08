@@ -507,8 +507,8 @@ def run_ui_smoke_test() -> int:
                 """)
                 time.sleep(0.35)
                 _log(f"[0/5] Onboarding skip check: {onboarding_skip}")
-                if not onboarding_skip or not onboarding_skip.get("exited"):
-                    result.update(code=19, msg=f"Onboarding did not exit cleanly: {onboarding_skip}")
+                if not (onboarding_skip and onboarding_skip.get("clicked") is True and onboarding_skip.get("exited") is True):
+                    result.update(code=19, msg=f"Onboarding did not trigger or exit cleanly: {onboarding_skip}")
                     return
 
                 # 1. 验证 3D 下点击陪伴模式真缩放
@@ -640,7 +640,7 @@ def run_ui_smoke_test() -> int:
                 result.update(
                     code=0,
                     msg=(
-                        f"[UI-SMOKE PASS] intro=ok 3D_compact={int(cw_ratio)}x{int(ch_ratio)} "
+                        f"[UI-SMOKE PASS] intro=ok onboarding_skip=ok 3D_compact={int(cw_ratio)}x{int(ch_ratio)} "
                         f"3D_full={int(fw_ratio)} topMost=ok ss_drag_yaw=({drag_res['beforeYaw']:.3f}->{drag_res['afterYaw']:.3f}) roundtrip_3d=ok"
                     ),
                 )

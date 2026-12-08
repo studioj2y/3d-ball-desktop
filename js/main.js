@@ -142,6 +142,7 @@ class DioramaApp {
       ignoreReadyFinish: false,
       camTweened: false,
       promptedClick: false,
+      pendingNagiPrompt: false,
     };
 
     this.guideHintsGroup = null;
@@ -427,6 +428,7 @@ class DioramaApp {
   }
 
   applyLoadedStateAndPrefs(syncNativeWindow = false, opts = {}) {
+    this._lastBuildCell = null;
     const p = this.state.prefs;
     this.trainCount = Math.max(1, Math.min(p.trainCount || 1, this.state.maxTrainSlots || 1));
     this.currentSkin = this.state.unlockedSkins.has(p.currentSkin) ? p.currentSkin : 'enoden';
@@ -812,6 +814,17 @@ class DioramaApp {
     }
   }
 
+  _getDefaultToolTip(toolId) {
+    if (toolId === 'interact') {
+      return '拖拽旋转 · 点岛上的东西互动 · 选工具开始建造';
+    }
+    if (toolId === 'nature') {
+      return '选择上方款式条种植樱花、红枫、海松或野花';
+    }
+    const toolDef = TOOLS.find(t => t.id === toolId) || TOOLS[0];
+    return toolDef.tip;
+  }
+
   clearGuideHints() {
     const wasActive = this.guideHintActive;
     this.guideHintActive = false;
@@ -826,7 +839,7 @@ class DioramaApp {
       const tipEl = document.getElementById('tool-tip');
       const toolDef = TOOLS.find(t => t.id === this.currentTool);
       if (tipEl && toolDef) {
-        tipEl.textContent = toolDef.tip;
+        tipEl.textContent = this._getDefaultToolTip(this.currentTool);
       }
     }
   }
@@ -894,9 +907,7 @@ class DioramaApp {
     }
     const tipEl = document.getElementById('tool-tip');
     if (tipEl) {
-      tipEl.textContent = held
-        ? toolDef.tip
-        : '拖拽旋转 · 点岛上的东西互动 · 选工具开始建造';
+      tipEl.textContent = this._getDefaultToolTip(toolId);
     }
     if (!held) {
       this.clearGuideHints?.();
@@ -1281,6 +1292,7 @@ class DioramaApp {
       this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
       document.getElementById('train-count-label').textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
       this.audio.playBuildPop('build');
+      this._lastBuildCell = null;
       this.syncDiscoveryAndWishes(false);
       this.scheduleAutoSave();
     });
@@ -1355,6 +1367,7 @@ class DioramaApp {
     document.querySelectorAll('.preset-card').forEach(card => {
       card.addEventListener('click', () => {
         this.state.loadPreset(card.dataset.preset);
+        this._lastBuildCell = null;
         this.trainCount = Math.max(1, Math.min(this.trainCount, this.state.maxTrainSlots || 1));
         this.rebuildAllTiles();
         this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
@@ -1534,6 +1547,14 @@ class DioramaApp {
         const trvModal = document.getElementById('modal-traveler');
         if (trvModal && !trvModal.classList.contains('hidden')) {
           this.closeTravelerModal();
+          return;
+        }
+        const openModals = ['modal-album', 'modal-world', 'modal-postcard', 'modal-traveler-card']
+          .map(id => document.getElementById(id))
+          .filter(el => el && !el.classList.contains('hidden'));
+        if (openModals.length > 0) {
+          for (const el of openModals) el.classList.add('hidden');
+          this.closeAllPopovers();
           return;
         }
         this.closeAllPopovers();
@@ -1823,13 +1844,15 @@ class DioramaApp {
       const tr = this.trainSys.trains[ud.trainId];
       this.audio.playHorn(Boolean(tr?.skin?.isSteam));
       this.showToast('🚃', `${tr?.skin?.name || '小电车'}：呜——鸣笛出发！`);
-      this._openedTrainFromCanvas = true;
-      if (this._openedTrainTimer) clearTimeout(this._openedTrainTimer);
-      this._openedTrainTimer = setTimeout(() => {
-        this._openedTrainFromCanvas = false;
-        this._openedTrainTimer = 0;
-      }, 200);
-      this.openTrainPanel(true);
+      if (!this.onboarding?.active) {
+        this._openedTrainFromCanvas = true;
+        if (this._openedTrainTimer) clearTimeout(this._openedTrainTimer);
+        this._openedTrainTimer = setTimeout(() => {
+          this._openedTrainFromCanvas = false;
+          this._openedTrainTimer = 0;
+        }, 200);
+        this.openTrainPanel(true);
+      }
     } else if (t === 'switch') {
       const tile = this.state.getTile(ud.gx, ud.gz);
       if (tile && isSwitchTile(tile)) {
@@ -2065,6 +2088,7 @@ class DioramaApp {
 
   performUndo() {
     if (this.state.undo()) {
+      this._lastBuildCell = null;
       this.rebuildAllTiles();
       this.trainSys.revalidateAllTrains(this.state);
       this.trainSys.rebuildCritters(this.state);
@@ -2077,6 +2101,7 @@ class DioramaApp {
 
   performRedo() {
     if (this.state.redo()) {
+      this._lastBuildCell = null;
       this.rebuildAllTiles();
       this.trainSys.revalidateAllTrains(this.state);
       this.trainSys.rebuildCritters(this.state);
@@ -2286,6 +2311,7 @@ class DioramaApp {
 
   startGrowThemedTown(themeId) {
     if (this.growJob) this.finishGrowThemedTown(false);
+    this._lastBuildCell = null;
     document.getElementById('modal-world')?.classList.add('hidden');
     const plan = planThemedTown(themeId);
     this.state.pushHistory();
@@ -2389,6 +2415,7 @@ class DioramaApp {
     this.trainSys.rebuildCritters(this.state);
     const newly = syncUnlockedTools(this.state, { includeTiles: false });
     this.refreshToolLockUi(newly);
+    this._lastBuildCell = null;
     this.syncDiscoveryAndWishes(false, { instantTravelers: true, resetTravelers: true });
     this.clearGuideHints();
     this.scheduleAutoSave();
@@ -2437,6 +2464,10 @@ class DioramaApp {
         reset: Boolean(opts?.resetTravelers),
         ...(typeof opts?.onboarding === 'boolean' ? { onboarding: opts.onboarding } : {}),
       });
+    }
+
+    if (opts?.resetTravelers) {
+      this._lastHeardChecklistOk.clear();
     }
 
     const entries = this.travelerSys?.logic?.entries || [];
@@ -2715,6 +2746,7 @@ class DioramaApp {
         ignoreReadyFinish: true,
         camTweened: true,
         promptedClick: true,
+        pendingNagiPrompt: false,
       };
       this.selectTool('track', { toggleSame: false });
       this._setOnboardingToast('🛤️ 拖动就能铺铁轨，拖进海里会变成栈桥（按 Esc 或再点工具放下）');
@@ -2731,6 +2763,7 @@ class DioramaApp {
       ignoreReadyFinish: false,
       camTweened: false,
       promptedClick: false,
+      pendingNagiPrompt: false,
     };
     if (this.currentTool !== 'interact') {
       this.dropTool();
@@ -2753,14 +2786,19 @@ class DioramaApp {
       ignoreReadyFinish: false,
       camTweened: false,
       promptedClick: false,
+      pendingNagiPrompt: false,
     };
 
     if (nagiEntry && (nagiEntry.phase === 'waiting' || nagiEntry.phase === 'heard' || nagiEntry.phase === 'arriving')) {
       this.onboarding.camTweened = this._tweenCameraToTraveler(nagiId, 11.0, 0.8);
       this._setOnboardingToast('🚃 小凪坐电车来了，点一下她吧');
       if (nagiEntry.phase !== 'arriving') {
-        this.onboarding.promptedClick = true;
-        this.showWorldBubble(nagiEntry.gx, nagiEntry.gz, '点一下她', 1);
+        if (this.onboarding.camTweened && this.camTween) {
+          this.onboarding.pendingNagiPrompt = true;
+        } else {
+          this.onboarding.promptedClick = true;
+          this.showWorldBubble(nagiEntry.gx, nagiEntry.gz, '点一下她', 1);
+        }
       }
     } else {
       this._setOnboardingToast('🚃 小凪坐电车来啦，马上进站下车…');
@@ -2788,9 +2826,14 @@ class DioramaApp {
         this.onboarding.camTweened = this._tweenCameraToTraveler(nagiId, 11.0, 0.9);
       }
       this._setOnboardingToast('🚃 小凪坐电车来了，点一下她吧');
-      if (entry.phase !== 'arriving' && !this.onboarding.promptedClick) {
-        this.onboarding.promptedClick = true;
-        this.showWorldBubble(entry.gx, entry.gz, '点一下她', 1);
+      if (entry.phase !== 'arriving' && (!this.onboarding.promptedClick || this.onboarding.pendingNagiPrompt)) {
+        if (!this.camTween) {
+          this.onboarding.pendingNagiPrompt = false;
+          this.onboarding.promptedClick = true;
+          this.showWorldBubble(entry.gx, entry.gz, '点一下她', 1);
+        } else {
+          this.onboarding.pendingNagiPrompt = true;
+        }
       }
     }
   }
@@ -2854,6 +2897,7 @@ class DioramaApp {
     const wasActive = Boolean(this.onboarding?.active);
     this.onboarding.active = false;
     this.onboarding.step = 'done';
+    this.onboarding.pendingNagiPrompt = false;
     document.body.classList.remove('onboarding');
     document.getElementById('onboarding-toast')?.classList.add('hidden');
     if (this.travelerSys?.logic) {

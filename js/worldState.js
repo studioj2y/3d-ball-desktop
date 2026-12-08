@@ -554,7 +554,7 @@ export class WorldState {
     }
 
     if (Array.isArray(data.unlockedTools)) {
-      this.unlockedTools = new Set(data.unlockedTools);
+      this.unlockedTools = new Set(data.unlockedTools.filter(x => typeof x === 'string' && x.length > 0));
     } else {
       // 老存档迁移：扫描岛上已有建筑及已完成心愿数补齐工具解锁
       const legacyUnlocked = new Set();
@@ -570,7 +570,7 @@ export class WorldState {
     }
 
     if (Array.isArray(data.heardWishes)) {
-      this.heardWishes = new Set(data.heardWishes);
+      this.heardWishes = new Set(data.heardWishes.filter(x => typeof x === 'string' && x.length > 0));
     } else {
       // 老存档迁移（方案 C）：按当前最小未完成章节推算在岛旅人并标记为已听取
       const legacyHeard = new Set();

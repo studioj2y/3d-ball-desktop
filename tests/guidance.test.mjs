@@ -82,6 +82,13 @@ test('computeHintCells covers all 11 hint kinds and zero-candidate fallbacks', (
   const trackMid = computeHintCells(bottle, 'track_mid', 12);
   assert.equal(trackMid.some(c => (c.gx === 0 && c.gz === 6) || (c.gx === 13 && c.gz === 6)), false);
 
+  // Demolishing adjacent track (1,6) leaves portal stub (0,6) highlighted as an open track_end
+  const valley = new WorldState('test_g');
+  valley.loadPreset('valley');
+  valley.removeTrackAt(1, 6);
+  const valleyTrackEnds = computeHintCells(valley, 'track_end', 12);
+  assert.equal(valleyTrackEnds.some(c => c.gx === 0 && c.gz === 6), true);
+
   const blank = new WorldState('test_g');
   blank.loadPreset('blank');
   assert.deepEqual(computeHintCells(blank, 'hill', 8), []);

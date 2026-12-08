@@ -90,15 +90,13 @@ function _gdHasNeighbor(state, x, z, pred, allowOutOfBounds = false) {
 function _gdIsOpenTrackEnd(state, tile, x, z) {
   if (!tile || tile.trackMask === 0) return false;
   const dirs = maskToDirs(tile.trackMask);
-  if (x === PORTAL_WEST.gx && z === PORTAL_WEST.gz) {
-    const inner = dirs.filter(d => d !== PORTAL_WEST.dir);
-    if (inner.length !== 1) return false;
-    const info = DIR_INFO[inner[0]];
-    const nb = state.getTile(x + info.dx, z + info.dz);
-    return !(nb && (nb.trackMask & info.opp));
-  }
-  if (x === PORTAL_EAST.gx && z === PORTAL_EAST.gz) {
-    const inner = dirs.filter(d => d !== PORTAL_EAST.dir);
+  const portal =
+    x === PORTAL_WEST.gx && z === PORTAL_WEST.gz
+      ? PORTAL_WEST
+      : (x === PORTAL_EAST.gx && z === PORTAL_EAST.gz ? PORTAL_EAST : null);
+  if (portal) {
+    const inner = dirs.filter(d => d !== portal.dir);
+    if (inner.length === 0) return true;
     if (inner.length !== 1) return false;
     const info = DIR_INFO[inner[0]];
     const nb = state.getTile(x + info.dx, z + info.dz);
