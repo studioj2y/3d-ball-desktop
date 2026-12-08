@@ -6,7 +6,9 @@ import {
   DIR_W,
   DIRS,
   DIR_INFO,
+  TOOLS,
   TRAIN_SKINS,
+  WISHES,
 } from './constants.js';
 
 import {
@@ -30,6 +32,8 @@ export function createDefaultPrefs() {
     compactMode: false,
     alwaysOnTop: false,
     inkOutline: true,
+    freeBuild: false,
+    onboardingDone: false,
     audio: {
       sfxEnabled: true,
       sfxVol: 0.72,
@@ -74,6 +78,8 @@ export class WorldState {
     this.redoStack = [];
     this.discovered = new Set();
     this.completedWishes = [];
+    this.unlockedTools = new Set();
+    this.heardWishes = new Set();
     this.unlockedTravelerCards = new Set();
     this.unlockedSkins = new Set(TRAIN_SKINS.filter(s => s.unlockedByDefault).map(s => s.id));
     this.postcards = []; // 保存的实景拍照明信片记录 { id, title, caption, timeStr, dataUrl }
@@ -455,6 +461,8 @@ export class WorldState {
       compactMode: Boolean(rawPrefs.compactMode),
       alwaysOnTop: Boolean(rawPrefs.alwaysOnTop),
       inkOutline: rawPrefs.inkOutline !== undefined ? Boolean(rawPrefs.inkOutline) : def.inkOutline,
+      freeBuild: Boolean(rawPrefs.freeBuild),
+      onboardingDone: Boolean(rawPrefs.onboardingDone),
       audio: {
         ...def.audio,
         ...(rawPrefs.audio && typeof rawPrefs.audio === 'object' ? {
@@ -486,6 +494,8 @@ export class WorldState {
       tiles: this.tiles.map(cloneTile),
       discovered: [...this.discovered],
       completedWishes: [...this.completedWishes],
+      unlockedTools: [...this.unlockedTools],
+      heardWishes: [...this.heardWishes],
       unlockedTravelerCards: [...this.unlockedTravelerCards],
       unlockedSkins: [...this.unlockedSkins],
       activeWishIdx: this.activeWishIdx,
@@ -537,6 +547,49 @@ export class WorldState {
     this.selectedStamp = data.selectedStamp || 'classic';
     this.highestRank = Math.max(1, Number(data.highestRank) || 1);
     this.prefs = this.mergePrefs(data.prefs);
+
+    const hasProgress = this.completedWishes.length > 0 || this.totalTrips > 0;
+    if (hasProgress) {
+      this.prefs.onboardingDone = true;
+    }
+
+    if (Array.isArray(data.unlockedTools)) {
+      this.unlockedTools = new Set(data.unlockedTools);
+    } else {
+      // 老存档迁移：扫描岛上已有建筑及已完成心愿数补齐工具解锁
+      const legacyUnlocked = new Set();
+      for (const tile of this.tiles) {
+        if (tile.building?.type) legacyUnlocked.add(tile.building.type);
+      }
+      for (const tool of TOOLS) {
+        if (tool.unlock && this.completedWishes.length >= tool.unlock.wishes) {
+          legacyUnlocked.add(tool.id);
+        }
+      }
+      this.unlockedTools = legacyUnlocked;
+    }
+
+    if (Array.isArray(data.heardWishes)) {
+      this.heardWishes = new Set(data.heardWishes);
+    } else {
+      // 老存档迁移（方案 C）：按当前最小未完成章节推算在岛旅人并标记为已听取
+      const legacyHeard = new Set();
+      if (hasProgress) {
+        const done = new Set(this.completedWishes);
+        const pending = WISHES.filter(w => !done.has(w.id));
+        if (pending.length > 0) {
+          const minChapter = Math.min(...pending.map(w => w.chapter));
+          const inChapter = pending.filter(w => w.chapter === minChapter);
+          if (minChapter === 1) {
+            legacyHeard.add(inChapter[0].id);
+          } else {
+            for (const w of inChapter) legacyHeard.add(w.id);
+          }
+        }
+      }
+      this.heardWishes = legacyHeard;
+    }
+
     this.undoStack.length = 0;
     this.redoStack.length = 0;
     return true;

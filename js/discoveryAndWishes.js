@@ -109,6 +109,7 @@ export function inspectWorldMetrics(state, activeTrainCount = 1) {
 
   const hasPortalRoute = detectPortalRoute(state);
   const hasLoop = detectClosedLoop(state) || hasPortalRoute;
+  const missingFloraType = ['sakura', 'maple', 'pine', 'flowers'].find(t => !floraTypes.has(t)) || null;
 
   return {
     landCount,
@@ -129,6 +130,7 @@ export function inspectWorldMetrics(state, activeTrainCount = 1) {
     sakuraCount,
     totalNatureCount,
     floraKindsCount: floraTypes.size,
+    missingFloraType,
     hasStationNearHouse,
     hasShrineNearSakura,
     hasLoop,
@@ -159,54 +161,150 @@ export function getWishChecklist(wishId, metrics, discoveredCount = 0) {
   switch (wishId) {
     case 'wish_loop_bridge':
       return [
-        { label: '闭合铁道环线', ok: metrics.hasLoop },
-        { label: `海上栈桥 (${metrics.seaBridgeCount}/1)`, ok: metrics.seaBridgeCount >= 1 },
+        {
+          label: '闭合铁道环线',
+          ok: metrics.hasLoop,
+          guide: { tool: 'track', hint: 'track_end', tip: '把铁轨两头连起来，或接到东西两侧的穿球门' },
+        },
+        {
+          label: `海上栈桥 (${metrics.seaBridgeCount}/1)`,
+          ok: metrics.seaBridgeCount >= 1,
+          guide: { tool: 'track', hint: 'coast', tip: '从岸边把铁轨拖进海里，就会变成栈桥' },
+        },
       ];
     case 'wish_crossing_sakura':
       return [
-        { label: `樱花叮当道口 (${metrics.crossingCount}/1)`, ok: metrics.crossingCount >= 1 },
-        { label: `樱花树 (${metrics.sakuraCount}/1)`, ok: metrics.sakuraCount >= 1 },
-        { label: `小车站 (${metrics.stationCount}/1)`, ok: metrics.stationCount >= 1 },
+        {
+          label: `樱花叮当道口 (${metrics.crossingCount}/1)`,
+          ok: metrics.crossingCount >= 1,
+          guide: { tool: 'road', hint: 'track_straight', tip: '用小路横穿平地上的铁轨' },
+        },
+        {
+          label: `樱花树 (${metrics.sakuraCount}/1)`,
+          ok: metrics.sakuraCount >= 1,
+          guide: { tool: 'nature', variant: 'sakura', hint: 'near_track', tip: '在铁道旁种一棵樱花' },
+        },
+        {
+          label: `小车站 (${metrics.stationCount}/1)`,
+          ok: metrics.stationCount >= 1,
+          guide: { tool: 'station', hint: 'near_track', tip: '车站要放在铁轨旁边' },
+        },
       ];
     case 'wish_first_switch':
       return [
-        { label: `铺出三岔/四岔铁道道岔 (${metrics.switchCount}/1)`, ok: metrics.switchCount >= 1 },
+        {
+          label: `铺出三岔/四岔铁道道岔 (${metrics.switchCount}/1)`,
+          ok: metrics.switchCount >= 1,
+          guide: { tool: 'track', hint: 'track_mid', tip: '从已有铁轨的中段向旁边拖出支线' },
+        },
       ];
     case 'wish_tunnel_sea':
       return [
-        { label: `穿山红砖隧道 (${metrics.tunnelCount}/1)`, ok: metrics.tunnelCount >= 1 },
-        { label: `海边灯塔 (${metrics.lighthouseCount}/1)`, ok: metrics.lighthouseCount >= 1 },
-        { label: `海上栈桥长度 (${metrics.seaBridgeCount}/4)`, ok: metrics.seaBridgeCount >= 4 },
+        {
+          label: `穿山红砖隧道 (${metrics.tunnelCount}/1)`,
+          ok: metrics.tunnelCount >= 1,
+          guide: { tool: 'terrain', hint: 'hill', tip: '堆出 2 级以上山丘，再让铁轨穿过去' },
+        },
+        {
+          label: `海边灯塔 (${metrics.lighthouseCount}/1)`,
+          ok: metrics.lighthouseCount >= 1,
+          guide: { tool: 'lighthouse', hint: 'coast_land', tip: '灯塔放在海边' },
+        },
+        {
+          label: `海上栈桥长度 (${metrics.seaBridgeCount}/4)`,
+          ok: metrics.seaBridgeCount >= 4,
+          guide: { tool: 'track', hint: 'coast', tip: '让栈桥再长一些' },
+        },
       ];
     case 'wish_ramen_station':
       return [
-        { label: '小车站邻近町屋', ok: metrics.stationCount >= 1 && metrics.hasStationNearHouse },
-        { label: `町屋总数 (${metrics.houseCount}/4)`, ok: metrics.houseCount >= 4 },
-        { label: `2层叠建町屋 (${metrics.twoFloorHouseCount}/2)`, ok: metrics.twoFloorHouseCount >= 2 },
+        {
+          label: '小车站邻近町屋',
+          ok: metrics.stationCount >= 1 && metrics.hasStationNearHouse,
+          guide: { tool: 'house', hint: 'near_station', tip: '在车站两格内盖町屋' },
+        },
+        {
+          label: `町屋总数 (${metrics.houseCount}/4)`,
+          ok: metrics.houseCount >= 4,
+          guide: { tool: 'house', hint: 'near_station', tip: '再多盖几栋' },
+        },
+        {
+          label: `2层叠建町屋 (${metrics.twoFloorHouseCount}/2)`,
+          ok: metrics.twoFloorHouseCount >= 2,
+          guide: { tool: 'house', hint: 'house_1f', tip: '再点一次町屋就能叠高' },
+        },
       ];
     case 'wish_onsen_lighthouse':
       return [
-        { label: `露天温泉 (${metrics.onsenCount}/1)`, ok: metrics.onsenCount >= 1 },
-        { label: `海边灯塔 (${metrics.lighthouseCount}/1)`, ok: metrics.lighthouseCount >= 1 },
-        { label: `高坡神社鸟居 (${metrics.highShrineCount}/1)`, ok: metrics.highShrineCount >= 1 },
-        { label: `爬坡石阶路 (${metrics.stairRoadCount}/1)`, ok: metrics.stairRoadCount >= 1 },
+        {
+          label: `露天温泉 (${metrics.onsenCount}/1)`,
+          ok: metrics.onsenCount >= 1,
+          guide: { tool: 'onsen', hint: 'land_free', tip: '在空地上建一座露天温泉旅馆' },
+        },
+        {
+          label: `海边灯塔 (${metrics.lighthouseCount}/1)`,
+          ok: metrics.lighthouseCount >= 1,
+          guide: { tool: 'lighthouse', hint: 'coast_land', tip: '灯塔放在海边' },
+        },
+        {
+          label: `高坡神社鸟居 (${metrics.highShrineCount}/1)`,
+          ok: metrics.highShrineCount >= 1,
+          guide: { tool: 'shrine', hint: 'hill', tip: '在 2 级以上山坡建起神社鸟居' },
+        },
+        {
+          label: `爬坡石阶路 (${metrics.stairRoadCount}/1)`,
+          ok: metrics.stairRoadCount >= 1,
+          guide: { tool: 'road', hint: 'slope', tip: '小路爬坡会长出石阶' },
+        },
       ];
     case 'wish_dual_loop':
       return [
-        { label: `小车站数量 (${metrics.stationCount}/2)`, ok: metrics.stationCount >= 2 },
-        { label: `铁轨总格数 (${metrics.trackCount}/30)`, ok: metrics.trackCount >= 30 },
-        { label: `同屏运行电车 (${metrics.activeTrainCount}/2列)`, ok: metrics.activeTrainCount >= 2 },
+        {
+          label: `小车站数量 (${metrics.stationCount}/2)`,
+          ok: metrics.stationCount >= 2,
+          guide: { tool: 'station', hint: 'near_track', tip: '在铁轨旁再建一座小车站' },
+        },
+        {
+          label: `铁轨总格数 (${metrics.trackCount}/30)`,
+          ok: metrics.trackCount >= 30,
+          guide: { tool: 'track', hint: 'track_end', tip: '把铁道再延长一些' },
+        },
+        {
+          label: `同屏运行电车 (${metrics.activeTrainCount}/2列)`,
+          ok: metrics.activeTrainCount >= 2,
+          guide: { action: 'trainPanel', tip: '在电车面板里点 ＋' },
+        },
       ];
     case 'wish_four_flora':
       return [
-        { label: `4种自然植物集齐 (${metrics.floraKindsCount}/4)`, ok: metrics.floraKindsCount >= 4 },
-        { label: `自然植被总数 (${metrics.totalNatureCount}/10)`, ok: metrics.totalNatureCount >= 10 },
-        { label: `朱红太鼓水桥 (${metrics.taikoCount}/1)`, ok: metrics.taikoCount >= 1 },
+        {
+          label: `4种自然植物集齐 (${metrics.floraKindsCount}/4)`,
+          ok: metrics.floraKindsCount >= 4,
+          guide: { tool: 'nature', variant: metrics.missingFloraType || 'maple', hint: 'land_free', tip: '种下还没集齐的植物种类' },
+        },
+        {
+          label: `自然植被总数 (${metrics.totalNatureCount}/10)`,
+          ok: metrics.totalNatureCount >= 10,
+          guide: { tool: 'nature', hint: 'land_free', tip: '在空地上多点缀些花木植被' },
+        },
+        {
+          label: `朱红太鼓水桥 (${metrics.taikoCount}/1)`,
+          ok: metrics.taikoCount >= 1,
+          guide: { tool: 'road', hint: 'coast', tip: '把小路铺进海里会变成太鼓桥' },
+        },
       ];
     case 'wish_grand_town':
       return [
-        { label: `生态图鉴进度 (${discoveredCount}/10)`, ok: discoveredCount >= 10 },
-        { label: '道岔+温泉+神社+灯塔齐聚', ok: metrics.switchCount >= 1 && metrics.onsenCount >= 1 && metrics.shrineCount >= 1 && metrics.lighthouseCount >= 1 },
+        {
+          label: `生态图鉴进度 (${discoveredCount}/10)`,
+          ok: discoveredCount >= 10,
+          guide: { action: 'album', tip: '打开生态图鉴查看还没点亮的风景' },
+        },
+        {
+          label: '道岔+温泉+神社+灯塔齐聚',
+          ok: metrics.switchCount >= 1 && metrics.onsenCount >= 1 && metrics.shrineCount >= 1 && metrics.lighthouseCount >= 1,
+          guide: { tip: '让三岔道岔、露天温泉、高坡神社与海边灯塔齐聚一堂' },
+        },
       ];
     default:
       return [];
