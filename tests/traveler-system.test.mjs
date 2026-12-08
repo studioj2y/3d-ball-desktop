@@ -1,0 +1,256 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { WISHES } from '../js/constants.js';
+import { WorldState } from '../js/worldState.js';
+import { inspectWorldMetrics, getWishChecklist } from '../js/discoveryAndWishes.js';
+import { PORTAL_WEST, PORTAL_EAST } from '../js/railGraph.js';
+import {
+  TRAVELER_VISUALS,
+  computeNextTravelerPhase,
+  TravelerStateMachine,
+} from '../js/travelerLogic.js';
+
+function _buildWishStatuses(state, activeTrainCount = 1) {
+  const metrics = inspectWorldMetrics(state, activeTrainCount);
+  const discCount = state.discovered.size;
+  return WISHES.map(w => {
+    const checklist = getWishChecklist(w.id, metrics, discCount);
+    return {
+      ...w,
+      completed: state.completedWishes.includes(w.id),
+      ready: checklist.length > 0 && checklist.every(i => i.ok),
+      checklist,
+    };
+  });
+}
+
+test('TRAVELER_VISUALS covers all 9 travelers with exact spec §5.5.4 hexes, props, and hats', () => {
+  const expected = {
+    wish_loop_bridge: { coat: '#9AB281', accent: '#D15B41', hair: '#262F38', skin: '#FDE6CF', prop: 'scarf', hat: '#F1D075' },
+    wish_crossing_sakura: { coat: '#ECA5AE', accent: '#F7F0DF', hair: '#5D3D30', skin: '#FBE1D0', prop: 'camera', hat: '#F5E8CE' },
+    wish_first_switch: { coat: '#2E486B', accent: '#F0E4CC', hair: '#2B2724', skin: '#FCDCC2', prop: 'whistle', hat: '#283E5C' },
+    wish_tunnel_sea: { coat: '#A69977', accent: '#AFCAD8', hair: '#9A958E', skin: '#F3C29B', prop: 'glasses', hat: '#647786' },
+    wish_ramen_station: { coat: '#C56333', accent: '#F0EFEA', hair: '#2E2B29', skin: '#FCE1CC', prop: 'ramen', hat: null },
+    wish_onsen_lighthouse: { coat: '#43658B', accent: '#EBE1CC', hair: '#3B2E26', skin: '#F9D5B5', prop: 'brush', hat: '#763945' },
+    wish_dual_loop: { coat: '#33466B', accent: '#F4ECE0', hair: '#252932', skin: '#FCE2CE', prop: 'hairpin', hat: null },
+    wish_four_flora: { coat: '#9DC0A0', accent: '#FAF2DF', hair: '#9E7043', skin: '#FCE1CC', prop: 'flowers', hat: null },
+    wish_grand_town: { coat: '#F6EAC8', accent: '#C13646', hair: null, skin: '#D88A48', skinSecondary: '#FAF3E8', prop: 'bowtie', hat: '#293D5C' },
+  };
+
+  assert.equal(Object.keys(TRAVELER_VISUALS).length, 9);
+  for (const w of WISHES) {
+    const actual = TRAVELER_VISUALS[w.id];
+    const exp = expected[w.id];
+    assert.ok(actual, `Missing TRAVELER_VISUALS entry for ${w.id}`);
+    assert.equal(actual.coat.toUpperCase(), exp.coat.toUpperCase());
+    assert.equal(actual.accent.toUpperCase(), exp.accent.toUpperCase());
+    assert.equal(actual.hair ? actual.hair.toUpperCase() : null, exp.hair);
+    assert.equal(actual.skin.toUpperCase(), exp.skin.toUpperCase());
+    assert.equal(actual.prop, exp.prop);
+    assert.equal(actual.hat ? actual.hat.toUpperCase() : null, exp.hat);
+    if (exp.skinSecondary) {
+      assert.equal(actual.skinSecondary.toUpperCase(), exp.skinSecondary.toUpperCase());
+    }
+  }
+});
+
+test('computeNextTravelerPhase handles arrival-already-ready and ready->heard/waiting regression', () => {
+  // Arriving when already ready jumps straight to 'ready'
+  assert.equal(
+    computeNextTravelerPhase('arriving', { ready: true, heard: false, arrivingDone: true }),
+    'ready'
+  );
+  // Arriving when unheard & unready goes to 'waiting'
+  assert.equal(
+    computeNextTravelerPhase('arriving', { ready: false, heard: false, arrivingDone: true }),
+    'waiting'
+  );
+  // Arriving when heard & unready goes to 'heard'
+  assert.equal(
+    computeNextTravelerPhase('arriving', { ready: false, heard: true, arrivingDone: true }),
+    'heard'
+  );
+  // Demolishing condition while heard regresses 'ready' -> 'heard'
+  assert.equal(
+    computeNextTravelerPhase('ready', { ready: false, heard: true }),
+    'heard'
+  );
+  // Demolishing condition before being heard regresses 'ready' -> 'waiting'
+  assert.equal(
+    computeNextTravelerPhase('ready', { ready: false, heard: false }),
+    'waiting'
+  );
+  // Leaving stays leaving until leavingDone
+  assert.equal(
+    computeNextTravelerPhase('leaving', { ready: false, heard: true, leavingDone: false }),
+    'leaving'
+  );
+  assert.equal(
+    computeNextTravelerPhase('leaving', { ready: false, heard: true, leavingDone: true }),
+    'removed'
+  );
+});
+
+test('state machine transitions: arrive ready -> demolish -> heard regression -> re-ready', () => {
+  const st = new WorldState('test_trv_ready');
+  st.loadPreset('bottle');
+  // Pre-satisfy wish_loop_bridge before traveler arrives (connect portals + sea bridge)
+  st.connectTrack(0, 6, 1, 6);
+  st.connectTrack(1, 6, 2, 6);
+  st.connectTrack(10, 6, 11, 6);
+  st.connectTrack(11, 6, 12, 6);
+  st.connectTrack(12, 6, 13, 6);
+
+  const sm = new TravelerStateMachine();
+  sm.syncFromState(st, _buildWishStatuses(st));
+  assert.deepEqual(
+    sm.getActiveEntries().map(e => ({ wishId: e.wishId, state: e.state })),
+    [{ wishId: 'wish_loop_bridge', state: 'due' }]
+  );
+
+  // Train stops at station -> arriving -> 2s walk -> directly 'ready'
+  assert.equal(sm.notifyStationStop({ x: -2.5, y: 0.6, z: -0.5 }, st), true);
+  assert.equal(sm.getActiveEntries()[0].state, 'arriving');
+  sm.step(2.1, st);
+  assert.equal(sm.getActiveEntries()[0].state, 'ready');
+
+  // Player opens modal -> markHeard persists to state.heardWishes
+  sm.markHeard('wish_loop_bridge', st);
+  assert.equal(st.heardWishes.has('wish_loop_bridge'), true);
+  assert.equal(sm.getActiveEntries()[0].state, 'ready');
+
+  // Player demolishes bridge track (1,6) -> ready becomes false -> must regress to 'heard'
+  st.removeTrackAt(1, 6);
+  sm.syncFromState(st, _buildWishStatuses(st));
+  assert.equal(sm.getActiveEntries()[0].state, 'heard');
+
+  // Re-connect bridge -> transitions back to 'ready'
+  st.connectTrack(0, 6, 1, 6);
+  st.connectTrack(1, 6, 2, 6);
+  sm.syncFromState(st, _buildWishStatuses(st));
+  assert.equal(sm.getActiveEntries()[0].state, 'ready');
+});
+
+test('ch1 leaving spawns next due wish; station stop and 20s / 10s portal fallbacks work', () => {
+  const st = new WorldState('test_trv_flow');
+  st.loadPreset('bottle');
+
+  // 10s onboarding fallback on bottle (which has a station at 4,5)
+  const smOnboard = new TravelerStateMachine();
+  smOnboard.syncFromState(st, _buildWishStatuses(st), { onboarding: true });
+  assert.equal(smOnboard.getActiveEntries()[0].state, 'due');
+  smOnboard.step(9.5, st);
+  assert.equal(smOnboard.getActiveEntries()[0].state, 'due');
+  smOnboard.step(0.6, st);
+  assert.equal(smOnboard.getActiveEntries()[0].state, 'arriving');
+
+  // Normal flow: claim wish_loop_bridge -> leaving (~3s) -> removed -> wish_crossing_sakura enters due
+  const sm = new TravelerStateMachine();
+  sm.syncFromState(st, _buildWishStatuses(st), { instant: true });
+  assert.equal(sm.getActiveEntries()[0].wishId, 'wish_loop_bridge');
+
+  st.completedWishes.push('wish_loop_bridge');
+  sm.startLeaving('wish_loop_bridge', st);
+  sm.syncFromState(st, _buildWishStatuses(st));
+  assert.equal(sm.getActiveEntries()[0].wishId, 'wish_loop_bridge');
+  assert.equal(sm.getActiveEntries()[0].state, 'leaving');
+  // Next wish must wait until leaving completes
+  assert.equal(sm.getActiveEntries().length, 1);
+
+  sm.step(1.5, st);
+  assert.equal(sm.getActiveEntries()[0].state, 'leaving');
+
+  sm.step(1.6, st);
+  const afterLeave = sm.getActiveEntries();
+  assert.equal(afterLeave.length, 1);
+  assert.equal(afterLeave[0].wishId, 'wish_crossing_sakura');
+  assert.equal(afterLeave[0].state, 'due');
+
+  // 20s portal fallback when no station stop arrives
+  sm.step(19.5, st);
+  assert.equal(sm.getActiveEntries()[0].state, 'due');
+  sm.step(0.6, st);
+  assert.equal(sm.getActiveEntries()[0].state, 'arriving');
+
+  // Verify arrival spawn is near nearest portal (west or east), not at the station
+  const entry = sm.getEntry('wish_crossing_sakura');
+  const dWest = Math.hypot(entry.fromX - ((PORTAL_WEST.gx - 6.5)), entry.fromZ - ((PORTAL_WEST.gz - 6.5)));
+  const dEast = Math.hypot(entry.fromX - ((PORTAL_EAST.gx - 6.5)), entry.fromZ - ((PORTAL_EAST.gz - 6.5)));
+  assert.ok(Math.min(dWest, dEast) <= 3.5, `expected portal spawn near portal edge, got dWest=${dWest}, dEast=${dEast}`);
+
+  // Also check notifyStationStop triggers 'due' -> 'arriving' immediately
+  const sm2 = new TravelerStateMachine();
+  sm2.syncFromState(st, _buildWishStatuses(st));
+  assert.equal(sm2.getActiveEntries()[0].state, 'due');
+  assert.equal(sm2.notifyStationStop({ x: -2.5, y: 0.6, z: -0.5 }, st), true);
+  assert.equal(sm2.getActiveEntries()[0].state, 'arriving');
+});
+
+test('relocateIfBlocked moves travelers onto nearest safe land without overlapping peers', () => {
+  const st = new WorldState('test_trv_relocate');
+  st.loadPreset('bottle');
+  st.completedWishes = ['wish_loop_bridge', 'wish_crossing_sakura', 'wish_first_switch'];
+
+  const sm = new TravelerStateMachine();
+  sm.syncFromState(st, _buildWishStatuses(st), { instant: true });
+  const initial = sm.getActiveEntries();
+  assert.equal(initial.length, 3);
+  const initialKeys = new Set(initial.map(e => `${e.gx},${e.gz}`));
+  assert.equal(initialKeys.size, 3, 'all 3 travelers must occupy distinct tiles');
+
+  // Block first traveler with a house, dig second traveler into roadless sea
+  const [e0, e1, e2] = initial;
+  st.getTile(e0.gx, e0.gz).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  st.getTile(e1.gx, e1.gz).level = 0;
+  st.getTile(e1.gx, e1.gz).road = false;
+
+  sm.relocateIfBlocked(st);
+  const after = sm.getActiveEntries();
+  assert.equal(after.length, 3);
+
+  const afterKeys = new Set(after.map(e => `${e.gx},${e.gz}`));
+  assert.equal(afterKeys.size, 3, 'relocated travelers must not overlap any peer');
+
+  const moved0 = after.find(e => e.wishId === e0.wishId);
+  const moved1 = after.find(e => e.wishId === e1.wishId);
+  const stayed2 = after.find(e => e.wishId === e2.wishId);
+
+  assert.notEqual(`${moved0.gx},${moved0.gz}`, `${e0.gx},${e0.gz}`);
+  assert.ok(st.getTile(moved0.gx, moved0.gz).level >= 1);
+  assert.equal(st.getTile(moved0.gx, moved0.gz).building, null);
+
+  assert.notEqual(`${moved1.gx},${moved1.gz}`, `${e1.gx},${e1.gz}`);
+  assert.ok(st.getTile(moved1.gx, moved1.gz).level >= 1);
+  assert.equal(st.getTile(moved1.gx, moved1.gz).building, null);
+
+  assert.equal(`${stayed2.gx},${stayed2.gz}`, `${e2.gx},${e2.gz}`);
+
+  // Standing on a Taiko bridge (level = 0, road = true) is allowed and does not trigger relocation
+  st.getTile(e2.gx, e2.gz).level = 0;
+  st.getTile(e2.gx, e2.gz).road = true;
+  sm.relocateIfBlocked(st);
+  const afterBridge = sm.getActiveEntries().find(e => e.wishId === e2.wishId);
+  assert.equal(`${afterBridge.gx},${afterBridge.gz}`, `${e2.gx},${e2.gz}`);
+});
+
+test('all wishes completed leaves 0 travelers and all-sea island never throws', () => {
+  const doneState = new WorldState('test_trv_done');
+  doneState.loadPreset('bottle');
+  doneState.completedWishes = WISHES.map(w => w.id);
+  const smDone = new TravelerStateMachine();
+  smDone.syncFromState(doneState, _buildWishStatuses(doneState), { instant: true });
+  assert.deepEqual(smDone.getActiveEntries(), []);
+
+  const seaState = new WorldState('test_trv_sea');
+  seaState.initBlank();
+  const smSea = new TravelerStateMachine();
+  smSea.syncFromState(seaState, _buildWishStatuses(seaState));
+  assert.equal(smSea.getActiveEntries().length, 1);
+  assert.equal(smSea.getActiveEntries()[0].state, 'due');
+  // No station on island: walks in from portal on first step
+  smSea.step(0.1, seaState);
+  assert.equal(smSea.getActiveEntries()[0].state, 'arriving');
+  smSea.step(2.1, seaState);
+  assert.equal(smSea.getActiveEntries()[0].state, 'waiting');
+  assert.doesNotThrow(() => smSea.relocateIfBlocked(seaState));
+});

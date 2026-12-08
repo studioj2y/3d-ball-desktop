@@ -44,6 +44,8 @@ JS_ORDER_3D = [
     "js/audioEngine.js",
     "js/discoveryAndWishes.js",
     "js/guidance.js",
+    "js/travelerLogic.js",
+    "js/travelerSystem.js",
     "js/postcard.js",
     "js/travelerArtData.js",
     "js/travelerArt.js",
