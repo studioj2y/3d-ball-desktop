@@ -43,6 +43,7 @@ JS_ORDER_3D = [
     "js/townGrower.js",
     "js/audioEngine.js",
     "js/discoveryAndWishes.js",
+    "js/guidance.js",
     "js/postcard.js",
     "js/travelerArtData.js",
     "js/travelerArt.js",
