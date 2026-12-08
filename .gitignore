@@ -18,3 +18,5 @@ assets/traveler_art/
 .DS_Store
 Thumbs.db
 *.log
+.worktrees/
+.superpowers/
