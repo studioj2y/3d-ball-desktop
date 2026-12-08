@@ -111,6 +111,7 @@ test('Every checklist item in WISHES carries guide metadata', () => {
   assert.equal(metrics.missingFloraType, 'maple');
   for (const w of WISHES) {
     assert.ok(typeof w.introGreeting === 'string' && w.introGreeting.trim().length > 10, `missing introGreeting on ${w.id}`);
+    assert.ok(typeof w.guideTip === 'string' && w.guideTip.trim().length > 10, `missing guideTip on ${w.id}`);
     assert.ok(typeof w.outroReflection === 'string' && w.outroReflection.trim().length > 10, `missing outroReflection on ${w.id}`);
     const items = getWishChecklist(w.id, metrics, 0);
     assert.ok(items.length > 0, `empty checklist for ${w.id}`);

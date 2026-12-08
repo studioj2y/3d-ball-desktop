@@ -131,6 +131,7 @@ class DioramaApp {
     this.lastPostcardUrl = '';
     this.pendingWishRewardId = null;
     this._claimedModalWishId = null;
+    this.travelerModalPage = 'task';
     this.lastScanResult = null;
     this.activeTravelerWishId = null;
     this._lastBuildCell = null;
@@ -1453,6 +1454,25 @@ class DioramaApp {
     });
     document.getElementById('btn-traveler-close')?.addEventListener('click', () => {
       this.closeTravelerModal();
+    });
+    document.querySelectorAll('#trv-page-tabs .trv-page-tab').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!this.activeTravelerWishId || this._claimedModalWishId) return;
+        this.travelerModalPage = btn.dataset.trvPage || 'task';
+        this._renderTravelerModalContent(this.activeTravelerWishId);
+      });
+    });
+    document.getElementById('btn-traveler-prev')?.addEventListener('click', () => {
+      if (!this.activeTravelerWishId || this._claimedModalWishId) return;
+      if (this.travelerModalPage === 'task') this.travelerModalPage = 'guide';
+      else if (this.travelerModalPage === 'guide') this.travelerModalPage = 'greeting';
+      this._renderTravelerModalContent(this.activeTravelerWishId);
+    });
+    document.getElementById('btn-traveler-next')?.addEventListener('click', () => {
+      if (!this.activeTravelerWishId || this._claimedModalWishId) return;
+      if (this.travelerModalPage === 'greeting') this.travelerModalPage = 'guide';
+      else if (this.travelerModalPage === 'guide') this.travelerModalPage = 'task';
+      this._renderTravelerModalContent(this.activeTravelerWishId);
     });
     document.getElementById('btn-traveler-claim')?.addEventListener('click', () => {
       if (this.activeTravelerWishId) {
@@ -2827,6 +2847,10 @@ class DioramaApp {
     const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
     if (!wish) return;
     const isClaimedView = this._claimedModalWishId === wishId;
+    const page = ['greeting', 'guide', 'task'].includes(this.travelerModalPage)
+      ? this.travelerModalPage
+      : 'task';
+
     const avEl = document.getElementById('trv-avatar-img');
     if (avEl) {
       if (avEl.tagName === 'IMG') {
@@ -2842,23 +2866,35 @@ class DioramaApp {
     if (nameEl) nameEl.textContent = wish.traveler;
     const titleEl = document.getElementById('trv-title');
     if (titleEl) titleEl.textContent = wish.title;
+
     const greetEl = document.getElementById('trv-greeting');
-    if (greetEl) {
-      const greeting = wish.introGreeting || '';
-      greetEl.textContent = greeting;
-      greetEl.classList.toggle('hidden', !greeting || isClaimedView);
-    }
+    if (greetEl) greetEl.textContent = wish.introGreeting || '';
     const descEl = document.getElementById('trv-desc');
-    if (descEl) {
-      descEl.textContent = wish.desc;
-      descEl.classList.toggle('hidden', isClaimedView);
-    }
+    if (descEl) descEl.textContent = wish.desc || '';
+    const guideEl = document.getElementById('trv-guide');
+    if (guideEl) guideEl.textContent = wish.guideTip || wish.introGreeting || '';
+    const guideHintEl = document.getElementById('trv-guide-hint');
+    if (guideHintEl) guideHintEl.textContent = wish.hint || '';
     const rewEl = document.getElementById('trv-reward');
     if (rewEl) rewEl.textContent = wish.rewardText;
 
+    const tabsEl = document.getElementById('trv-page-tabs');
+    if (tabsEl) {
+      tabsEl.classList.toggle('hidden', isClaimedView);
+      tabsEl.querySelectorAll('.trv-page-tab').forEach(btn => {
+        const active = btn.dataset.trvPage === page;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+
+    document.getElementById('trv-page-greeting')?.classList.toggle('hidden', isClaimedView || page !== 'greeting');
+    document.getElementById('trv-page-guide')?.classList.toggle('hidden', isClaimedView || page !== 'guide');
+    document.getElementById('trv-page-task')?.classList.toggle('hidden', isClaimedView || page !== 'task');
+    document.getElementById('trv-reward-row')?.classList.toggle('hidden', !isClaimedView && page !== 'task');
+
     const ul = document.getElementById('trv-checklist');
     if (ul) {
-      ul.classList.toggle('hidden', isClaimedView);
       ul.innerHTML = '';
       wish.checklist.forEach((item, idx) => {
         const li = document.createElement('li');
@@ -2889,12 +2925,51 @@ class DioramaApp {
     }
 
     const canClaim = !isClaimedView && !wish.completed && Boolean(wish.ready);
+    const prevBtn = document.getElementById('btn-traveler-prev');
+    const nextBtn = document.getElementById('btn-traveler-next');
     const closeBtn = document.getElementById('btn-traveler-close');
-    document.getElementById('btn-traveler-claim')?.classList.toggle('hidden', !canClaim);
-    document.getElementById('btn-traveler-open-card')?.classList.toggle('hidden', !isClaimedView);
-    if (closeBtn) {
-      closeBtn.textContent = isClaimedView ? '稍后再看' : '好的，我去准备';
-      closeBtn.classList.toggle('hidden', canClaim);
+    const claimBtn = document.getElementById('btn-traveler-claim');
+    const openCardBtn = document.getElementById('btn-traveler-open-card');
+
+    if (isClaimedView) {
+      prevBtn?.classList.add('hidden');
+      nextBtn?.classList.add('hidden');
+      claimBtn?.classList.add('hidden');
+      openCardBtn?.classList.remove('hidden');
+      if (closeBtn) {
+        closeBtn.textContent = '稍后再看';
+        closeBtn.classList.remove('hidden');
+      }
+    } else if (page === 'greeting') {
+      prevBtn?.classList.add('hidden');
+      if (nextBtn) {
+        nextBtn.textContent = '下一步 →';
+        nextBtn.classList.remove('hidden');
+      }
+      claimBtn?.classList.add('hidden');
+      openCardBtn?.classList.add('hidden');
+      closeBtn?.classList.add('hidden');
+    } else if (page === 'guide') {
+      if (prevBtn) {
+        prevBtn.textContent = '← 打招呼';
+        prevBtn.classList.remove('hidden');
+      }
+      if (nextBtn) {
+        nextBtn.textContent = '查看任务 →';
+        nextBtn.classList.remove('hidden');
+      }
+      claimBtn?.classList.add('hidden');
+      openCardBtn?.classList.add('hidden');
+      closeBtn?.classList.add('hidden');
+    } else {
+      prevBtn?.classList.add('hidden');
+      nextBtn?.classList.add('hidden');
+      openCardBtn?.classList.add('hidden');
+      claimBtn?.classList.toggle('hidden', !canClaim);
+      if (closeBtn) {
+        closeBtn.textContent = '好的，我去准备';
+        closeBtn.classList.toggle('hidden', canClaim);
+      }
     }
   }
 
@@ -2904,6 +2979,8 @@ class DioramaApp {
     const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
     if (!wish) return;
 
+    const wasAlreadyHeard = this.state.heardWishes.has(wishId) || this.state.completedWishes.includes(wishId);
+    this.travelerModalPage = (!wasAlreadyHeard && !wish.ready) ? 'greeting' : 'task';
     this._claimedModalWishId = null;
     this.activeTravelerWishId = wishId;
     this.closeAllPopovers();
@@ -2922,7 +2999,7 @@ class DioramaApp {
     document.getElementById('modal-traveler')?.classList.remove('hidden');
     if (this.onboarding?.active && wishId === 'wish_loop_bridge' && this.onboarding.step === 'arrival') {
       this.onboarding.step = 'modal_open';
-      this._setOnboardingToast('💌 看看小凪的心愿，点「好的，我去准备」就开始铺铁轨吧');
+      this._setOnboardingToast('💌 先看看小凪的招呼与说明，翻到「任务」后点「好的，我去准备」就开始铺铁轨吧');
     }
   }
 

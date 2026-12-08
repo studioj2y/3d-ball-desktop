@@ -243,18 +243,36 @@
         </figure>
         <div class="traveler-dialogue-col">
           <div id="trv-title" class="traveler-modal-title"></div>
-          <p id="trv-greeting" class="traveler-greeting hidden"></p>
-          <p id="trv-desc" class="traveler-modal-desc"></p>
-          <ul id="trv-checklist" class="traveler-checklist"></ul>
+          <div id="trv-page-tabs" class="trv-page-tabs" role="tablist" aria-label="旅人对话分页">
+            <button type="button" class="trv-page-tab" data-trv-page="greeting" role="tab">👋 打招呼</button>
+            <button type="button" class="trv-page-tab" data-trv-page="guide" role="tab">💡 说明</button>
+            <button type="button" class="trv-page-tab" data-trv-page="task" role="tab">📋 任务</button>
+          </div>
+          <div id="trv-page-greeting" class="traveler-page-panel">
+            <p id="trv-greeting" class="traveler-greeting"></p>
+            <p id="trv-desc" class="traveler-modal-desc"></p>
+          </div>
+          <div id="trv-page-guide" class="traveler-page-panel hidden">
+            <div class="traveler-guide-card">
+              <div class="traveler-guide-label">🧭 玩法与建造说明</div>
+              <p id="trv-guide" class="traveler-guide-text"></p>
+            </div>
+            <div id="trv-guide-hint" class="traveler-guide-hint"></div>
+          </div>
+          <div id="trv-page-task" class="traveler-page-panel hidden">
+            <ul id="trv-checklist" class="traveler-checklist"></ul>
+          </div>
           <div id="trv-reflection" class="traveler-reflection hidden"></div>
-          <div class="traveler-reward-row">
+          <div id="trv-reward-row" class="traveler-reward-row">
             <span class="traveler-reward-label">🎁 达成心愿礼：</span>
             <span id="trv-reward" class="wish-reward"></span>
           </div>
           <div class="traveler-modal-actions">
-            <button id="btn-traveler-close" class="action-btn secondary">好的，我去准备</button>
-            <button id="btn-traveler-claim" class="action-btn pulse hidden">📮 交付心愿</button>
-            <button id="btn-traveler-open-card" class="action-btn pulse hidden">🖼️ 收下纪念明信片</button>
+            <button type="button" id="btn-traveler-prev" class="action-btn secondary hidden">← 上一步</button>
+            <button type="button" id="btn-traveler-next" class="action-btn hidden">下一步 →</button>
+            <button type="button" id="btn-traveler-close" class="action-btn secondary hidden">好的，我去准备</button>
+            <button type="button" id="btn-traveler-claim" class="action-btn pulse hidden">📮 交付心愿</button>
+            <button type="button" id="btn-traveler-open-card" class="action-btn pulse hidden">🖼️ 收下纪念明信片</button>
           </div>
         </div>
       </div>
