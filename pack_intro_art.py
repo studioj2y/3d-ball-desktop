@@ -20,7 +20,7 @@ ARTIFACT_DIR = Path(
 SCRATCH_SPLIT_CHECK = ARTIFACT_DIR / "scratch" / "split_check.png"
 
 SOURCE_MAPPING = {
-    "intro_hero_3d.jpg": "coastal_terrarium_key_art_1795173314857.jpg",
+    "intro_hero_3d.jpg": "shiooto_coastal_terrarium_hero_1796724402425.jpg",
     "intro_hero_ss.jpg": "coastal_terrarium_pixel_twilight_v2_1795176297759.jpg",
 }
 
