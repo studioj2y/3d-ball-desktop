@@ -1,0 +1,627 @@
+/**
+ * 淡水彩风格化海面 + 交互式高度场涟漪系统
+ * 借鉴 jeantimex/webgpu-water (MIT) 的乒乓高度场波动方程、法线重建与焦散压缩算法，
+ * 以 Three.js WebGL GLSL 落地并融合手绘绘本海水配色、拍岸白沫、菲涅尔天光与碎金波纹。
+ */
+
+import * as THREE from 'three';
+import {
+  WATER_SIM_SIZE,
+  SHORE_SDF_SIZE,
+  worldToWaterUV,
+  buildShoreDistanceField,
+} from './waterMath.js';
+
+const _WS_DROP_RADIUS = 0.028;
+const _WS_DROP_STRENGTH = 0.22;
+const _WS_MAX_DROPS_PER_FRAME = 6;
+const _WS_MAX_SUBSTEPS = 2;
+
+const _WS_QUAD_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+const _WS_SIM_HELPERS = /* glsl */ `
+  vec4 _wsDecode(vec4 raw, float biasMode) {
+    return mix(raw, raw * 2.0 - 1.0, biasMode);
+  }
+  vec4 _wsEncode(vec4 val, float biasMode) {
+    return mix(val, clamp(val * 0.5 + 0.5, 0.0, 1.0), biasMode);
+  }
+`;
+
+const _WS_CLEAR_FRAG = /* glsl */ `
+  precision highp float;
+  uniform float uBiasMode;
+  void main() {
+    float c = uBiasMode > 0.5 ? 0.5 : 0.0;
+    gl_FragColor = vec4(c, c, c, c);
+  }
+`;
+
+const _WS_DROP_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D tHeight;
+  uniform sampler2D tShore;
+  uniform vec2 uCenter;
+  uniform float uRadius;
+  uniform float uStrength;
+  uniform float uBiasMode;
+  varying vec2 vUv;
+
+  ${_WS_SIM_HELPERS}
+
+  void main() {
+    vec4 info = _wsDecode(texture2D(tHeight, vUv), uBiasMode);
+    float obstacle = texture2D(tShore, vUv).b;
+    float d = length(vUv - uCenter) / max(0.002, uRadius);
+    float drop = max(0.0, 1.0 - d);
+    drop = 0.5 - cos(drop * 3.14159265) * 0.5;
+    float mask = 1.0 - smoothstep(0.35, 0.65, obstacle);
+    info.r = clamp(info.r - drop * uStrength * mask, -0.55, 0.55);
+    gl_FragColor = _wsEncode(info, uBiasMode);
+  }
+`;
+
+const _WS_UPDATE_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D tHeight;
+  uniform sampler2D tShore;
+  uniform vec2 uDelta;
+  uniform float uBiasMode;
+  varying vec2 vUv;
+
+  ${_WS_SIM_HELPERS}
+
+  float _wsSampleH(vec2 uv, float hCenter) {
+    vec2 cuv = clamp(uv, vec2(0.0), vec2(1.0));
+    float h = _wsDecode(texture2D(tHeight, cuv), uBiasMode).r;
+    float obs = texture2D(tShore, cuv).b;
+    // 遇到岛屿堤岸或石碗边界按零斜率 Neumann 反射
+    return mix(h, hCenter, step(0.5, obs));
+  }
+
+  void main() {
+    vec4 info = _wsDecode(texture2D(tHeight, vUv), uBiasMode);
+    float obs = texture2D(tShore, vUv).b;
+    if (obs > 0.5) {
+      gl_FragColor = _wsEncode(vec4(0.0), uBiasMode);
+      return;
+    }
+
+    float hC = info.r;
+    float avg = (
+      _wsSampleH(vUv - vec2(uDelta.x, 0.0), hC) +
+      _wsSampleH(vUv + vec2(uDelta.x, 0.0), hC) +
+      _wsSampleH(vUv - vec2(0.0, uDelta.y), hC) +
+      _wsSampleH(vUv + vec2(0.0, uDelta.y), hC)
+    ) * 0.25;
+
+    float vel = info.g + (avg - hC) * 1.92;
+    vel *= 0.986;
+    float nextH = clamp(hC + vel, -0.55, 0.55);
+    vel = clamp(vel, -0.55, 0.55);
+
+    gl_FragColor = _wsEncode(vec4(nextH, vel, info.b, info.a), uBiasMode);
+  }
+`;
+
+const _WS_NORMAL_FRAG = /* glsl */ `
+  precision highp float;
+  uniform sampler2D tHeight;
+  uniform sampler2D tShore;
+  uniform vec2 uDelta;
+  uniform float uBiasMode;
+  varying vec2 vUv;
+
+  ${_WS_SIM_HELPERS}
+
+  void main() {
+    vec4 info = _wsDecode(texture2D(tHeight, vUv), uBiasMode);
+    float obs = texture2D(tShore, vUv).b;
+    if (obs > 0.5) {
+      gl_FragColor = _wsEncode(vec4(0.0), uBiasMode);
+      return;
+    }
+
+    float hL = _wsDecode(texture2D(tHeight, clamp(vUv - vec2(uDelta.x, 0.0), vec2(0.0), vec2(1.0))), uBiasMode).r;
+    float hR = _wsDecode(texture2D(tHeight, clamp(vUv + vec2(uDelta.x, 0.0), vec2(0.0), vec2(1.0))), uBiasMode).r;
+    float hD = _wsDecode(texture2D(tHeight, clamp(vUv - vec2(0.0, uDelta.y), vec2(0.0), vec2(1.0))), uBiasMode).r;
+    float hU = _wsDecode(texture2D(tHeight, clamp(vUv + vec2(0.0, uDelta.y), vec2(0.0), vec2(1.0))), uBiasMode).r;
+
+    float nx = clamp((hL - hR) * 3.8, -1.0, 1.0);
+    float nz = clamp((hD - hU) * 3.8, -1.0, 1.0);
+    gl_FragColor = _wsEncode(vec4(info.r, info.g, nx, nz), uBiasMode);
+  }
+`;
+
+const _WS_WATER_FRAG_HELPERS = /* glsl */ `
+  uniform float uWaterTime;
+  uniform float uWaterRadius;
+  uniform sampler2D tWaterHeight;
+  uniform sampler2D tShoreSdf;
+  uniform float uBiasMode;
+  uniform float uNightAmt;
+  uniform float uSunsetAmt;
+  uniform float uWeatherRain;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyMid;
+  uniform vec3 uSkyBot;
+
+  varying vec3 vWaterWorldPos;
+  varying vec2 vWaterUv;
+
+  float _wsHash(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.17);
+    return fract(p.x * p.y);
+  }
+
+  float _wsNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(_wsHash(i), _wsHash(i + vec2(1.0, 0.0)), f.x),
+      mix(_wsHash(i + vec2(0.0, 1.0)), _wsHash(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  float _wsCausticLayer(vec2 p, float t) {
+    vec2 a = vec2(p.x * 1.45 + t * 0.24, p.y * 1.35 - t * 0.19);
+    vec2 b = vec2(p.x * 1.15 - t * 0.17, p.y * 1.65 + t * 0.22);
+    float w1 = abs(sin(a.x + sin(a.y * 1.3)) + cos(b.y + cos(b.x * 1.2))) * 0.5;
+    return pow(clamp(1.0 - w1, 0.0, 1.0), 4.0);
+  }
+`;
+
+export class InteractiveWaterSystem {
+  constructor(renderer, radiusWater = 8.96) {
+    this.renderer = renderer;
+    this.radiusWater = radiusWater;
+    this.supported = Boolean(renderer);
+    this.biasMode = false;
+    this._stepInterval = 1 / 60;
+    this._simAccum = 0;
+    this._pendingDrops = [];
+    this._sunsetAmt = 0;
+    this._rainAmt = 0;
+
+    this._rtA = null;
+    this._rtB = null;
+    this._readRT = null;
+    this._writeRT = null;
+    this._shoreTex = null;
+    this._quadScene = null;
+    this._quadCam = null;
+    this._quadMesh = null;
+    this._quadGeo = null;
+    this._clearMat = null;
+    this._dropMat = null;
+    this._updateMat = null;
+    this._normalMat = null;
+    this._attachedMats = new Set();
+
+    const emptyTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1);
+    emptyTex.needsUpdate = true;
+    this._fallbackTex = emptyTex;
+
+    const initShore = new Uint8Array(SHORE_SDF_SIZE * SHORE_SDF_SIZE * 4);
+    for (let i = 0; i < initShore.length; i += 4) {
+      initShore[i] = 255;
+      initShore[i + 1] = 255;
+      initShore[i + 2] = 0;
+      initShore[i + 3] = 255;
+    }
+    this._shoreTex = new THREE.DataTexture(initShore, SHORE_SDF_SIZE, SHORE_SDF_SIZE, THREE.RGBAFormat, THREE.UnsignedByteType);
+    this._shoreTex.flipY = false;
+    this._shoreTex.minFilter = THREE.LinearFilter;
+    this._shoreTex.magFilter = THREE.LinearFilter;
+    this._shoreTex.wrapS = THREE.ClampToEdgeWrapping;
+    this._shoreTex.wrapT = THREE.ClampToEdgeWrapping;
+    this._shoreTex.needsUpdate = true;
+
+    this.uniforms = {
+      uWaterTime: { value: 0 },
+      uWaterRadius: { value: radiusWater },
+      tWaterHeight: { value: this._fallbackTex },
+      tShoreSdf: { value: this._shoreTex },
+      uBiasMode: { value: 0 },
+      uRippleAmp: { value: 0.24 },
+      uUseVertexTex: { value: 0 },
+      uSunDir: { value: new THREE.Vector3(-9.5, 14, 7.5).normalize() },
+      uSunColor: { value: new THREE.Color('#fff5dc') },
+      uSkyMid: { value: new THREE.Color('#a8e0ff') },
+      uSkyBot: { value: new THREE.Color('#fff6f0') },
+      uNightAmt: { value: 0 },
+      uSunsetAmt: { value: 0 },
+      uWeatherRain: { value: 0 },
+    };
+
+    if (renderer) {
+      this._initGpuSimulation(renderer);
+    }
+  }
+
+  _probeHalfFloatRT(renderer) {
+    const caps = renderer.capabilities;
+    const isWebGL2 = Boolean(caps?.isWebGL2);
+    const hasExt = Boolean(
+      renderer.extensions?.get?.('EXT_color_buffer_half_float') ||
+      renderer.extensions?.get?.('EXT_color_buffer_float') ||
+      renderer.extensions?.get?.('OES_texture_half_float')
+    );
+    if (!isWebGL2 && !hasExt) return false;
+
+    const testRT = new THREE.WebGLRenderTarget(16, 16, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.HalfFloatType,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+    let complete = false;
+    const prevTarget = renderer.getRenderTarget();
+    try {
+      renderer.setRenderTarget(testRT);
+      const gl = renderer.getContext();
+      complete = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    } catch {
+      complete = false;
+    } finally {
+      renderer.setRenderTarget(prevTarget);
+      testRT.dispose();
+    }
+    return complete;
+  }
+
+  _initGpuSimulation(renderer) {
+    const canHalfFloat = this._probeHalfFloatRT(renderer);
+    const texType = canHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    this.biasMode = !canHalfFloat;
+    this.uniforms.uBiasMode.value = this.biasMode ? 1.0 : 0.0;
+
+    // 顶点着色器读取浮雕高度需显卡支持顶点纹理采样
+    const gl = renderer.getContext();
+    const maxVtxTex = gl ? gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) : 0;
+    this.uniforms.uUseVertexTex.value = maxVtxTex > 0 ? 1.0 : 0.0;
+
+    const rtOpts = {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      wrapS: THREE.ClampToEdgeWrapping,
+      wrapT: THREE.ClampToEdgeWrapping,
+      format: THREE.RGBAFormat,
+      type: texType,
+      depthBuffer: false,
+      stencilBuffer: false,
+    };
+    this._rtA = new THREE.WebGLRenderTarget(WATER_SIM_SIZE, WATER_SIM_SIZE, rtOpts);
+    this._rtB = new THREE.WebGLRenderTarget(WATER_SIM_SIZE, WATER_SIM_SIZE, rtOpts);
+    this._readRT = this._rtA;
+    this._writeRT = this._rtB;
+    this.uniforms.tWaterHeight.value = this._readRT.texture;
+
+    this._quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this._quadScene = new THREE.Scene();
+    this._quadGeo = new THREE.PlaneGeometry(2, 2);
+
+    const delta = new THREE.Vector2(1 / WATER_SIM_SIZE, 1 / WATER_SIM_SIZE);
+    this._clearMat = new THREE.ShaderMaterial({
+      uniforms: { uBiasMode: { value: this.uniforms.uBiasMode.value } },
+      vertexShader: _WS_QUAD_VERT,
+      fragmentShader: _WS_CLEAR_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this._dropMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tHeight: { value: null },
+        tShore: { value: this._shoreTex },
+        uCenter: { value: new THREE.Vector2(0.5, 0.5) },
+        uRadius: { value: _WS_DROP_RADIUS },
+        uStrength: { value: _WS_DROP_STRENGTH },
+        uBiasMode: { value: this.uniforms.uBiasMode.value },
+      },
+      vertexShader: _WS_QUAD_VERT,
+      fragmentShader: _WS_DROP_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this._updateMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tHeight: { value: null },
+        tShore: { value: this._shoreTex },
+        uDelta: { value: delta },
+        uBiasMode: { value: this.uniforms.uBiasMode.value },
+      },
+      vertexShader: _WS_QUAD_VERT,
+      fragmentShader: _WS_UPDATE_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this._normalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        tHeight: { value: null },
+        tShore: { value: this._shoreTex },
+        uDelta: { value: delta },
+        uBiasMode: { value: this.uniforms.uBiasMode.value },
+      },
+      vertexShader: _WS_QUAD_VERT,
+      fragmentShader: _WS_NORMAL_FRAG,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+
+    this._quadMesh = new THREE.Mesh(this._quadGeo, this._clearMat);
+    this._quadMesh.frustumCulled = false;
+    this._quadScene.add(this._quadMesh);
+
+    this._runOffscreen(() => {
+      this._renderPass(this._clearMat, this._rtA);
+      this._renderPass(this._clearMat, this._rtB);
+    });
+  }
+
+  _runOffscreen(fn) {
+    const r = this.renderer;
+    if (!r) return;
+    const prevTarget = r.getRenderTarget();
+    const prevAutoClear = r.autoClear;
+    const prevShadowEnabled = r.shadowMap.enabled;
+    const prevShadowAuto = r.shadowMap.autoUpdate;
+    const prevShadowNeeds = r.shadowMap.needsUpdate;
+    try {
+      r.shadowMap.enabled = false;
+      r.shadowMap.autoUpdate = false;
+      r.autoClear = false;
+      fn();
+    } finally {
+      r.setRenderTarget(prevTarget);
+      r.autoClear = prevAutoClear;
+      r.shadowMap.enabled = prevShadowEnabled;
+      r.shadowMap.autoUpdate = prevShadowAuto;
+      r.shadowMap.needsUpdate = prevShadowNeeds;
+    }
+  }
+
+  _renderPass(mat, target) {
+    this._quadMesh.material = mat;
+    this.renderer.setRenderTarget(target);
+    this.renderer.render(this._quadScene, this._quadCam);
+  }
+
+  _swapBuffers() {
+    const tmp = this._readRT;
+    this._readRT = this._writeRT;
+    this._writeRT = tmp;
+  }
+
+  attachToMaterial(waterMat) {
+    if (!waterMat || this._attachedMats.has(waterMat)) return;
+    this._attachedMats.add(waterMat);
+    waterMat.transparent = true;
+    waterMat.depthWrite = false;
+    waterMat.roughness = 0.14;
+    waterMat.metalness = 0.08;
+    waterMat.customProgramCacheKey = () => 'shiooto-interactive-water-v1';
+
+    const uniforms = this.uniforms;
+    waterMat.onBeforeCompile = shader => {
+      Object.assign(shader.uniforms, uniforms);
+
+      shader.vertexShader =
+        `uniform float uWaterTime;\nuniform float uWaterRadius;\nuniform sampler2D tWaterHeight;\nuniform float uBiasMode;\nuniform float uRippleAmp;\nuniform float uUseVertexTex;\nvarying vec3 vWaterWorldPos;\nvarying vec2 vWaterUv;\n` +
+        shader.vertexShader;
+
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <beginnormal_vertex>',
+        `float _wArgX = position.x * 1.05 + uWaterTime * 1.55;
+        float _wArgZ = position.z * 1.22 + uWaterTime * 1.25;
+        vec3 objectNormal = normalize(vec3(-0.015 * cos(_wArgX), 1.0, 0.014 * sin(_wArgZ)));`
+      );
+
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `vec3 transformed = vec3(position);
+        vWaterUv = clamp(position.xz / (2.0 * uWaterRadius) + 0.5, 0.0, 1.0);
+        float _wsVertexH = 0.0;
+        if (uUseVertexTex > 0.5) {
+          float _wsRawH = texture2D(tWaterHeight, vWaterUv).r;
+          _wsVertexH = mix(_wsRawH, _wsRawH * 2.0 - 1.0, uBiasMode);
+        }
+        transformed.y += sin(_wArgX) * 0.013 + cos(_wArgZ) * 0.010 + _wsVertexH * uRippleAmp;
+        vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+      );
+
+      shader.fragmentShader = _WS_WATER_FRAG_HELPERS + '\n' + shader.fragmentShader;
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+        vec4 _wsShore = texture2D(tShoreSdf, vWaterUv);
+        vec4 _wsSimRaw = texture2D(tWaterHeight, vWaterUv);
+        vec4 _wsSim = mix(_wsSimRaw, _wsSimRaw * 2.0 - 1.0, uBiasMode);
+        float _wsH = _wsSim.r;
+        float _wsNx = _wsSim.b;
+        float _wsNz = _wsSim.a;
+
+        // 结合高度场梯度、轻柔慢波与微观手绘水纹构建世界法线
+        float _wsSwellX = -0.022 * cos(vWaterWorldPos.x * 1.05 + uWaterTime * 1.55)
+                        + 0.016 * cos((vWaterWorldPos.x + vWaterWorldPos.z) * 2.6 - uWaterTime * 1.45);
+        float _wsSwellZ = 0.020 * sin(vWaterWorldPos.z * 1.22 + uWaterTime * 1.25)
+                        + 0.016 * sin((vWaterWorldPos.z - vWaterWorldPos.x) * 2.4 + uWaterTime * 1.15);
+        float _wsNScale = mix(0.28, 0.36, uNightAmt);
+        vec3 _wsWorldN = normalize(vec3(_wsNx * _wsNScale + _wsSwellX, 1.0, _wsNz * _wsNScale + _wsSwellZ));
+
+        // 1. 淡水彩海底深浅晕染
+        float _wsDepth = _wsShore.a;
+        float _wsWash = (_wsNoise(vWaterWorldPos.xz * 0.65 + vec2(uWaterTime * 0.06, -uWaterTime * 0.04)) - 0.5) * 0.10;
+        float _wsBlend = clamp(_wsDepth + _wsWash * smoothstep(0.08, 0.45, _wsShore.r), 0.0, 1.0);
+        vec3 _wsColShallow = vec3(0.56, 0.94, 0.92);
+        vec3 _wsColMid = vec3(0.27, 0.73, 0.87);
+        vec3 _wsColDeep = vec3(0.14, 0.47, 0.69);
+        vec3 _wsWaterBase = _wsBlend < 0.48
+          ? mix(_wsColShallow, _wsColMid, _wsBlend / 0.48)
+          : mix(_wsColMid, _wsColDeep, (_wsBlend - 0.48) / 0.52);
+        diffuseColor.rgb *= mix(vec3(1.0), _wsWaterBase * 1.22, 0.62);
+
+        // 2. 浅滩折射柔焦散 (移植水波法线偏移折射压缩思想)
+        vec2 _wsCausticUv = vWaterWorldPos.xz * 0.85 + _wsWorldN.xz * 0.55;
+        float _wsC1 = _wsCausticLayer(_wsCausticUv, uWaterTime);
+        float _wsC2 = _wsCausticLayer(_wsCausticUv * 1.38 + vec2(2.7, -1.9), uWaterTime * 0.82);
+        float _wsCaustic = clamp((_wsC1 + _wsC2) * 0.58, 0.0, 1.0);
+        float _wsShallowMask = (1.0 - smoothstep(0.12, 0.78, _wsShore.r)) * smoothstep(0.02, 0.08, _wsShore.r);
+        float _wsWeatherFade = mix(1.0, 0.35, clamp(uWeatherRain, 0.0, 1.0));
+        vec3 _wsCausticTint = mix(vec3(0.95, 1.0, 0.96), vec3(1.0, 0.83, 0.65), uSunsetAmt);
+        _wsCausticTint = mix(_wsCausticTint, vec3(0.62, 0.80, 1.0), uNightAmt);
+        diffuseColor.rgb += _wsCausticTint * _wsCaustic * _wsShallowMask * mix(0.24, 0.12, uNightAmt) * _wsWeatherFade;
+
+        // 3. 海岸呼吸白沫 & 外圈石碗浅浪线
+        float _wsWobble = (_wsNoise(vWaterWorldPos.xz * 2.1 + uWaterTime * 0.28) - 0.5) * 0.055;
+        float _wsShoreDist = _wsShore.r + _wsWobble;
+        float _wsWaveScroll = fract(_wsShoreDist * 4.4 - uWaterTime * 0.38);
+        float _wsSurfBand = smoothstep(0.06, 0.14, _wsWaveScroll) * (1.0 - smoothstep(0.20, 0.34, _wsWaveScroll));
+        float _wsCoastGlow = 1.0 - smoothstep(0.01, 0.25, _wsShoreDist);
+        float _wsRimFoam = (1.0 - smoothstep(0.02, 0.11, _wsShore.g + _wsWobble * 0.5)) * 0.55;
+        float _wsFoam = clamp(_wsCoastGlow * (0.45 + 0.55 * _wsSurfBand) + _wsRimFoam, 0.0, 0.85);
+        vec3 _wsFoamCol = mix(vec3(0.96, 0.99, 1.0), vec3(1.0, 0.90, 0.82), uSunsetAmt * 0.75);
+        _wsFoamCol = mix(_wsFoamCol, vec3(0.76, 0.86, 0.98), uNightAmt * 0.8);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _wsFoamCol, _wsFoam * 0.78);
+        diffuseColor.a = clamp(mix(0.68, 0.90, smoothstep(0.0, 0.55, _wsDepth)) + _wsFoam * 0.20, 0.68, 0.96);`
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        normal = normalize(mat3(viewMatrix) * _wsWorldN);`
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <emissivemap_fragment>',
+        `#include <emissivemap_fragment>
+        vec3 _wsViewDir = normalize(cameraPosition - vWaterWorldPos);
+        float _wsNdotV = max(dot(_wsWorldN, _wsViewDir), 0.0);
+        float _wsFresnel = 0.04 + 0.96 * pow(1.0 - _wsNdotV, 4.0);
+        vec3 _wsSkyRefl = mix(uSkyBot, uSkyMid, 0.42);
+        totalEmissiveRadiance += _wsSkyRefl * _wsFresnel * mix(0.28, 0.42, clamp(uSunsetAmt + uNightAmt * 0.5, 0.0, 1.0));
+
+        vec3 _wsL = normalize(uSunDir);
+        vec3 _wsHVec = normalize(_wsL + _wsViewDir);
+        float _wsSpecCore = pow(max(dot(_wsWorldN, _wsHVec), 0.0), mix(96.0, 56.0, uSunsetAmt));
+        float _wsGlintMask = step(0.42, _wsNoise(vWaterWorldPos.xz * 4.5 + _wsWorldN.xz * 3.0 + uWaterTime * 1.4));
+        float _wsGlint = pow(max(dot(_wsWorldN, _wsHVec), 0.0), 28.0) * _wsGlintMask;
+        float _wsSpecStrength = mix(0.45, 0.85, uSunsetAmt) + uNightAmt * 0.30;
+        vec3 _wsSpecTint = mix(uSunColor, vec3(1.0, 0.76, 0.46), uSunsetAmt * 0.55);
+        totalEmissiveRadiance += _wsSpecTint * (_wsSpecCore * 0.58 + _wsGlint * 0.34) * _wsSpecStrength * _wsWeatherFade;
+
+        // 交互涟漪波峰微光
+        float _wsCrest = smoothstep(0.015, 0.11, abs(_wsH));
+        totalEmissiveRadiance += mix(vec3(0.45, 0.82, 0.92), vec3(0.75, 0.85, 1.0), uNightAmt) * _wsCrest * 0.14;`
+      );
+    };
+    waterMat.needsUpdate = true;
+  }
+
+  updateShoreMap(state) {
+    if (!state || !this._shoreTex) return;
+    const nextData = buildShoreDistanceField(state, SHORE_SDF_SIZE, this.radiusWater);
+    this._shoreTex.image.data.set(nextData);
+    this._shoreTex.needsUpdate = true;
+  }
+
+  addDropWorld(wx, wz, radius = _WS_DROP_RADIUS, strength = _WS_DROP_STRENGTH) {
+    if (!this.supported || !this._rtA) return;
+    const { u, v } = worldToWaterUV(wx, wz, this.radiusWater);
+    if (u <= 0.02 || u >= 0.98 || v <= 0.02 || v >= 0.98) return;
+    if (this._pendingDrops.length >= 10) this._pendingDrops.shift();
+    this._pendingDrops.push({ u, v, radius, strength });
+  }
+
+  setQualityTier(tier) {
+    this._stepInterval = tier <= 1 ? 1 / 30 : 1 / 60;
+  }
+
+  step(dt, time, env = {}) {
+    const u = this.uniforms;
+    u.uWaterTime.value = time;
+    if (env.sunPos) u.uSunDir.value.copy(env.sunPos).normalize();
+    if (env.sunColor) u.uSunColor.value.copy(env.sunColor);
+    if (env.skyMid) u.uSkyMid.value.copy(env.skyMid);
+    if (env.skyBot) u.uSkyBot.value.copy(env.skyBot);
+    if (Number.isFinite(env.nightAmt)) u.uNightAmt.value = env.nightAmt;
+
+    const lerpRate = Math.min(1, Math.max(0.01, dt * 3.5));
+    const targetSunset = env.isSunset ? 1.0 : 0.0;
+    const targetRain = env.isRain ? 1.0 : 0.0;
+    this._sunsetAmt += (targetSunset - this._sunsetAmt) * lerpRate;
+    this._rainAmt += (targetRain - this._rainAmt) * lerpRate;
+    u.uSunsetAmt.value = this._sunsetAmt;
+    u.uWeatherRain.value = this._rainAmt;
+
+    if (!this.supported || !this._rtA || env.lowPower) return;
+
+    this._simAccum = Math.min(this._simAccum + dt, this._stepInterval * _WS_MAX_SUBSTEPS);
+    const subSteps = Math.floor(this._simAccum / this._stepInterval);
+    if (subSteps <= 0 && this._pendingDrops.length === 0) return;
+
+    this._runOffscreen(() => {
+      let dropCount = 0;
+      while (this._pendingDrops.length > 0 && dropCount < _WS_MAX_DROPS_PER_FRAME) {
+        const drop = this._pendingDrops.shift();
+        this._dropMat.uniforms.tHeight.value = this._readRT.texture;
+        this._dropMat.uniforms.uCenter.value.set(drop.u, drop.v);
+        this._dropMat.uniforms.uRadius.value = drop.radius;
+        this._dropMat.uniforms.uStrength.value = drop.strength;
+        this._renderPass(this._dropMat, this._writeRT);
+        this._swapBuffers();
+        dropCount++;
+      }
+
+      const stepsToRun = Math.min(_WS_MAX_SUBSTEPS, subSteps);
+      if (stepsToRun > 0) {
+        this._simAccum -= stepsToRun * this._stepInterval;
+        for (let i = 0; i < stepsToRun; i++) {
+          this._updateMat.uniforms.tHeight.value = this._readRT.texture;
+          this._renderPass(this._updateMat, this._writeRT);
+          this._swapBuffers();
+        }
+        this._normalMat.uniforms.tHeight.value = this._readRT.texture;
+        this._renderPass(this._normalMat, this._writeRT);
+        this._swapBuffers();
+      } else if (dropCount > 0) {
+        this._normalMat.uniforms.tHeight.value = this._readRT.texture;
+        this._renderPass(this._normalMat, this._writeRT);
+        this._swapBuffers();
+      }
+    });
+
+    u.tWaterHeight.value = this._readRT.texture;
+  }
+
+  dispose() {
+    this._rtA?.dispose?.();
+    this._rtB?.dispose?.();
+    this._shoreTex?.dispose?.();
+    this._fallbackTex?.dispose?.();
+    this._quadGeo?.dispose?.();
+    this._clearMat?.dispose?.();
+    this._dropMat?.dispose?.();
+    this._updateMat?.dispose?.();
+    this._normalMat?.dispose?.();
+    this._attachedMats.clear();
+    this._rtA = null;
+    this._rtB = null;
+  }
+}

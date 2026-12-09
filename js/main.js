@@ -40,6 +40,7 @@ import {
 } from './meshBuilder.js';
 import { TrainAndLifeSystem } from './trainSystem.js';
 import { AtmosphereSystem } from './atmosphere.js';
+import { InteractiveWaterSystem } from './waterSystem.js';
 import { InkPostPipeline } from './inkRenderer.js';
 import { MOTION_EASE, AdaptiveQualityGovernor } from './motionAndQuality.js';
 import {
@@ -235,6 +236,14 @@ class DioramaApp {
 
     this.assets = new SceneAssets();
     this.baseRig = createDioramaBase(this.scene, this.assets);
+    this.waterSys = new InteractiveWaterSystem(this.renderer, this.baseRig.radiusWater);
+    this.waterSys.attachToMaterial(this.baseRig.waterMat);
+    this._lastWaterTrailMs = 0;
+    this._lastWaterTrailPos = { x: 999, z: 999 };
+    this._rainRippleAccum = 0;
+    this._boatRippleAccum = 0;
+    this._fallRippleAccum = 0;
+    this._trainWakeTimers = new Map();
     this.atmosphere = new AtmosphereSystem(this.scene, this.assets, this.baseRig.waterMat);
     this.atmosphere.initEnvironment(this.renderer);
     this.worldRoot = new THREE.Group();
@@ -329,6 +338,7 @@ class DioramaApp {
     );
     const el = document.getElementById('quality-status-readout');
     if (el) el.textContent = `画质：自适应 · ${profile.label}`;
+    this.waterSys?.setQualityTier(profile.tier);
   }
 
   bootWorld() {
@@ -654,6 +664,7 @@ class DioramaApp {
     }
     this.recollectDynamicRefs();
     this.refreshStaticWorldBatch();
+    this.waterSys?.updateShoreMap(this.state);
     this.requestShadowRefresh();
     this.travelerSys?.relocateIfBlocked(this.state);
   }
@@ -693,6 +704,7 @@ class DioramaApp {
     }
     // 局部刷新时重新统计动态引用列表（确保道口/灯塔/温泉引用无残留或缺失）
     this.recollectDynamicRefs();
+    this.waterSys?.updateShoreMap(this.state);
     this.requestShadowRefresh();
     this.travelerSys?.relocateIfBlocked(this.state);
     if (!deferBatch) {
@@ -1972,7 +1984,39 @@ class DioramaApp {
     }
   }
 
+  _tryEmitWaterTrail(e) {
+    if (!this.waterSys || !this.baseRig?.hitPlane) return;
+    const nowMs = performance.now();
+    if (nowMs - this._lastWaterTrailMs < 70) return;
+    this.updatePointerNDC(e);
+    this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+    const hits = this.raycaster.intersectObject(this.baseRig.hitPlane, false);
+    if (hits.length === 0) return;
+    const p = hits[0].point;
+    const { gx, gz } = worldToGrid(p.x, p.z);
+    if (!isInsideBottle(gx, gz)) return;
+    const tile = this.state.getTile(gx, gz);
+    if (!tile || tile.level !== 0) return;
+    const dx = p.x - this._lastWaterTrailPos.x;
+    const dz = p.z - this._lastWaterTrailPos.z;
+    if (dx * dx + dz * dz < 0.08) return;
+    this._lastWaterTrailMs = nowMs;
+    this._lastWaterTrailPos.x = p.x;
+    this._lastWaterTrailPos.z = p.z;
+    this.waterSys.addDropWorld(p.x, p.z, 0.020, 0.075);
+  }
+
   onPointerMove(e) {
+    if (
+      this.isInteractEffective() &&
+      !this.spaceInteractHeld &&
+      !this.followCam &&
+      !this._seaOrbitActive &&
+      (e.buttons & 1) === 0 &&
+      (e.buttons & 2) === 0
+    ) {
+      this._tryEmitWaterTrail(e);
+    }
     if (this.followCam || this.isInteractEffective() || this._seaOrbitActive) {
       this._pendingHoverEvent = null;
       this._hideHoverUi();
@@ -2010,10 +2054,21 @@ class DioramaApp {
       return;
     }
 
-    // 互动模式下（含按住空格键时）左键短按触发彩蛋互动
+    // 互动模式下（含按住空格键时）左键短按触发彩蛋互动或海面涟漪
     if (this.isInteractEffective() && this.pointerDownBtn === 0 && moved < 5) {
       const inter = this.raycastInteractable(e);
-      if (inter) this.handleToyInteraction(inter.userData, inter.point);
+      if (inter) {
+        this.handleToyInteraction(inter.userData, inter.point);
+      } else {
+        const hit = this.raycastGrid(e);
+        if (hit && isInsideBottle(hit.gx, hit.gz)) {
+          const waterTile = this.state.getTile(hit.gx, hit.gz);
+          if (waterTile && waterTile.level === 0) {
+            this.waterSys?.addDropWorld(hit.point.x, hit.point.z, 0.034, 0.28);
+            this.audio.playWaterDrop(1.0);
+          }
+        }
+      }
       return;
     }
 
@@ -2119,6 +2174,7 @@ class DioramaApp {
     if (!isInsideBottle(gx, gz)) return;
     const tile = this.state.getTile(gx, gz);
     if (!tile) return;
+    const prevLevel = tile.level;
 
     const prevCell = this.lastPaintCell;
     const isSameCell = prevCell && prevCell.gx === gx && prevCell.gz === gz;
@@ -2277,6 +2333,9 @@ class DioramaApp {
       const { wx, wz } = gridToWorld(gx, gz);
       const topY = tile.level === 0 ? WATER_Y : tile.level * LEVEL_H;
       this.atmosphere.burstDust(wx, topY, wz);
+      if (prevLevel === 0 || tile.level === 0) {
+        this.waterSys?.addDropWorld(wx, wz, 0.036, 0.22);
+      }
       this.audio.playBuildPop(soundKind);
       this.rebuildAffectedRegion(touched, animCells);
       this.trainSys.revalidateAllTrains(this.state);
@@ -3771,7 +3830,9 @@ class DioramaApp {
       }
     }
 
-    this.baseRig.updateWater(this.elapsedTime);
+    if (!this.waterSys) {
+      this.baseRig.updateWater(this.elapsedTime);
+    }
     this.atmosphere.update(dt, this.elapsedTime);
     this.baseRig.updateBottleAmbient(this.elapsedTime, dt, this.atmosphere.currentNightAmt);
     this.updatePopAnimations(dt);
@@ -3855,7 +3916,76 @@ class DioramaApp {
       this.renderer.shadowMap.needsUpdate = true;
     }
 
+    if (this.waterSys) {
+      this._emitAmbientWaterRipples(dt);
+      this.waterSys.step(dt, this.elapsedTime, {
+        sunPos: this.atmosphere.dirLight.position,
+        sunColor: this.atmosphere.dirLight.color,
+        skyMid: this.atmosphere.skyMat.uniforms.uMidColor.value,
+        skyBot: this.atmosphere.skyMat.uniforms.uBotColor.value,
+        nightAmt: this.atmosphere.currentNightAmt,
+        isSunset: this.atmosphere.timeMode === 'sunset',
+        isRain: this.atmosphere.weatherMode === 'rain',
+        lowPower: this.powerLimiter.isLowPower(nowMs),
+      });
+    }
+
     this.renderSceneFrame();
+  }
+
+  _emitAmbientWaterRipples(dt) {
+    if (!this.waterSys) return;
+    const wMode = this.atmosphere?.weatherMode || 'clear';
+    if (wMode === 'rain' || wMode === 'sakura') {
+      const rate = wMode === 'rain' ? 7.5 : 1.15;
+      this._rainRippleAccum += dt * rate;
+      let count = Math.min(3, Math.floor(this._rainRippleAccum));
+      this._rainRippleAccum -= count;
+      const maxR = (this.baseRig?.radiusWater || 8.96) - 0.5;
+      while (count > 0) {
+        count--;
+        const a = Math.random() * Math.PI * 2;
+        const rad = Math.sqrt(Math.random()) * maxR;
+        const rx = Math.cos(a) * rad;
+        const rz = Math.sin(a) * rad;
+        const { gx, gz } = worldToGrid(rx, rz);
+        const t = this.state.getTile(gx, gz);
+        if (t && t.level === 0) {
+          const dropR = wMode === 'rain' ? 0.016 + Math.random() * 0.008 : 0.018;
+          const dropS = wMode === 'rain' ? 0.08 + Math.random() * 0.06 : 0.045;
+          this.waterSys.addDropWorld(rx, rz, dropR, dropS);
+        }
+      }
+    }
+
+    // 电车驶过跨海栈桥时的轻柔尾波
+    for (const tr of this.trainSys.trains) {
+      if (!tr.active || tr.phase !== 'inside') continue;
+      const t = this.state.getTile(tr.gx, tr.gz);
+      if (!t || t.level !== 0) continue;
+      const lastT = this._trainWakeTimers.get(tr.id) || 0;
+      if (this.elapsedTime - lastT >= 0.18) {
+        this._trainWakeTimers.set(tr.id, this.elapsedTime);
+        this.waterSys.addDropWorld(tr.headPos.x, tr.headPos.z, 0.022, 0.065);
+      }
+    }
+
+    // 小木船轻摇涟漪 & 南侧云瀑落水波纹
+    this._boatRippleAccum += dt;
+    if (this._boatRippleAccum >= 1.1 && this.trainSys.boats.length > 0) {
+      this._boatRippleAccum = 0;
+      const pickIdx = Math.floor(this.elapsedTime) % this.trainSys.boats.length;
+      const b = this.trainSys.boats[pickIdx];
+      if (b?.mesh) {
+        this.waterSys.addDropWorld(b.mesh.position.x, b.mesh.position.z, 0.024, 0.055);
+      }
+    }
+    this._fallRippleAccum += dt;
+    if (this._fallRippleAccum >= 0.36) {
+      this._fallRippleAccum = 0;
+      const fallZ = (this.baseRig?.radiusWater || 8.96) - 0.35;
+      this.waterSys.addDropWorld((Math.random() - 0.5) * 0.4, fallZ, 0.022, 0.07);
+    }
   }
 }
 

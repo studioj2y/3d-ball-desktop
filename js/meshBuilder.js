@@ -873,9 +873,9 @@ export function createDioramaBase(scene, assets) {
   hitPlane.name = 'gridHitPlane';
   baseGroup.add(hitPlane);
 
-  // 极坐标圆盘水体几何体，通过 GPU 顶点着色器驱动平滑波浪（零 JS 逐帧缓冲更新）
-  const rings = 12;
-  const sectors = 36;
+  // 极坐标圆盘水体几何体，提升密格密度以承载交互式水波高度场与着色器涟漪
+  const rings = 32;
+  const sectors = 72;
   const vertCount = 1 + rings * sectors;
   const wPositions = new Float32Array(vertCount * 3);
   const wColors = new Float32Array(vertCount * 3);
@@ -944,6 +944,7 @@ export function createDioramaBase(scene, assets) {
     metalness: 0.14,
     transparent: true,
     opacity: 0.86,
+    depthWrite: false,
   });
   waterMat.onBeforeCompile = shader => {
     shader.uniforms.uWaterTime = waterUniforms.uWaterTime;
@@ -1165,6 +1166,7 @@ export function createDioramaBase(scene, assets) {
     hitPlane,
     waterMesh,
     waterMat,
+    radiusWater,
     updateWater(time) {
       waterUniforms.uWaterTime.value = time;
     },

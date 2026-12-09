@@ -468,6 +468,37 @@ export class AudioEngine {
   }
 
   /**
+   * 轻柔水滴落水清脆音效（节流 >= 90ms，防止连续涟漪叠加刺耳）
+   */
+  playWaterDrop(intensity = 1) {
+    this.unlock();
+    if (!this.ctx || !this.settings.sfxEnabled) return;
+    const nowMs = performance.now();
+    if (this._lastWaterDropMs && nowMs - this._lastWaterDropMs < 90) return;
+    this._lastWaterDropMs = nowMs;
+
+    const now = this.ctx.currentTime;
+    const lvl = Math.max(0.3, Math.min(1.2, Number(intensity) || 1));
+    const startFreq = 350 + Math.random() * 60;
+    const endFreq = 680 + Math.random() * 90;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(startFreq, now);
+    osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.085);
+
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.09 * lvl, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
+
+    osc.connect(g);
+    g.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.12);
+  }
+
+  /**
    * 吸管取样清脆两连音提示
    */
   playPickSample() {
