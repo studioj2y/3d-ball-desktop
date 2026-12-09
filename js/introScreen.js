@@ -113,7 +113,7 @@ function _introEnsureDom() {
       </div>
 
       <section id="intro-panel" class="intro-panel" role="dialog" aria-label="潮音电车箱开场">
-        <div class="intro-eyebrow">🫧 玻璃瓶里的海滨铁道微缩箱庭 · SHIO-OTO DIORAMA</div>
+        <div class="intro-eyebrow">🫧 SHIO-OTO DIORAMA · 海滨微缩箱庭</div>
 
         <div class="intro-title-row">
           <h1 class="intro-title">潮音电车箱</h1>
@@ -132,42 +132,42 @@ function _introEnsureDom() {
         </div>
 
         <p class="intro-tagline">${dual
-          ? '在吉卜力水彩绘本与 16-bit 像素切片之间，搭一座听得见海浪与电车叮当声的桌面小岛。'
-          : '在浮空玻璃瓶的碧海山丘间，搭一座听得见海浪与电车叮当声的 3D 微缩小岛。'}</p>
+          ? '在手绘水彩与像素切片之间，搭一座听得见海浪与电车声的桌面小岛。'
+          : '在浮空玻璃瓶里，搭一座听得见海浪与电车叮当声的海滨小岛。'}</p>
 
         <div class="intro-features">
           <div class="intro-feat-card">
             <span class="feat-ico">🫧</span>
             <div>
               <strong>浮空玻璃瓶海岛</strong>
-              <span>山海栈桥、穿山隧道与温泉神社自由拼接</span>
+              <span>海上栈桥、山体隧道与山顶建筑自由叠建</span>
             </div>
           </div>
           <div class="intro-feat-card">
             <span class="feat-ico">${dual ? '✨' : '🚃'}</span>
             <div>
-              <strong>${dual ? '双画风无感穿梭' : '车头与隧道第一视角'}</strong>
-              <span>${dual ? '3D 绘本 ↔ 像素切片同档实时切换不断档' : '随复古电车穿山越海，自由低空漫游岛内风景'}</span>
+              <strong>${dual ? '双画风实时切换' : '跟车与低空漫游'}</strong>
+              <span>${dual ? '3D 绘本与像素切片同档互通' : '随电车穿山越海，低空漫游小镇街角'}</span>
             </div>
           </div>
           <div class="intro-feat-card">
             <span class="feat-ico">📮</span>
             <div>
-              <strong>${dual ? '九位旅人双画风明信片' : '九位旅人绘本明信片'}</strong>
-              <span>${dual ? '达成心愿同步收藏水彩与像素手账' : '达成心愿收藏专属水彩手账与邮戳留影'}</span>
+              <strong>九位旅人明信片</strong>
+              <span>实现心愿，收藏水彩手账与纪念邮戳</span>
             </div>
           </div>
           <div class="intro-feat-card">
             <span id="intro-feat-compact-ico" class="feat-ico">🫧</span>
             <div>
-              <strong id="intro-feat-compact-title">沉浸赏景 · 自动四季</strong>
-              <span id="intro-feat-compact-desc">一键收纳工具栏沉浸听海，按住空格安心赏景</span>
+              <strong id="intro-feat-compact-title">沉浸赏景 · 四季流转</strong>
+              <span id="intro-feat-compact-desc">一键收纳界面，静听海浪与昼夜轻音</span>
             </div>
           </div>
         </div>
 
         <div class="intro-style-section ${dual ? '' : 'hidden'}">
-          <div class="intro-sec-label">选择启程画风 <span class="intro-sec-sub">进入后可随时无缝切换</span></div>
+          <div class="intro-sec-label">选择启程画风 <span class="intro-sec-sub">进入后可随时切换</span></div>
           <div class="intro-style-picker">
             <button type="button" id="intro-style-3d" class="intro-style-btn" data-style="3d">
               <span class="isb-title">🎨 3D 绘本版</span>
@@ -182,20 +182,20 @@ function _introEnsureDom() {
 
         <div class="intro-actions">
           <button type="button" id="btn-intro-enter" class="intro-enter-btn">
-            <span id="intro-enter-label">🚂 启程进入潮音箱庭</span>
+            <span id="intro-enter-label">🚂 启程进入箱庭</span>
             <span id="intro-progress-pill" class="intro-progress-pill hidden"></span>
           </button>
-            <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="隐藏工具栏，以纯净沉浸视图听海赏景">🫧 沉浸模式进入</button>
-          </div>
+          <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="隐藏工具栏，以沉浸视图听海">🫧 沉浸进入</button>
+        </div>
 
-          <div class="intro-footer">
-            <label class="intro-skip-label">
-              <input type="checkbox" id="intro-skip-checkbox" />
-              <span>下次启动跳过开场</span>
-            </label>
-            <button type="button" id="btn-intro-reset-fresh" class="intro-reset-btn" title="清空本地缓存与存档，从最初的小海岛与小凪引导重新开始">🧹 清除缓存从头开始</button>
-            <span class="intro-hint">${dual ? 'Enter / Space 启程 · 拖动右侧光幕对比双画风' : 'Enter 启程 · 游戏中按住 Space+鼠标平移 · 右键拖动旋转'}</span>
-          </div>
+        <div class="intro-footer">
+          <label class="intro-skip-label">
+            <input type="checkbox" id="intro-skip-checkbox" />
+            <span>下次跳过开场</span>
+          </label>
+          <button type="button" id="btn-intro-reset-fresh" class="intro-reset-btn" title="清空所有进度与缓存，从头开始">🧹 清除缓存重开</button>
+          <span class="intro-hint">${dual ? 'Enter 启程 · 拖动右侧对比双画风' : 'Enter 启程 · Space+鼠标平移 · 右键旋转'}</span>
+        </div>
       </section>
 
       <div id="intro-postcard-fan" class="intro-postcard-fan" aria-hidden="true">
@@ -223,19 +223,19 @@ function _introSyncPlatformCopy(isDesktop) {
   const btn = document.getElementById('btn-intro-compact');
   if (isDesktop) {
     if (ico) ico.textContent = '🪟';
-    if (title) title.textContent = '桌面陪伴 · 自动四季';
-    if (desc) desc.textContent = '置顶小窗常伴桌角，按住空格安心赏景';
+    if (title) title.textContent = '桌面陪伴 · 四季流转';
+    if (desc) desc.textContent = '置顶小窗常伴桌角，随时听海';
     if (btn) {
-      btn.textContent = '🪟 陪伴小窗进入';
-      btn.title = '直接以桌面置顶小窗样式陪伴';
+      btn.textContent = '🪟 小窗进入';
+      btn.title = '以桌面置顶小窗样式进入';
     }
   } else {
     if (ico) ico.textContent = '🫧';
-    if (title) title.textContent = '沉浸赏景 · 自动四季';
-    if (desc) desc.textContent = '一键收纳工具栏沉浸听海，按住空格安心赏景';
+    if (title) title.textContent = '沉浸赏景 · 四季流转';
+    if (desc) desc.textContent = '一键收纳界面，静听海浪与昼夜轻音';
     if (btn) {
-      btn.textContent = '🫧 沉浸模式进入';
-      btn.title = '隐藏工具栏，以纯净沉浸视图听海赏景';
+      btn.textContent = '🫧 沉浸进入';
+      btn.title = '隐藏工具栏，以沉浸视图听海';
     }
   }
 }
@@ -282,14 +282,14 @@ function _introUpdateSummaryUi() {
   const summary = typeof opts?.getSummary === 'function' ? opts.getSummary() : null;
   const totalCards = WISHES.length;
   if (summary && summary.hasProgress) {
-    labelEl.textContent = '🚂 继续我的潮音箱庭';
+    labelEl.textContent = '🚂 继续箱庭之旅';
     const rankIcon = summary.rankIcon || '🌊';
-    const rankName = summary.rankName || '潮音微缩岛';
+    const rankName = summary.rankName || '潮音小岛';
     const cards = Number(summary.unlockedCards) || 0;
     pillEl.textContent = `${rankIcon} ${rankName} · 明信片 ${cards}/${totalCards}`;
     pillEl.classList.remove('hidden');
   } else {
-    labelEl.textContent = '🚂 启程进入潮音箱庭';
+    labelEl.textContent = '🚂 启程进入箱庭';
     pillEl.classList.add('hidden');
   }
 }
@@ -640,13 +640,13 @@ function _introBindEvents(overlay) {
       btnResetFresh.dataset.armed = '0';
       btnResetFresh.classList.remove('armed');
       btnResetFresh.disabled = false;
-      btnResetFresh.textContent = '🧹 清除缓存从头开始';
+      btnResetFresh.textContent = '🧹 清除缓存重开';
     };
     btnResetFresh.addEventListener('click', async () => {
       if (btnResetFresh.dataset.armed !== '1') {
         btnResetFresh.dataset.armed = '1';
         btnResetFresh.classList.add('armed');
-        btnResetFresh.textContent = '⚠️ 再点一次确认清空并重开';
+        btnResetFresh.textContent = '⚠️ 再点确认清空重开';
         if (resetArmedTimer) clearTimeout(resetArmedTimer);
         resetArmedTimer = setTimeout(disarmResetBtn, 4500);
         return;

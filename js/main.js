@@ -407,7 +407,7 @@ class DioramaApp {
         this.audio.playStationChime();
         this.startOnboarding(false);
         this.scheduleAutoSave();
-        this.showToast('✨', '已清空缓存，从最初的小海岛重新启程！');
+        this.showToast('✨', '已清空进度，从最初的小海岛重新启程');
       },
     };
   }
@@ -914,7 +914,7 @@ class DioramaApp {
         if (this.onboarding.buildCount >= 3) {
           this.finishOnboarding();
         } else {
-          this._setOnboardingToast('🚃 放下后可以点电车互动！再选工具铺几段铁轨即可完成引导');
+          this._setOnboardingToast('🚃 放下工具后可点电车互动，再铺几段铁轨即完成引导');
         }
       }
     }
@@ -1244,7 +1244,7 @@ class DioramaApp {
       const next = !this.state.prefs.alwaysOnTop;
       this.applyAlwaysOnTop(next, true);
       this.scheduleAutoSave();
-      this.showToast('📌', next ? '窗口已固定在最上层（置顶）' : '已取消窗口置顶');
+      this.showToast('📌', next ? '窗口已置顶' : '已取消置顶');
     };
     document.getElementById('btn-always-on-top').addEventListener('click', toggleTop);
     document.getElementById('btn-compact-top').addEventListener('click', toggleTop);
@@ -1335,7 +1335,7 @@ class DioramaApp {
         this.dropTool();
       }
       this.scheduleAutoSave();
-      this.showToast('🧩', this.state.prefs.freeBuild ? '已开启自由建造：全部工具立即可用' : '已关闭自由建造：保留已解锁工具');
+      this.showToast('🧩', this.state.prefs.freeBuild ? '自由建造已开启：工具全解锁' : '已恢复心愿解锁节奏');
     });
     document.getElementById('btn-onboarding-skip')?.addEventListener('click', () => {
       this.finishOnboarding();
@@ -1360,7 +1360,7 @@ class DioramaApp {
     document.getElementById('btn-reverse').addEventListener('click', () => {
       this.trainSys.flipTrains(this.state);
       this.audio.playSwitchClick();
-      this.showToast('🔁', '电车已温柔掉头驶往反方向');
+      this.showToast('🔁', '电车已掉头转向');
     });
     document.getElementById('btn-follow').addEventListener('click', () => this.toggleFollowCam());
     document.getElementById('btn-exit-follow').addEventListener('click', () => this.toggleFollowCam(false));
@@ -1397,7 +1397,7 @@ class DioramaApp {
       this.state.prefs.inkOutline = next;
       document.getElementById('btn-ink-toggle')?.classList.toggle('active', next);
       this.scheduleAutoSave();
-      this.showToast('🖋️', next ? '已开启吉卜力手绘墨线与纸纹质感' : '已切换为纯净柔和 PBR 渲染');
+      this.showToast('🖋️', next ? '已开启手绘墨线与纸纹' : '已切换为柔和光影');
     });
 
     document.getElementById('train-skin-select').addEventListener('change', e => {
@@ -1508,14 +1508,14 @@ class DioramaApp {
         dataUrl: this.lastPostcardUrl,
       });
       this.recordCurrentPostcardMood();
-      this.showToast('🖼️', '明信片已收录到图鉴相册，并记录此刻光影印记！');
+      this.showToast('🖼️', '明信片已存入相册并记录光影');
       document.getElementById('modal-postcard').classList.add('hidden');
     });
     document.getElementById('btn-download-card').addEventListener('click', () => {
       if (this.lastPostcardUrl) {
         this.recordCurrentPostcardMood();
         downloadDataUrl(this.lastPostcardUrl, `shiooto-${Date.now()}.png`);
-        this.showToast('💾', '明信片已导出保存，并记录此刻光影印记！');
+        this.showToast('💾', '已导出 PNG 并记录光影');
       }
     });
 
@@ -1541,13 +1541,13 @@ class DioramaApp {
         this.scheduleAutoSave();
         document.getElementById('modal-world').classList.add('hidden');
         this.audio.playDiscoveryChime();
-        this.showToast('🗺️', `已前往「${card.querySelector('strong').textContent}」，收集进度已为你保留！`);
+        this.showToast('🗺️', `已切至「${card.querySelector('strong').textContent}」（收集进度已保留）`);
       });
     });
     document.getElementById('btn-save-now').addEventListener('click', async () => {
       this.syncPrefsToState('3d');
       await this.state.saveUnifiedAsync();
-      this.showToast('💾', DesktopBridge.isDesktop ? '已保存至系统 %APPDATA% 公共存档（升级不丢档）' : '当前微缩生态箱与设置已保存');
+      this.showToast('💾', '已保存当前进度');
     });
     document.getElementById('btn-replay-intro')?.addEventListener('click', () => {
       document.getElementById('modal-world')?.classList.add('hidden');
@@ -1902,7 +1902,7 @@ class DioramaApp {
     if (this.followCam) this.toggleFollowCam(false);
     if (this.roamMode) this.toggleRoamMode(false);
     this.startCameraTween(new THREE.Vector3(-23.8, 13.0, 33.0), new THREE.Vector3(0, -0.7, 0), 0.48);
-    this.showToast('🔭', '已复位至最佳观赏视角');
+    this.showToast('🔭', '已复位视角');
   }
 
   _updateHoverPreview(e) {
@@ -2034,7 +2034,7 @@ class DioramaApp {
       this.trainSys.bounceTrain(ud.trainId);
       const tr = this.trainSys.trains[ud.trainId];
       this.audio.playHorn(Boolean(tr?.skin?.isSteam));
-      this.showToast('🚃', `${tr?.skin?.name || '小电车'}：呜——鸣笛出发！`);
+      this.showToast('🚃', `${tr?.skin?.name || '小电车'}鸣笛出发！`);
       if (!this.onboarding?.active) {
         this._openedTrainFromCanvas = true;
         if (this._openedTrainTimer) clearTimeout(this._openedTrainTimer);
@@ -2051,7 +2051,7 @@ class DioramaApp {
         this.rebuildAffectedRegion([[ud.gx, ud.gz]], [[ud.gx, ud.gz]]);
         this.audio.playSwitchClick();
         this.scheduleAutoSave();
-        this.showToast('🔀', '咔哒！已切换前方铁道道岔方向');
+        this.showToast('🔀', '咔哒！道岔已切换方向');
       }
     } else if (t === 'sakura') {
       const tr = this.dynamicRefs.trees.find(item => item.gx === ud.gx && item.gz === ud.gz);
@@ -2062,13 +2062,13 @@ class DioramaApp {
       const cat = this.dynamicRefs.cats.find(c => c.gx === ud.gx && c.gz === ud.gz);
       if (cat) cat.bounceTimer = 0.4;
       this.audio.playMeow();
-      this.showToast('🐈', '屋顶打盹的小橘猫：喵呜～');
+      this.showToast('🐈', '屋顶小橘猫：喵呜～');
     } else if (t === 'onsen') {
       for (let i = 0; i < 6; i++) {
         this.atmosphere.spawnSteam(point.x, point.y + 0.1, point.z, 1.35);
       }
       this.audio.playBuildPop('build');
-      this.showToast('♨️', '热腾腾的温泉池冒起了暖雾～');
+      this.showToast('♨️', '露天汤泉飘起了暖雾～');
     } else if (t === 'crossing') {
       this.audio.playCrossingBell();
     } else if (t === 'traveler') {
@@ -2999,7 +2999,7 @@ class DioramaApp {
     document.getElementById('modal-traveler')?.classList.remove('hidden');
     if (this.onboarding?.active && wishId === 'wish_loop_bridge' && this.onboarding.step === 'arrival') {
       this.onboarding.step = 'modal_open';
-      this._setOnboardingToast('💌 先看看小凪的招呼与说明，翻到「任务」后点「好的，我去准备」就开始铺铁轨吧');
+      this._setOnboardingToast('💌 看看小凪的招呼与说明，翻到「任务」后即可开始');
     }
   }
 
@@ -3346,7 +3346,7 @@ class DioramaApp {
     for (const toolId of newlyUnlockedTools) {
       const tDef = TOOLS.find(t => t.id === toolId);
       if (tDef) {
-        this.showToast('🔓', `新工具「${tDef.name}」：${tDef.tip}`);
+        this.showToast('🔓', `解锁工具「${tDef.name}」：${tDef.tip}`);
       }
     }
 

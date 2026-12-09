@@ -26,18 +26,18 @@ export const NATURE_VARIANTS = [
 ];
 
 const _gdHINT_FALLBACK_TIPS = {
-  coast: '目前没有靠岸的海面，先用 ⛰️ 地形工具保留一点碧海吧',
-  coast_land: '先用 ⛰️ 地形工具在海边堆出一块陆地',
-  track_end: '先用 🛤️ 铁轨工具铺出一段铁轨',
-  track_mid: '先用 🛤️ 铁轨工具铺出至少 3 格连续铁轨',
-  track_straight: '先在平地铺出一段没有小路的直线铁轨',
-  near_track: '先用 🛤️ 铁轨工具在岛上铺出一段铁轨，再把建筑或樱花放在旁边',
-  near_station: '先用 🚉 小车站工具建一座车站，或留出车站旁边的空地',
-  house_1f: '先用 🏮 町屋/小店工具建一栋一层町屋，再点一次就能叠成两层',
-  hill: '先用 ⛰️ 地形工具堆出 2 级以上的山坡',
-  tunnel_roof: '先用 🛤️ 铁轨穿过 Lv.2+ 山坡挖出隧道，再在隧道正上方放置建筑、树木或小路',
-  slope: '先用 ⛰️ 地形工具堆出高一级山坡，再用石板小路连接上下两级',
-  land_free: '岛上空地不够啦，用 ⛰️ 地形工具多扩建一点陆地吧',
+  coast: '用 ⛰️ 地形留出一片靠岸海面吧',
+  coast_land: '用 ⛰️ 地形在海边堆出一块陆地吧',
+  track_end: '先用 🛤️ 铁轨铺出一段轨道',
+  track_mid: '用 🛤️ 铁轨铺出至少 3 格连续直轨',
+  track_straight: '在平地铺出一段没有小路的直轨',
+  near_track: '用 🛤️ 铁轨铺一段轨，再把建筑或樱花放在旁边',
+  near_station: '用 🚉 小车站建一座车站，或留出旁边空地',
+  house_1f: '先用 🏮 町屋盖 1 层小屋，再点一次叠高二层',
+  hill: '用 ⛰️ 地形堆出 Lv.2+ 山坡',
+  tunnel_roof: '用 🛤️ 铁轨穿过 Lv.2+ 山坡成隧道，再在正上方叠建',
+  slope: '堆出高一级山坡，再用石板小路连接两级台阶',
+  land_free: '空地不足，用 ⛰️ 地形多扩展几格陆地吧',
 };
 
 function _gdIsOpposite(d1, d2) {
@@ -263,9 +263,9 @@ export function getUnlockHintText(toolId) {
   const tool = TOOLS.find(t => t.id === toolId);
   if (!tool || !tool.unlock) return '';
   const n = tool.unlock.wishes || 1;
-  if (n === 1) return '完成 1 个旅人心愿并寄出明信片后解锁';
-  if (n === 3) return '完成第一章 3 个旅人心愿并寄出明信片后解锁';
-  return `完成 ${n} 个旅人心愿并寄出明信片后解锁`;
+  if (n === 1) return '完成 1 个旅人心愿后解锁';
+  if (n === 3) return '完成第一章 3 个旅人心愿后解锁';
+  return `完成 ${n} 个旅人心愿后解锁`;
 }
 
 /**

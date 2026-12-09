@@ -2767,13 +2767,13 @@ body.compact-mode .toast {
 }
 
 .traveler-greeting {
-  margin: 0 0 8px;
-  padding: 9px 12px;
-  border-radius: 10px;
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
   background: rgba(242, 224, 186, 0.34);
   border-left: 3px solid var(--accent-warm);
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 13.5px;
+  line-height: 1.7;
   color: #5b4634;
 }
 

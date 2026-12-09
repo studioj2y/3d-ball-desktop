@@ -98,13 +98,13 @@ export function renderWishListContent(wishTab, opts) {
       const canLocate = !isFutureChapter && (!onIslandSet || onIslandSet.has(w.id));
       let statusTagHtml = '';
       if (w.completed) {
-        statusTagHtml = '<span class="done-tag">✔ 已达成</span>';
+        statusTagHtml = '<span class="done-tag">✔ 已完成</span>';
       } else if (isFutureChapter) {
-        statusTagHtml = `<span class="chap-tag">第 ${w.chapter} 章开启后到来</span>`;
+        statusTagHtml = `<span class="chap-tag">第 ${w.chapter} 章解锁</span>`;
       } else if (isOffIslandPending) {
-        statusTagHtml = '<span class="chap-tag">前位旅人启程后到来</span>';
+        statusTagHtml = '<span class="chap-tag">前位启程后到来</span>';
       } else if (w.ready) {
-        statusTagHtml = '<span class="chap-tag">可寄出!</span>';
+        statusTagHtml = '<span class="chap-tag">可交付!</span>';
       }
       const row = document.createElement('div');
       row.className = 'wish-row-card' + (w.completed ? ' done' : '');
@@ -156,10 +156,10 @@ export function renderPostcardsCollection(cardWrap, opts) {
   header.className = 'collection-head-row';
   header.innerHTML = `
     <div>
-      <strong>📮 ${ENABLE_SPRITE_STACK ? '旅人双画风明信片收藏' : '旅人绘本明信片收藏'}（${unlockedSet.size} / ${WISHES.length}）</strong>
+      <strong>📮 ${ENABLE_SPRITE_STACK ? '旅人双画风明信片' : '旅人明信片'}（${unlockedSet.size} / ${WISHES.length}）</strong>
       <div class="collection-sub">${ENABLE_SPRITE_STACK
-        ? '任一模式达成心愿即同时解锁 3D 绘本版 & 像素切片版双画风明信片'
-        : '达成旅人心愿即可解锁专属 3D 绘本纪念明信片'}</div>
+        ? '达成心愿同时收录手绘水彩与像素切片两款明信片'
+        : '达成旅人心愿即可收录专属纪念明信片'}</div>
     </div>
     ${ENABLE_SPRITE_STACK ? `
       <div class="style-toggle-pills">
@@ -190,7 +190,7 @@ export function renderPostcardsCollection(cardWrap, opts) {
           <img class="collect-av ${activeGalleryStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
           <div class="collect-meta-text">
             <strong>${meta.cardTitle}</strong>
-            <span>${w.traveler} · ${ENABLE_SPRITE_STACK ? '点击放大/切换画风' : '点击放大欣赏 / 下载保存'}</span>
+            <span>${w.traveler} · ${ENABLE_SPRITE_STACK ? '点击放大或切换画风' : '点击查看大图与下载'}</span>
           </div>
         </div>
       `;
@@ -221,13 +221,13 @@ export function renderPostcardsCollection(cardWrap, opts) {
   const snapHead = document.createElement('div');
   snapHead.className = 'sub-heading';
   snapHead.style.marginTop = '16px';
-  snapHead.textContent = `📷 我的微缩箱拍照留影 (${state.postcards.length})`;
+  snapHead.textContent = `📷 沙盘留影 (${state.postcards.length})`;
   cardWrap.appendChild(snapHead);
 
   if (state.postcards.length === 0) {
     const empty = document.createElement('div');
     empty.style.cssText = 'color:var(--ink-soft);padding:14px 4px;font-size:12.5px;';
-    empty.textContent = '还没有保存过实景留影，点右上角 📷（或按 P）随时拍一张沙盘明信片吧！';
+    empty.textContent = '点右上角 📷（或按 P）即可拍下此刻风景，存入相册或下载珍藏。';
     cardWrap.appendChild(empty);
   } else {
     const sGrid = document.createElement('div');

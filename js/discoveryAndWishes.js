@@ -253,12 +253,12 @@ export function getWishChecklist(wishId, metrics, discoveredCount = 0) {
           guide: { tool: 'house', hint: 'house_1f', tip: '再点一次町屋就能叠高' },
         },
         {
-          label: `黄昏时段保存/下载明信片 (${metrics.hasSunsetPhoto ? 1 : 0}/1)`,
+          label: `黄昏明信片留影 (${metrics.hasSunsetPhoto ? 1 : 0}/1)`,
           ok: Boolean(metrics.hasSunsetPhoto),
           guide: {
             action: 'photoMood',
             targetTime: 'sunset',
-            tip: '已切到黄昏光线！保存或下载一张明信片吧',
+            tip: '已切至黄昏，点击存入相册或下载留影',
           },
         },
       ];
@@ -267,17 +267,17 @@ export function getWishChecklist(wishId, metrics, discoveredCount = 0) {
         {
           label: `露天温泉 (${metrics.onsenCount}/1)`,
           ok: metrics.onsenCount >= 1,
-          guide: { tool: 'onsen', hint: 'land_free', tip: '在空地或隧道山顶建一座露天温泉旅馆' },
+          guide: { tool: 'onsen', hint: 'land_free', tip: '放一座露天温泉（可建在隧道山顶）' },
         },
         {
           label: `海边灯塔 (${metrics.lighthouseCount}/1)`,
           ok: metrics.lighthouseCount >= 1,
-          guide: { tool: 'lighthouse', hint: 'coast_land', tip: '灯塔放在海边' },
+          guide: { tool: 'lighthouse', hint: 'coast_land', tip: '把灯塔放在海边' },
         },
         {
           label: `高坡神社鸟居 (${metrics.highShrineCount}/1)`,
           ok: metrics.highShrineCount >= 1,
-          guide: { tool: 'shrine', hint: 'hill', tip: '在 2 级以上山坡或隧道山顶建起神社鸟居' },
+          guide: { tool: 'shrine', hint: 'hill', tip: '在 Lv.2+ 山坡或隧道山顶建起神社' },
         },
         {
           label: `爬坡石阶路 (${metrics.stairRoadCount}/1)`,
@@ -287,87 +287,87 @@ export function getWishChecklist(wishId, metrics, discoveredCount = 0) {
         {
           label: `山体隧道上方叠建 (${Math.min(metrics.tunnelTopCount || 0, 1)}/1)`,
           ok: (metrics.tunnelTopCount || 0) >= 1,
-          guide: { tool: 'shrine', hint: 'tunnel_roof', tip: '在 Lv.2+ 山体隧道正上方放建筑、树木或小路吧' },
+          guide: { tool: 'shrine', hint: 'tunnel_roof', tip: '在隧道正上方建建筑、种树或铺小路' },
         },
       ];
     case 'wish_dual_loop':
       return [
         {
-          label: `小车站数量 (${metrics.stationCount}/2)`,
+          label: `小车站 (${metrics.stationCount}/2)`,
           ok: metrics.stationCount >= 2,
           guide: { tool: 'station', hint: 'near_track', tip: '在铁轨旁再建一座小车站' },
         },
         {
-          label: `铁轨总格数 (${metrics.trackCount}/34)`,
+          label: `铁轨格数 (${metrics.trackCount}/34)`,
           ok: metrics.trackCount >= 34,
-          guide: { tool: 'track', hint: 'track_end', tip: '在 18×18 宽敞岛屿把铁道再延长一些' },
+          guide: { tool: 'track', hint: 'track_end', tip: '继续延伸铁轨至 34 格' },
         },
         {
-          label: `同屏运行电车 (${metrics.activeTrainCount}/2列)`,
+          label: `运行电车 (${metrics.activeTrainCount}/2列)`,
           ok: metrics.activeTrainCount >= 2,
-          guide: { action: 'trainPanel', tip: '在电车面板里点 ＋' },
+          guide: { action: 'trainPanel', tip: '在电车面板点 ＋ 增加列车' },
         },
         {
-          label: `夜间「蒸汽/星夜」涂装明信片 (${metrics.hasNightSpecialPhoto ? 1 : 0}/1)`,
+          label: `夜间蒸汽/星夜留影 (${metrics.hasNightSpecialPhoto ? 1 : 0}/1)`,
           ok: Boolean(metrics.hasNightSpecialPhoto),
           guide: {
             action: 'photoMood',
             targetTime: 'night',
             targetSkin: 'steam',
-            tip: '切换「夜晚」与蒸汽或星夜涂装后，保存或下载一张明信片吧',
+            tip: '已切至夜晚，选蒸汽/星夜涂装后保存或下载明信片',
           },
         },
       ];
     case 'wish_four_flora':
       return [
         {
-          label: `4种自然植物集齐 (${metrics.floraKindsCount}/4)`,
+          label: `集齐 4 种植物 (${metrics.floraKindsCount}/4)`,
           ok: metrics.floraKindsCount >= 4,
-          guide: { tool: 'nature', variant: metrics.missingFloraType || 'maple', hint: 'land_free', tip: '种下还没集齐的植物种类（隧道山顶也能种）' },
+          guide: { tool: 'nature', variant: metrics.missingFloraType || 'maple', hint: 'land_free', tip: '种下还缺的植物种类' },
         },
         {
-          label: `自然植被总数 (${metrics.totalNatureCount}/12)`,
+          label: `植被总数 (${metrics.totalNatureCount}/12)`,
           ok: metrics.totalNatureCount >= 12,
-          guide: { tool: 'nature', hint: 'land_free', tip: '在空地或隧道山顶多点缀些花木植被' },
+          guide: { tool: 'nature', hint: 'land_free', tip: '在空地或隧道山顶多点缀些花木' },
         },
         {
           label: `朱红太鼓水桥 (${metrics.taikoCount}/1)`,
           ok: metrics.taikoCount >= 1,
-          guide: { tool: 'road', hint: 'coast', tip: '把小路铺进海里会变成太鼓桥' },
+          guide: { tool: 'road', hint: 'coast', tip: '把小路铺进海里会长成太鼓桥' },
         },
         {
-          label: `樱吹雪/冬雪天气明信片 (${metrics.hasSeasonPhoto ? 1 : 0}/1)`,
+          label: `樱吹雪/冬雪留影 (${metrics.hasSeasonPhoto ? 1 : 0}/1)`,
           ok: Boolean(metrics.hasSeasonPhoto),
           guide: {
             action: 'photoMood',
             targetWeather: 'sakura',
-            tip: '在樱吹雪或冬日轻雪天气下，保存或下载一张明信片吧',
+            tip: '已切至樱吹雪，存入相册或下载留影',
           },
         },
       ];
     case 'wish_grand_town':
       return [
         {
-          label: `生态图鉴进度 (${discoveredCount}/10)`,
+          label: `生态图鉴 (${discoveredCount}/10)`,
           ok: discoveredCount >= 10,
-          guide: { action: 'album', tip: '打开生态图鉴查看还没点亮的风景' },
+          guide: { action: 'album', tip: '打开图鉴查看未解锁风景' },
         },
         {
           label: '道岔+温泉+神社+灯塔齐聚',
           ok: metrics.switchCount >= 1 && metrics.onsenCount >= 1 && metrics.shrineCount >= 1 && metrics.lighthouseCount >= 1,
-          guide: { tip: '让三岔道岔、露天温泉、高坡神社与海边灯塔齐聚一堂' },
+          guide: { tip: '放齐三岔道岔、温泉、神社与灯塔' },
         },
         {
-          label: `隧道顶立体建筑 (${Math.min(metrics.tunnelTopBuildingCount || 0, 1)}/1)`,
+          label: `隧道顶建筑 (${Math.min(metrics.tunnelTopBuildingCount || 0, 1)}/1)`,
           ok: (metrics.tunnelTopBuildingCount || 0) >= 1,
-          guide: { tool: 'shrine', hint: 'tunnel_roof', tip: '在山体隧道上方建一座神社、温泉或町屋' },
+          guide: { tool: 'shrine', hint: 'tunnel_roof', tip: '在隧道山顶建神社、温泉或町屋' },
         },
         {
-          label: `收藏不同光影天气明信片 (${Math.min(metrics.capturedMoodComboCount || 0, 3)}/3)`,
+          label: `不同光影天气留影 (${Math.min(metrics.capturedMoodComboCount || 0, 3)}/3)`,
           ok: (metrics.capturedMoodComboCount || 0) >= 3,
           guide: {
             action: 'photoMood',
-            tip: '试着在不同昼夜时段或天气下多保存几张明信片留影吧',
+            tip: '换不同昼夜或天气多拍几张明信片留影',
           },
         },
       ];

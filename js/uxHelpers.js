@@ -51,11 +51,11 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
   if (currentTool === 'erase') {
     let badgeText = '× 无可拆除';
     const hasTopOverlay = Boolean(tile.building || tile.nature || tile.road);
-    if (tile.building) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 拆除山顶建筑（保留隧道）' : '× 拆除建筑';
-    else if (tile.nature) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 移除山顶植物（保留隧道）' : '× 移除植物';
-    else if (tile.road) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 移除山顶小路（保留隧道）' : '× 拆除小路';
-    else if (tile.trackMask > 0) badgeText = '× 拆除铁轨';
-    else if (tile.level > 0 && !hasTopOverlay) badgeText = '× 降低地形';
+    if (tile.building) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 拆山顶建筑' : '× 拆建筑';
+    else if (tile.nature) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 移山顶植被' : '× 移植物';
+    else if (tile.road) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 拆山顶小路' : '× 拆小路';
+    else if (tile.trackMask > 0) badgeText = '× 拆铁轨';
+    else if (tile.level > 0 && !hasTopOverlay) badgeText = '× 降地形';
     return {
       colorHex: '#e0584c',
       fillRgba: 'rgba(224, 88, 76, 0.22)',
@@ -103,7 +103,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
       return {
         colorHex: '#cf7644',
         fillRgba: 'rgba(207, 118, 68, 0.26)',
-        badgeText: hasRoofDecor ? '🚇 穿山隧道（保留山顶景观）' : '🚇 穿山隧道',
+        badgeText: hasRoofDecor ? '🚇 穿山隧道（留山顶）' : '🚇 穿山隧道',
         topY: tile.level * LEVEL_H,
       };
     }
@@ -144,7 +144,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
       return {
         colorHex: '#d6c19e',
         fillRgba: 'rgba(214, 193, 158, 0.25)',
-        badgeText: tile.trackMask > 0 ? '🪜 隧道山顶石阶（叠建）' : '🪜 山坡石阶',
+        badgeText: tile.trackMask > 0 ? '🪜 隧道顶石阶' : '🪜 山坡石阶',
         topY: tile.level * LEVEL_H,
       };
     }
@@ -163,14 +163,14 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#52a8e8',
       fillRgba: 'rgba(82, 168, 232, 0.25)',
-      badgeText: nearTrack ? '🚉 临轨小车站' : '🚉 小车站（旁铺铁轨可停站）',
+      badgeText: nearTrack ? '🚉 临轨小站' : '🚉 小车站（需邻轨）',
       topY: baseTop,
     };
   }
   if (currentTool === 'house') {
-    let badgeText = onTunnel ? '🏮 在隧道山顶叠建町屋' : '🏮 町屋 / 小店';
+    let badgeText = onTunnel ? '🏮 隧道顶町屋' : '🏮 町屋 / 小店';
     if (tile.building?.type === 'house') {
-      badgeText = (tile.building.floors || 1) === 1 ? '🏮 再点一次可叠高' : '🏮 切换町屋样式';
+      badgeText = (tile.building.floors || 1) === 1 ? '🏮 再点叠高 2 层' : '🏮 切换样式';
     }
     return {
       colorHex: '#f29b4b',
@@ -183,7 +183,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#f07c64',
       fillRgba: 'rgba(240, 124, 100, 0.25)',
-      badgeText: onTunnel ? '♨️ 在隧道山顶叠建温泉' : '♨️ 温泉旅馆',
+      badgeText: onTunnel ? '♨️ 隧道顶温泉' : '♨️ 温泉旅馆',
       topY: baseTop,
     };
   }
@@ -191,7 +191,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#de4d3f',
       fillRgba: 'rgba(222, 77, 63, 0.25)',
-      badgeText: onTunnel ? '⛩️ 在隧道山顶叠建神社' : '⛩️ 神社鸟居',
+      badgeText: onTunnel ? '⛩️ 隧道顶神社' : '⛩️ 神社鸟居',
       topY: baseTop,
     };
   }
@@ -199,7 +199,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#f0a442',
       fillRgba: 'rgba(240, 164, 66, 0.25)',
-      badgeText: onTunnel ? '🗼 在高崖隧道山顶叠建灯塔' : '🗼 海边灯塔',
+      badgeText: onTunnel ? '🗼 隧道顶灯塔' : '🗼 海边灯塔',
       topY: baseTop,
     };
   }
@@ -208,7 +208,7 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
     return {
       colorHex: '#f28ab2',
       fillRgba: 'rgba(242, 138, 178, 0.25)',
-      badgeText: onTunnel ? `${label}（隧道山顶叠建）` : label,
+      badgeText: onTunnel ? `${label}（隧道顶）` : label,
       topY: baseTop,
     };
   }
