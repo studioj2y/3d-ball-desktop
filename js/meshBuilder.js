@@ -672,6 +672,8 @@ export class SceneAssets {
     this.mat('seaRock', () => new THREE.MeshLambertMaterial({ color: '#7e8e94' }));
     this.mat('seaRockDark', () => new THREE.MeshLambertMaterial({ color: '#617178' }));
     this.mat('seaMoss', () => new THREE.MeshLambertMaterial({ color: '#6ca360' }));
+    this.mat('tetrapodConcrete', () => new THREE.MeshLambertMaterial({ color: '#cbc8c0' }));
+    this.mat('tetrapodConcreteDark', () => new THREE.MeshLambertMaterial({ color: '#b4b2aa' }));
     this.mat('contactShadow', () => new THREE.MeshBasicMaterial({
       map: createContactShadowTexture(),
       transparent: true,
@@ -1623,83 +1625,181 @@ function _mbAddCliffFootAo(state, gx, gz, lv, topY, group, assets) {
   }
 }
 
+function _mbCoastalRand(gx, gz, salt) {
+  let n = (Math.imul(gx + 37, 374761393) ^ Math.imul(gz + 91, 668265263) ^ Math.imul(salt + 17, 2246822519)) >>> 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177) >>> 0;
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function _mbBuildTetrapodGeometry() {
+  const parts = [];
+  const hubBase = new THREE.DodecahedronGeometry(0.048, 0);
+  const hub = hubBase.index ? hubBase.toNonIndexed() : hubBase;
+  hub.computeVertexNormals();
+  parts.push(hub);
+  if (hubBase !== hub) hubBase.dispose();
+
+  const legDirs = [
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0.9428, -0.3333, 0).normalize(),
+    new THREE.Vector3(-0.4714, -0.3333, 0.8165).normalize(),
+    new THREE.Vector3(-0.4714, -0.3333, -0.8165).normalize(),
+  ];
+  const up = new THREE.Vector3(0, 1, 0);
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3(1, 1, 1);
+  const p = new THREE.Vector3();
+  const m4 = new THREE.Matrix4();
+
+  for (const dir of legDirs) {
+    const rawLeg = new THREE.CylinderGeometry(0.025, 0.044, 0.135, 6);
+    const leg = rawLeg.index ? rawLeg.toNonIndexed() : rawLeg;
+    if (rawLeg !== leg) rawLeg.dispose();
+    q.setFromUnitVectors(up, dir);
+    p.copy(dir).multiplyScalar(0.062);
+    m4.compose(p, q, s);
+    leg.applyMatrix4(m4);
+    leg.computeVertexNormals();
+    parts.push(leg);
+  }
+
+  let totalVerts = 0;
+  for (const g of parts) totalVerts += g.attributes.position.count;
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  let off = 0;
+  for (const g of parts) {
+    const cnt = g.attributes.position.count;
+    posArr.set(g.attributes.position.array.subarray(0, cnt * 3), off * 3);
+    normArr.set(g.attributes.normal.array.subarray(0, cnt * 3), off * 3);
+    off += cnt;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 function _mbAddCoastalShoreDecor(state, gx, gz, landDirs, group, assets) {
   if (!landDirs || landDirs.length === 0) return;
-  const h = ((gx * 97 + gz * 193) % 100 + 100) % 100;
-  if (h >= 76) return;
+  // 仅约 1/3 的近岸海面地块生出礁石或防波堤，留足舒朗水面白空间
+  const rSpawn = _mbCoastalRand(gx, gz, 1);
+  if (rSpawn >= 0.34) return;
 
-  const dir = landDirs[h % landDirs.length];
+  const dir = landDirs[Math.floor(_mbCoastalRand(gx, gz, 2) * landDirs.length)];
   const info = DIR_INFO[dir];
   const nb = state.getTile(gx + info.dx, gz + info.dz);
   const tx = -info.dz;
   const tz = info.dx;
-  const tOff = (((gx * 41 + gz * 67) % 44) - 22) / 100;
+  const rType = _mbCoastalRand(gx, gz, 3);
 
-  // 56% 海岸礁石簇（主潮石 + 湿润浅礁 + 偶现青苔/碎砾），100% 合批进静态地形零额外 Draw Call
-  if (h < 56) {
+  // 分支 A（65%）：随机分布位置与随机大小的海蚀礁石
+  if (rType < 0.65) {
     const rockGeo = assets.geo('sea_rock_poly', () => new THREE.DodecahedronGeometry(0.14, 0));
-    const main = new THREE.Mesh(rockGeo, assets.mat('seaRock'));
-    main.position.set(info.dx * 0.30 + tx * tOff, WATER_Y + 0.032, info.dz * 0.30 + tz * tOff);
-    main.scale.set(1.05 + (h % 5) * 0.08, 0.65 + (h % 3) * 0.10, 0.92 + ((h >> 2) % 4) * 0.08);
-    main.rotation.set((h % 7) * 0.28, (h % 11) * 0.55, ((h >> 1) % 5) * 0.24);
+    const shore = 0.06 + _mbCoastalRand(gx, gz, 4) * 0.36;
+    const tOff = (_mbCoastalRand(gx, gz, 5) - 0.5) * 0.72;
+    const sizeBase = 0.55 + _mbCoastalRand(gx, gz, 6) * 1.10;
+    const sx = sizeBase * (0.75 + _mbCoastalRand(gx, gz, 7) * 0.55);
+    const sy = sizeBase * (0.45 + _mbCoastalRand(gx, gz, 8) * 0.75);
+    const sz = sizeBase * (0.75 + _mbCoastalRand(gx, gz, 9) * 0.55);
+
+    const main = new THREE.Mesh(
+      rockGeo,
+      assets.mat(_mbCoastalRand(gx, gz, 13) < 0.30 ? 'seaRockDark' : 'seaRock')
+    );
+    main.position.set(info.dx * shore + tx * tOff, WATER_Y + 0.012 + sy * 0.032, info.dz * shore + tz * tOff);
+    main.scale.set(sx, sy, sz);
+    main.rotation.set(
+      _mbCoastalRand(gx, gz, 14) * Math.PI,
+      _mbCoastalRand(gx, gz, 15) * Math.PI * 2,
+      _mbCoastalRand(gx, gz, 16) * Math.PI
+    );
     main.raycast = () => {};
     group.add(main);
 
-    const subSign = h % 2 === 0 ? 1 : -1;
-    const sub = new THREE.Mesh(rockGeo, assets.mat('seaRockDark'));
-    sub.position.set(info.dx * 0.21 + tx * (tOff + subSign * 0.16), WATER_Y + 0.012, info.dz * 0.21 + tz * (tOff + subSign * 0.16));
-    sub.scale.set(0.68, 0.52, 0.74);
-    sub.rotation.set(0.4, h * 0.7, 0.2);
-    sub.userData = { noCastShadow: true };
-    sub.raycast = () => {};
-    group.add(sub);
-
-    if (h % 3 === 0) {
+    if (sy > 0.72 && _mbCoastalRand(gx, gz, 11) < 0.45) {
       const moss = new THREE.Mesh(rockGeo, assets.mat('seaMoss'));
-      moss.position.set(info.dx * 0.30 + tx * (tOff + 0.01), WATER_Y + 0.082, info.dz * 0.30 + tz * (tOff + 0.01));
-      moss.scale.set(0.58, 0.24, 0.52);
-      moss.rotation.set(0.12, h * 0.4, 0.08);
+      moss.position.set(info.dx * shore + tx * tOff, WATER_Y + 0.032 + sy * 0.072, info.dz * shore + tz * tOff);
+      moss.scale.set(sx * 0.56, sy * 0.24, sz * 0.54);
+      moss.rotation.copy(main.rotation);
       moss.userData = { noCastShadow: true };
       moss.raycast = () => {};
       group.add(moss);
     }
-    if (h % 2 === 0) {
-      const pebble = new THREE.Mesh(rockGeo, assets.mat('seaRockDark'));
-      pebble.position.set(info.dx * 0.38 + tx * (tOff - subSign * 0.13), WATER_Y + 0.008, info.dz * 0.38 + tz * (tOff - subSign * 0.13));
-      pebble.scale.set(0.42, 0.34, 0.45);
-      pebble.rotation.set(0.2, h * 0.3, 0.5);
-      pebble.userData = { noCastShadow: true };
-      pebble.raycast = () => {};
-      group.add(pebble);
+
+    const extraCount = Math.floor(_mbCoastalRand(gx, gz, 10) * 3); // 0 ~ 2 颗伴生礁石
+    for (let k = 0; k < extraCount; k++) {
+      const eShore = Math.max(0.02, Math.min(0.42, shore + (_mbCoastalRand(gx, gz, 20 + k * 7) - 0.5) * 0.32));
+      const eTOff = Math.max(-0.42, Math.min(0.42, tOff + (_mbCoastalRand(gx, gz, 21 + k * 7) - 0.5) * 0.48));
+      const eScale = 0.32 + _mbCoastalRand(gx, gz, 22 + k * 7) * 0.56;
+      const eSy = eScale * (0.50 + _mbCoastalRand(gx, gz, 23 + k * 7) * 0.60);
+      const sub = new THREE.Mesh(
+        rockGeo,
+        assets.mat(_mbCoastalRand(gx, gz, 24 + k * 7) < 0.6 ? 'seaRockDark' : 'seaRock')
+      );
+      sub.position.set(info.dx * eShore + tx * eTOff, WATER_Y + 0.006 + eSy * 0.024, info.dz * eShore + tz * eTOff);
+      sub.scale.set(
+        eScale * (0.78 + _mbCoastalRand(gx, gz, 25 + k * 7) * 0.48),
+        eSy,
+        eScale * (0.78 + _mbCoastalRand(gx, gz, 26 + k * 7) * 0.48)
+      );
+      sub.rotation.set(
+        _mbCoastalRand(gx, gz, 27 + k * 7) * Math.PI,
+        _mbCoastalRand(gx, gz, 28 + k * 7) * Math.PI * 2,
+        _mbCoastalRand(gx, gz, 29 + k * 7) * Math.PI
+      );
+      sub.userData = { noCastShadow: true };
+      sub.raycast = () => {};
+      group.add(sub);
     }
     return;
   }
 
-  // 20% 风化木系泊桩（仅紧邻lv=1无建筑平地海岸偶发出现）
-  if (!nb || nb.level !== 1 || nb.building) return;
-  const pilingGeo = assets.geo('sea_piling', () => new THREE.CylinderGeometry(0.034, 0.042, 0.34, 6));
-  const ropeGeo = assets.geo('sea_rope_wrap', () => new THREE.TorusGeometry(0.041, 0.010, 5, 8));
-  const count = h % 2 === 0 ? 3 : 2;
-  const tBase = tOff * 0.5 - (count - 1) * 0.055;
-  let tallestPos = null;
-  for (let k = 0; k < count; k++) {
-    const px = info.dx * 0.26 + tx * (tBase + k * 0.11);
-    const pz = info.dz * 0.26 + tz * (tBase + k * 0.11);
-    const py = WATER_Y + 0.02 + (k === 1 ? 0.05 : k * 0.022);
-    const piling = new THREE.Mesh(pilingGeo, assets.mat(k % 2 === 0 ? 'woodDark' : 'woodWarm'));
-    piling.position.set(px, py, pz);
-    piling.rotation.set((k - 0.5) * 0.05, k * 1.1, (0.5 - k) * 0.06);
-    piling.raycast = () => {};
-    group.add(piling);
-    if (k === count - 1 || k === 1) tallestPos = { px, pz, py };
-  }
-  if (tallestPos) {
-    const rope = new THREE.Mesh(ropeGeo, assets.mat('wallCream'));
-    rope.position.set(tallestPos.px, tallestPos.py + 0.06, tallestPos.pz);
-    rope.rotation.x = Math.PI / 2;
-    rope.userData = { noCastShadow: true };
-    rope.raycast = () => {};
-    group.add(rope);
+  // 分支 B（35%）：防波堤消波块（固定三个一组贴紧海岸边缘互锁排布）
+  if (!nb || nb.level < 1) return;
+  const tetraGeo = assets.geo('breakwater_tetrapod', _mbBuildTetrapodGeometry);
+  const tAnchor = (_mbCoastalRand(gx, gz, 12) - 0.5) * 0.34;
+  const units = [
+    {
+      shore: 0.40 + _mbCoastalRand(gx, gz, 40) * 0.03,
+      t: tAnchor - 0.145,
+      y: WATER_Y + 0.068,
+      scale: 0.94 + _mbCoastalRand(gx, gz, 41) * 0.16,
+      mat: 'tetrapodConcrete',
+      salt: 50,
+    },
+    {
+      shore: 0.39 + _mbCoastalRand(gx, gz, 42) * 0.03,
+      t: tAnchor + 0.145,
+      y: WATER_Y + 0.064,
+      scale: 0.92 + _mbCoastalRand(gx, gz, 43) * 0.16,
+      mat: 'tetrapodConcreteDark',
+      salt: 60,
+    },
+    {
+      shore: 0.27 + _mbCoastalRand(gx, gz, 44) * 0.04,
+      t: tAnchor + (_mbCoastalRand(gx, gz, 45) - 0.5) * 0.08,
+      y: WATER_Y + 0.056,
+      scale: 0.96 + _mbCoastalRand(gx, gz, 46) * 0.18,
+      mat: 'tetrapodConcrete',
+      salt: 70,
+    },
+  ];
+  for (let u = 0; u < units.length; u++) {
+    const spec = units[u];
+    const tetra = new THREE.Mesh(tetraGeo, assets.mat(spec.mat));
+    tetra.position.set(info.dx * spec.shore + tx * spec.t, spec.y, info.dz * spec.shore + tz * spec.t);
+    tetra.scale.setScalar(spec.scale);
+    tetra.rotation.set(
+      (_mbCoastalRand(gx, gz, spec.salt + 1) - 0.5) * 0.44,
+      _mbCoastalRand(gx, gz, spec.salt + 2) * Math.PI * 2,
+      (_mbCoastalRand(gx, gz, spec.salt + 3) - 0.5) * 0.44
+    );
+    if (u === 2) tetra.userData = { noCastShadow: true };
+    tetra.raycast = () => {};
+    group.add(tetra);
   }
 }
 
