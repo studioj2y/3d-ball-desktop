@@ -9,11 +9,11 @@ const TIME_PRESETS = {
     skyBot: new THREE.Color('#fbf4e6'),
     fog: new THREE.Color('#f5efe4'),
     sunColor: new THREE.Color('#fff4d6'),
-    sunIntensity: 2.08,
+    sunIntensity: 2.18,
     sunPos: new THREE.Vector3(-9.5, 14, 7.5),
     hemiSky: new THREE.Color('#f4f9ff'),
     hemiGround: new THREE.Color('#d2c2d0'),
-    hemiIntensity: 1.24,
+    hemiIntensity: 1.12,
     waterColor: new THREE.Color('#ffffff'),
     cloudColor: new THREE.Color('#ffffff'),
     beamColor: new THREE.Color('#fff8d4'),
@@ -129,10 +129,10 @@ export class AtmosphereSystem {
 
     this.envMaps = {};
 
-    this.hemiLight = new THREE.HemisphereLight('#f4f9ff', '#d2c2d0', 1.24);
+    this.hemiLight = new THREE.HemisphereLight('#f4f9ff', '#d2c2d0', 1.12);
     scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight('#fff4d6', 2.08);
+    this.dirLight = new THREE.DirectionalLight('#fff4d6', 2.18);
     this.dirLight.position.copy(TIME_PRESETS.day.sunPos);
     this.dirLight.castShadow = true;
     this.dirLight.shadow.mapSize.width = 2048;
@@ -146,7 +146,7 @@ export class AtmosphereSystem {
     this.dirLight.shadow.camera.bottom = -d;
     this.dirLight.shadow.bias = -0.00035;
     this.dirLight.shadow.normalBias = 0.018;
-    this.dirLight.shadow.radius = 2.2;
+    this.dirLight.shadow.radius = 1.45;
     this._shadowTarget = new THREE.Object3D();
     scene.add(this._shadowTarget);
     this.dirLight.target = this._shadowTarget;

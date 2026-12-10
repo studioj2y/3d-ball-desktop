@@ -8,6 +8,8 @@ import {
   pickVillagerProfile,
   computeVillagerLaneOffset,
   stepVillagerBehavior,
+  buildReversedPushPullTrail,
+  resolveVillagerCollisions,
 } from '../js/uxHelpers.js';
 
 test('pickTownLightPositions returns <= 6 well-spaced lamp positions prioritized over buildings', () => {
@@ -74,26 +76,26 @@ test('buildVillagerWalkPath traverses connected stone roads and handles isolated
   assert.deepEqual(buildVillagerWalkPath(st, 8, 12, 4), []);
 });
 
-test('WorldState defaults inkOutline to false, migrates legacy saves, and persists opt-in true', () => {
+test('WorldState defaults inkOutline to true, migrates legacy v2 saves, and persists opt-out false', () => {
   const fresh = new WorldState('test_ink_fresh');
   fresh.loadPreset('bottle');
-  assert.equal(fresh.prefs.inkOutline, false);
-  assert.equal(fresh.prefs.inkDefaultV2Migrated, true);
+  assert.equal(fresh.prefs.inkOutline, true);
+  assert.equal(fresh.prefs.inkDefaultV3Migrated, true);
 
-  // Legacy save without inkDefaultV2Migrated should migrate inkOutline -> false once
+  // Legacy or v2 save without inkDefaultV3Migrated should migrate inkOutline -> true once
   const legacyRaw = fresh.serialize();
-  legacyRaw.prefs.inkOutline = true;
-  delete legacyRaw.prefs.inkDefaultV2Migrated;
+  legacyRaw.prefs.inkOutline = false;
+  delete legacyRaw.prefs.inkDefaultV3Migrated;
   const migrated = new WorldState('test_ink_migrated');
   migrated.deserialize(legacyRaw);
-  assert.equal(migrated.prefs.inkOutline, false);
-  assert.equal(migrated.prefs.inkDefaultV2Migrated, true);
+  assert.equal(migrated.prefs.inkOutline, true);
+  assert.equal(migrated.prefs.inkDefaultV3Migrated, true);
 
-  // Explicit opt-in after v2 migration should persist cleanly
-  migrated.prefs.inkOutline = true;
-  const optedIn = new WorldState('test_ink_optin');
-  optedIn.deserialize(migrated.serialize());
-  assert.equal(optedIn.prefs.inkOutline, true);
+  // Explicit opt-out after v3 migration should persist cleanly
+  migrated.prefs.inkOutline = false;
+  const optedOut = new WorldState('test_ink_optout');
+  optedOut.deserialize(migrated.serialize());
+  assert.equal(optedOut.prefs.inkOutline, false);
 });
 
 test('WorldState persists dofEnabled preference cleanly with true default', () => {
@@ -178,4 +180,44 @@ test('stepVillagerBehavior pauses walkDist during photo/drink/emote, triggers fl
   assert.equal(sawEmoji, true);
   assert.equal(v.action, 'walk');
   assert.equal(v.walkDist, pausedDist);
+});
+
+test('buildReversedPushPullTrail swaps lead and rear cars cleanly without penetration on reversal', () => {
+  const trail = [
+    { s: 0.0, x: 0.0, y: 0.56, z: 0.0, yaw: Math.PI / 2, phase: 'inside', gx: 5, gz: 8, entryDir: 8, exitDir: 2, t: 0.1 },
+    { s: 0.5, x: 0.5, y: 0.56, z: 0.0, yaw: Math.PI / 2, phase: 'inside', gx: 5, gz: 8, entryDir: 8, exitDir: 2, t: 0.6 },
+    { s: 1.0, x: 1.0, y: 0.56, z: 0.0, yaw: Math.PI / 2, phase: 'inside', gx: 6, gz: 8, entryDir: 8, exitDir: 2, t: 0.1 },
+  ];
+  const { leadPoint, reversedTrail } = buildReversedPushPullTrail(trail, 1.0, 0.82);
+  assert.ok(leadPoint);
+  // Old rear car at s = 1.0 - 0.82 = 0.18 becomes new lead at x = 0.18, facing West (-PI/2)
+  assert.ok(Math.abs(leadPoint.x - 0.18) < 1e-5);
+  assert.ok(Math.abs(leadPoint.yaw - (-Math.PI / 2)) < 1e-5);
+  assert.equal(leadPoint.gx, 5);
+  assert.equal(leadPoint.entryDir, 2);
+  assert.equal(leadPoint.exitDir, 8);
+  assert.ok(Math.abs(leadPoint.t - (1 - 0.28)) < 1e-3);
+
+  // Old front car sits at rear of reversedTrail (s = -0.82, x = 1.0)
+  assert.ok(Math.abs(reversedTrail[0].s - (-0.82)) < 1e-5);
+  assert.ok(Math.abs(reversedTrail[0].x - 1.0) < 1e-5);
+  assert.ok(Math.abs(reversedTrail[reversedTrail.length - 1].s) < 1e-6);
+
+  // Double reversal swaps right back cleanly
+  const twice = buildReversedPushPullTrail(reversedTrail, 0.0, 0.82);
+  assert.ok(Math.abs(twice.leadPoint.x - 1.0) < 1e-5);
+  assert.ok(Math.abs(twice.leadPoint.yaw - (Math.PI / 2)) < 1e-5);
+});
+
+test('resolveVillagerCollisions separates overlapping villagers, keeps road bounds, and lets walkers yield', () => {
+  const stationary = { rawX: 0, rawZ: 0, py: 0.57, scaleXZ: 1.0, action: 'photo', sepX: 0, sepZ: 0 };
+  const walker = { rawX: 0.04, rawZ: 0.02, py: 0.57, scaleXZ: 1.0, action: 'walk', sepX: 0, sepZ: 0 };
+  resolveVillagerCollisions([stationary, walker], 0.016);
+
+  const distAfter = Math.hypot(walker.px - stationary.px, walker.pz - stationary.pz);
+  assert.ok(distAfter >= 0.20, `expected separated distance >= 0.20, got ${distAfter}`);
+  const walkerMove = Math.hypot(walker.sepX, walker.sepZ);
+  const statMove = Math.hypot(stationary.sepX, stationary.sepZ);
+  assert.ok(walkerMove > statMove * 2, `walker (${walkerMove}) should yield more than stationary (${statMove})`);
+  assert.ok(walkerMove <= 0.2201 && statMove <= 0.2201);
 });

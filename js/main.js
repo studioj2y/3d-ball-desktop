@@ -505,7 +505,7 @@ class DioramaApp {
     p.currentSkin = this.currentSkin;
     p.speedMult = this.trainSys.speedMultiplier;
     p.compactMode = document.body.classList.contains('compact-mode');
-    p.inkOutline = this.inkPipeline ? this.inkPipeline.inkEnabled : Boolean(p.inkOutline);
+    p.inkOutline = this.inkPipeline ? this.inkPipeline.inkEnabled : Boolean(p.inkOutline !== false);
     p.dofEnabled = this.inkPipeline ? this.inkPipeline.dofEnabled : Boolean(p.dofEnabled !== false);
     p.audio = { ...this.audio.settings };
   }
@@ -545,7 +545,7 @@ class DioramaApp {
     if (chkFree) chkFree.checked = Boolean(p.freeBuild);
 
     syncCycleControlsUi(p);
-    const inkOn = Boolean(p.inkOutline);
+    const inkOn = p.inkOutline !== false;
     const dofOn = p.dofEnabled !== false;
     this.inkPipeline?.setInkEnabled(inkOn);
     this.inkPipeline?.setDofEnabled(dofOn);
@@ -1456,7 +1456,7 @@ class DioramaApp {
 
     // 手绘墨线与纸纹质感开关
     document.getElementById('btn-ink-toggle')?.addEventListener('click', () => {
-      const next = !(this.inkPipeline ? this.inkPipeline.inkEnabled : false);
+      const next = !(this.inkPipeline ? this.inkPipeline.inkEnabled : true);
       this.inkPipeline?.setInkEnabled(next);
       this.state.prefs.inkOutline = next;
       document.getElementById('btn-ink-toggle')?.classList.toggle('active', next);

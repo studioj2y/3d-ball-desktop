@@ -31,6 +31,8 @@ import {
   pickVillagerProfile,
   computeVillagerLaneOffset,
   stepVillagerBehavior,
+  buildReversedPushPullTrail,
+  resolveVillagerCollisions,
 } from './uxHelpers.js';
 
 const _TS_GATE_X = HALF_GRID + 0.5;
@@ -94,8 +96,83 @@ function _trMergeMeshes(meshes, material, withVertexColors = true) {
   return new THREE.Mesh(mergedGeo, material);
 }
 
-function createCarMesh(skin, isLead, trainId) {
+function _trAttachEndLights(car, skin, zDir, trainId) {
+  const headlightMat = new THREE.MeshLambertMaterial({
+    color: '#fff8d4',
+    emissive: '#ffe68a',
+    emissiveIntensity: 0.9,
+  });
+  const hlY = skin.isSteam && zDir > 0 ? 0.25 : 0.17;
+  const hl = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), headlightMat);
+  hl.position.set(0, hlY, zDir * 0.365);
+  hl.castShadow = false;
+  hl.receiveShadow = false;
+  hl.userData = { interactType: 'train', trainId };
+  car.add(hl);
+
+  const tailLightMat = new THREE.MeshLambertMaterial({
+    color: '#7a1c24',
+    emissive: '#ff3838',
+    emissiveIntensity: 0.05,
+  });
+  const tlY = skin.isSteam && zDir > 0 ? 0.095 : 0.145;
+  const tlZ = zDir * (skin.isSteam && zDir > 0 ? 0.356 : 0.364);
+  for (const sx of [-0.105, 0.105]) {
+    const tl = new THREE.Mesh(new THREE.SphereGeometry(0.020, 6, 6), tailLightMat);
+    tl.position.set(sx, tlY, tlZ);
+    tl.castShadow = false;
+    tl.receiveShadow = false;
+    tl.userData = { interactType: 'train', trainId };
+    car.add(tl);
+  }
+
+  const beamMat = createVolumetricBeamMaterial('#ffeaa1', 0.02);
+  const coneGeo = new THREE.ConeGeometry(0.24, 1.35, 10, 1, true);
+  coneGeo.translate(0, -0.675, 0);
+  coneGeo.rotateX(zDir > 0 ? -Math.PI / 2 : Math.PI / 2);
+  const beamMesh = new THREE.Mesh(coneGeo, beamMat);
+  beamMesh.position.set(0, 0.18, zDir * 0.38);
+  beamMesh.visible = false;
+  beamMesh.castShadow = false;
+  beamMesh.receiveShadow = false;
+  beamMesh.raycast = () => {};
+  car.add(beamMesh);
+
+  const headSpot = new THREE.SpotLight('#ffe8a6', 0, 5.8, Math.PI * 0.25, 0.72, 1.6);
+  headSpot.castShadow = false;
+  headSpot.visible = false;
+  headSpot.position.set(0, 0.22, zDir * 0.38);
+  headSpot.target.position.set(0, 0.05, zDir * 3.2);
+  car.add(headSpot);
+  car.add(headSpot.target);
+
+  return { headlightMat, tailLightMat, beamMat, beamMesh, headSpot };
+}
+
+function _trSetEndLightState(endRig, isLeading, lightGain, carAlpha) {
+  if (!endRig) return;
+  if (endRig.headlightMat) {
+    endRig.headlightMat.emissiveIntensity = isLeading ? (0.85 + lightGain * 1.35) : 0.04;
+  }
+  if (endRig.tailLightMat) {
+    endRig.tailLightMat.emissiveIntensity = isLeading ? 0.04 : (1.25 + lightGain * 1.45);
+  }
+  if (endRig.beamMat) {
+    const beamOp = isLeading ? lightGain * 0.24 * carAlpha : 0;
+    endRig.beamMat.uniforms.uOpacity.value = beamOp;
+    if (endRig.beamMesh) endRig.beamMesh.visible = beamOp > 0.01;
+  }
+  if (endRig.headSpot) {
+    const hsInt = isLeading ? lightGain * 3.8 * carAlpha : 0;
+    endRig.headSpot.intensity = hsInt;
+    endRig.headSpot.visible = hsInt > 0.03;
+  }
+}
+
+function createCarMesh(skin, isLead, trainId, opts = {}) {
   const car = new THREE.Group();
+  const hasCab = opts.hasCab !== undefined ? Boolean(opts.hasCab) : isLead;
+  const dualCab = Boolean(opts.dualCab);
 
   const primaryMat = new THREE.MeshBasicMaterial({ color: skin.primary });
   const secondaryMat = new THREE.MeshBasicMaterial({ color: skin.secondary });
@@ -237,31 +314,33 @@ function createCarMesh(skin, isLead, trainId) {
       bodyParts.push(brow);
     }
 
-    // 主车头复古圆形头标（Headmark）、行先指示牌与黄铜头灯圈
-    if (isLead) {
+    // 驾驶室前端（两节对称车厢前后均配；单节双头车厢前后两端均配）与受电弓
+    const addEndCabDetails = zSign => {
       const headRimMat = mkMat('#e65242');
       const headFaceMat = mkMat('#f7e4a1');
       const boardMat = mkMat('#26303d');
 
       const headRim = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.012, 12), headRimMat);
       headRim.rotation.x = Math.PI / 2;
-      headRim.position.set(0, 0.218, 0.364);
+      headRim.position.set(0, 0.218, zSign * 0.364);
       bodyParts.push(headRim);
 
       const headFace = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.015, 12), headFaceMat);
       headFace.rotation.x = Math.PI / 2;
-      headFace.position.set(0, 0.218, 0.365);
+      headFace.position.set(0, 0.218, zSign * 0.365);
       bodyParts.push(headFace);
 
       const destBoard = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.024, 0.014), boardMat);
-      destBoard.position.set(0, 0.368, 0.358);
+      destBoard.position.set(0, 0.368, zSign * 0.358);
       bodyParts.push(destBoard);
 
       const hlBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.020, 10), accentMat);
       hlBezel.rotation.x = Math.PI / 2;
-      hlBezel.position.set(0, 0.17, 0.362);
+      hlBezel.position.set(0, 0.17, zSign * 0.362);
       bodyParts.push(hlBezel);
-    }
+    };
+    if (hasCab) addEndCabDetails(1);
+    if (dualCab) addEndCabDetails(-1);
 
     // 弧形桶拱车顶 + 雨槽边饰 + 双冷气机箱 + 通风帽
     const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(0.328, 0.024, 0.70), roofMat);
@@ -293,8 +372,8 @@ function createCarMesh(skin, isLead, trainId) {
       bodyParts.push(ventCap);
     }
 
-    // 主车菱形集电弓 + 白色绝缘瓷瓶 + 双受电滑板
-    if (isLead) {
+    // 菱形集电弓 + 白色绝缘瓷瓶 + 双受电滑板（双节对称车厢前后节均配，保证正反向视觉对称）
+    if (hasCab) {
       const insulMat = mkMat('#f4f0e8');
       const pantoBase = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.016, 0.15), darkMat);
       pantoBase.position.set(0, 0.436, -0.21);
@@ -352,51 +431,29 @@ function createCarMesh(skin, isLead, trainId) {
   darkMat.dispose();
   for (const m of extraMats) m.dispose();
 
-  // 头灯与柔和体积光束（不投射阴影、外围羽化，配真实聚光灯）
-  let beamMat = null;
-  let beamMesh = null;
-  let headSpot = null;
-  let headlightMat = null;
-  if (isLead) {
-    headlightMat = new THREE.MeshLambertMaterial({
-      color: '#fff8d4',
-      emissive: '#ffe68a',
-      emissiveIntensity: 1.4,
-    });
-    const hl = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), headlightMat);
-    hl.position.set(0, skin.isSteam ? 0.25 : 0.17, 0.365);
-    hl.castShadow = false;
-    hl.receiveShadow = false;
-    hl.userData = { interactType: 'train', trainId };
-    car.add(hl);
-
-    beamMat = createVolumetricBeamMaterial('#ffeaa1', 0.02);
-    const coneGeo = new THREE.ConeGeometry(0.24, 1.35, 10, 1, true);
-    coneGeo.translate(0, -0.675, 0);
-    coneGeo.rotateX(-Math.PI / 2);
-    beamMesh = new THREE.Mesh(coneGeo, beamMat);
-    beamMesh.position.set(0, 0.18, 0.38);
-    beamMesh.visible = false;
-    beamMesh.castShadow = false;
-    beamMesh.receiveShadow = false;
-    beamMesh.raycast = () => {};
-    car.add(beamMesh);
-
-    headSpot = new THREE.SpotLight('#ffe8a6', 0, 5.8, Math.PI * 0.25, 0.72, 1.6);
-    headSpot.castShadow = false;
-    headSpot.visible = false;
-    headSpot.position.set(0, 0.22, 0.38);
-    headSpot.target.position.set(0, 0.05, 3.2);
-    car.add(headSpot);
-    car.add(headSpot.target);
-  }
+  // 头灯、双点红尾灯与柔和体积光束（不投射阴影、外围羽化，配真实聚光灯）
+  const frontEnd = (hasCab || isLead) ? _trAttachEndLights(car, skin, 1, trainId) : null;
+  const rearEnd = dualCab ? _trAttachEndLights(car, skin, -1, trainId) : null;
 
   const fadeMats = [bodyMat, winMat];
-  if (headlightMat) fadeMats.push(headlightMat);
+  if (frontEnd?.headlightMat) fadeMats.push(frontEnd.headlightMat);
+  if (frontEnd?.tailLightMat) fadeMats.push(frontEnd.tailLightMat);
+  if (rearEnd?.headlightMat) fadeMats.push(rearEnd.headlightMat);
+  if (rearEnd?.tailLightMat) fadeMats.push(rearEnd.tailLightMat);
 
   const shadowMeshes = bodyMesh ? [bodyMesh] : [];
 
-  return { group: car, winMat, beamMat, beamMesh, headSpot, fadeMats, shadowMeshes };
+  return {
+    group: car,
+    winMat,
+    frontEnd,
+    rearEnd,
+    beamMat: frontEnd?.beamMat || null,
+    beamMesh: frontEnd?.beamMesh || null,
+    headSpot: frontEnd?.headSpot || null,
+    fadeMats,
+    shadowMeshes,
+  };
 }
 
 function setCarAlpha(car, alpha) {
@@ -730,9 +787,11 @@ class TrainInstance {
     this.smokeTimer = 0;
     this.clackAccum = 0;
 
-    // 弧长历史轨迹缓冲，用于多节车厢平滑滞后跟随
+    // 弧长历史轨迹缓冲，用于多节车厢平滑滞后跟随与无穿透推拉折返
+    this.leadIdx = 0;
+    this.singleFrontEnd = 0;
     this.totalDist = 0;
-    this.trail = []; // { s, x, y, z, yaw }
+    this.trail = []; // { s, x, y, z, yaw, phase, portalSide, gx, gz, entryDir, exitDir, t }
     this.headPos = new THREE.Vector3(-(_TS_GATE_X + 1.6), RAIL_Y, _TS_PORTAL_Z);
     this.headYaw = Math.PI * 0.5;
   }
@@ -743,11 +802,18 @@ class TrainInstance {
     }
     this.cars = [];
     const numCars = this.skin.cars || 1;
+    const isSym2Car = numCars >= 2;
+    const dualCab = numCars === 1;
     for (let i = 0; i < numCars; i++) {
-      const c = createCarMesh(this.skin, i === 0, this.id);
+      const c = createCarMesh(this.skin, i === 0, this.id, {
+        hasCab: i === 0 || isSym2Car,
+        dualCab,
+      });
       this.cars.push(c);
       this.root.add(c.group);
     }
+    this.leadIdx = 0;
+    this.singleFrontEnd = 0;
   }
 
   setSkin(skinId) {
@@ -775,8 +841,15 @@ class TrainInstance {
         y: this.headPos.y,
         z: this.headPos.z,
         yaw: this.headYaw,
+        phase: this.phase,
+        portalSide: this.portalSide,
+        gx: this.gx,
+        gz: this.gz,
+        entryDir: this.entryDir,
+        exitDir: this.exitDir,
+        t: this.t,
       });
-      if (this.trail.length > 120) this.trail.shift();
+      if (this.trail.length > 140) this.trail.shift();
     }
   }
 
@@ -785,6 +858,8 @@ class TrainInstance {
     this.phase = 'approach';
     this.active = true;
     this.root.visible = true;
+    this.leadIdx = 0;
+    this.singleFrontEnd = 0;
     this.stopTimer = 0;
     this.pendingStationStop = false;
     this.lastStationKey = '';
@@ -804,6 +879,13 @@ class TrainInstance {
         y: RAIL_Y,
         z: _TS_PORTAL_Z,
         yaw: this.headYaw,
+        phase: 'approach',
+        portalSide: side,
+        gx: 0,
+        gz: 0,
+        entryDir: 0,
+        exitDir: 0,
+        t: 0,
       });
     }
 
@@ -812,6 +894,46 @@ class TrainInstance {
     }
     this.syncCars(0, 0);
     return true;
+  }
+
+  _seedBackTrackMeta(state, gx, gz, entryDir, exitDir, t, backDist) {
+    const curLen = Math.max(0.25, getSegmentArcLength(entryDir, exitDir));
+    const curBack = t * curLen;
+    if (backDist <= curBack || entryDir === 0) {
+      const bt = curLen > 0 ? Math.max(0.001, t - backDist / curLen) : t;
+      return { phase: 'inside', portalSide: 'west', gx, gz, entryDir, exitDir, t: bt };
+    }
+    let cGx = gx;
+    let cGz = gz;
+    let cEntry = entryDir;
+    let rem = backDist - curBack;
+    for (let step = 0; step < 3; step++) {
+      const info = DIR_INFO[cEntry];
+      if (!info) break;
+      const px = cGx + info.dx;
+      const pz = cGz + info.dz;
+      const prevTile = state.getTile(px, pz);
+      if (!prevTile || !(prevTile.trackMask & info.opp)) break;
+      const pExit = info.opp;
+      const dirs = maskToDirs(prevTile.trackMask);
+      let pEntry = 0;
+      if (dirs.length === 2) {
+        pEntry = dirs[0] === pExit ? dirs[1] : dirs[0];
+      } else if (dirs.length >= 3) {
+        const others = dirs.filter(d => d !== pExit);
+        pEntry = others[0] || 0;
+      }
+      const pLen = Math.max(0.25, getSegmentArcLength(pEntry, pExit));
+      if (rem <= pLen || pEntry === 0) {
+        const pt = Math.max(0.001, 1 - rem / pLen);
+        return { phase: 'inside', portalSide: 'west', gx: px, gz: pz, entryDir: pEntry, exitDir: pExit, t: pt };
+      }
+      rem -= pLen;
+      cGx = px;
+      cGz = pz;
+      cEntry = pEntry;
+    }
+    return { phase: 'inside', portalSide: 'west', gx: cGx, gz: cGz, entryDir: cEntry, exitDir, t: 0.01 };
   }
 
   placeOnTrack(state, offsetSteps = 0) {
@@ -834,6 +956,8 @@ class TrainInstance {
     this.t = 0.25;
     this.active = true;
     this.root.visible = true;
+    this.leadIdx = 0;
+    this.singleFrontEnd = 0;
     this.stopTimer = 0;
     this.pendingStationStop = false;
     this.lastStationKey = '';
@@ -847,12 +971,16 @@ class TrainInstance {
 
     for (let k = 24; k >= 0; k--) {
       const back = k * 0.05;
+      const meta = this._seedBackTrackMeta(state, this.gx, this.gz, this.entryDir, this.exitDir, this.t, back);
+      const bPt = sampleTileSegment(meta.gx, meta.gz, meta.entryDir, meta.exitDir, meta.t);
+      const bYaw = Math.atan2(bPt.tx, bPt.tz);
       this.trail.push({
         s: -back,
-        x: cur.wx - cur.tx * back,
-        y: cur.wy,
-        z: cur.wz - cur.tz * back,
-        yaw,
+        x: k === 0 ? cur.wx : bPt.wx,
+        y: k === 0 ? cur.wy : bPt.wy,
+        z: k === 0 ? cur.wz : bPt.wz,
+        yaw: k === 0 ? yaw : bYaw,
+        ...meta,
       });
     }
 
@@ -953,15 +1081,12 @@ class TrainInstance {
         this.totalDist += used;
 
         if (this.exitDir === 0) {
-          this.stopTimer = 0.9;
-          const prevEntry = this.entryDir;
-          this.entryDir = 0;
-          this.exitDir = prevEntry;
-          this.t = 0.04;
+          this.t = 0.995;
           const cur = sampleTileSegment(this.gx, this.gz, this.entryDir, this.exitDir, this.t);
           this.headPos.set(cur.wx, cur.wy, cur.wz);
           this.headYaw = Math.atan2(cur.tx, cur.tz);
           this.recordTrailPoint();
+          this.reversePushPull(state, 0.9);
           return;
         }
 
@@ -986,15 +1111,12 @@ class TrainInstance {
         const nz = this.gz + info.dz;
         const nextTile = state.getTile(nx, nz);
         if (!nextTile || !(nextTile.trackMask & info.opp)) {
-          this.stopTimer = 0.85;
-          const oldEntry = this.entryDir;
-          this.entryDir = this.exitDir;
-          this.exitDir = oldEntry;
-          this.t = 0.02;
+          this.t = 0.995;
           const cur = sampleTileSegment(this.gx, this.gz, this.entryDir, this.exitDir, this.t);
           this.headPos.set(cur.wx, cur.wy, cur.wz);
           this.headYaw = Math.atan2(cur.tx, cur.tz);
           this.recordTrailPoint();
+          this.reversePushPull(state, 0.85);
           return;
         }
         this.gx = nx;
@@ -1026,25 +1148,65 @@ class TrainInstance {
     this.lastStationKey = '';
   }
 
-  flipDirection(state) {
+  reversePushPull(state, stopSec = 0.85) {
     if (!this.active) return;
+
+    if (this.cars.length > 1) {
+      // 将当前瞬时车头压入轨迹末点，保证截取的 [totalDist - 0.82, totalDist] 与双节间距完全吻合
+      this.trail.push({
+        s: this.totalDist,
+        x: this.headPos.x,
+        y: this.headPos.y,
+        z: this.headPos.z,
+        yaw: this.headYaw,
+        phase: this.phase,
+        portalSide: this.portalSide,
+        gx: this.gx,
+        gz: this.gz,
+        entryDir: this.entryDir,
+        exitDir: this.exitDir,
+        t: this.t,
+      });
+      const { leadPoint, reversedTrail } = buildReversedPushPullTrail(this.trail, this.totalDist, 0.82);
+      if (leadPoint && (leadPoint.phase !== 'inside' || state.getTile(leadPoint.gx, leadPoint.gz)?.trackMask > 0)) {
+        this.leadIdx = 1 - this.leadIdx;
+        this.phase = leadPoint.phase;
+        this.portalSide = leadPoint.portalSide;
+        this.gx = leadPoint.gx;
+        this.gz = leadPoint.gz;
+        this.entryDir = leadPoint.entryDir;
+        this.exitDir = leadPoint.exitDir;
+        this.t = leadPoint.t;
+        this.headPos.set(leadPoint.x, leadPoint.y, leadPoint.z);
+        this.headYaw = leadPoint.yaw;
+        this.trail = reversedTrail;
+        this.totalDist = 0;
+        this.stopTimer = stopSec;
+        this.pendingStationStop = false;
+        this.lastStationKey = '';
+        return;
+      }
+    }
+
+    // 单节双驾驶室电车（或后方轨道刚被拆除时的兜底）：车身原地不转向，仅切换前后车灯方向后逆行
+    if (this.cars.length === 1) {
+      this.singleFrontEnd = 1 - this.singleFrontEnd;
+    }
     if (this.phase === 'inside') {
       const oldEntry = this.entryDir;
       const oldExit = this.exitDir;
       if (oldExit === 0) {
         this.entryDir = 0;
         this.exitDir = oldEntry;
-        this.t = 1 - this.t;
       } else if (oldEntry === 0) {
         this.entryDir = oldExit;
         this.exitDir = 0;
-        this.t = 1 - this.t;
       } else {
         this.entryDir = oldExit;
         this.exitDir = oldEntry;
-        this.t = 1 - this.t;
       }
-      this.stopTimer = 0.15;
+      this.t = Math.max(0.001, Math.min(0.999, 1 - this.t));
+      this.headYaw += Math.PI;
     } else if (this.phase === 'approach') {
       this.phase = 'depart';
       this.headYaw += Math.PI;
@@ -1052,6 +1214,13 @@ class TrainInstance {
       this.phase = 'approach';
       this.headYaw += Math.PI;
     }
+    this.stopTimer = stopSec;
+    this.pendingStationStop = false;
+    this.lastStationKey = '';
+  }
+
+  flipDirection(state) {
+    this.reversePushPull(state, 0.15);
   }
 
   sampleTrailAt(targetS) {
@@ -1086,34 +1255,40 @@ class TrainInstance {
     if (!this.active || this.phase === 'wait') {
       for (const c of this.cars) {
         c.group.visible = false;
-        if (c.headSpot) c.headSpot.intensity = 0;
+        _trSetEndLightState(c.frontEnd, false, 0, 0);
+        _trSetEndLightState(c.rearEnd, false, 0, 0);
       }
       return;
     }
 
-    this.cars[0].group.position.set(this.headPos.x, this.headPos.y + bounceY, this.headPos.z);
-    this.cars[0].group.rotation.y = this.headYaw;
-
     if (this.cars.length > 1) {
+      const leadCar = this.cars[this.leadIdx] || this.cars[0];
+      const rearCar = this.cars[1 - this.leadIdx];
+      leadCar.group.position.set(this.headPos.x, this.headPos.y + bounceY, this.headPos.z);
+      leadCar.group.rotation.y = this.headYaw;
+
       const p2 = this.sampleTrailAt(this.totalDist - 0.82);
-      this.cars[1].group.position.set(p2.x, p2.y + bounceY, p2.z);
-      this.cars[1].group.rotation.y = p2.yaw;
+      rearCar.group.position.set(p2.x, p2.y + bounceY, p2.z);
+      rearCar.group.rotation.y = p2.yaw + Math.PI;
+    } else if (this.cars.length === 1) {
+      const single = this.cars[0];
+      single.group.position.set(this.headPos.x, this.headPos.y + bounceY, this.headPos.z);
+      single.group.rotation.y = this.singleFrontEnd === 0 ? this.headYaw : this.headYaw + Math.PI;
     }
 
-    for (const c of this.cars) {
+    for (let i = 0; i < this.cars.length; i++) {
+      const c = this.cars[i];
       const outsideDist = Math.max(0, Math.abs(c.group.position.x) - 6.95);
       const carAlpha = outsideDist > 0 ? Math.max(0, 1 - outsideDist / 3.0) : 1;
       setCarAlpha(c, carAlpha);
       c.winMat.emissiveIntensity = 0.22 + lightGain * 1.45;
-      if (c.beamMat) {
-        const beamOp = lightGain * 0.24 * carAlpha;
-        c.beamMat.uniforms.uOpacity.value = beamOp;
-        if (c.beamMesh) c.beamMesh.visible = beamOp > 0.01;
-      }
-      if (c.headSpot) {
-        const hsInt = lightGain * 3.8 * carAlpha;
-        c.headSpot.intensity = hsInt;
-        c.headSpot.visible = hsInt > 0.03;
+      if (this.cars.length === 1) {
+        const frontIsLead = this.singleFrontEnd === 0;
+        _trSetEndLightState(c.frontEnd, frontIsLead, lightGain, carAlpha);
+        _trSetEndLightState(c.rearEnd, !frontIsLead, lightGain, carAlpha);
+      } else {
+        const isLeadCar = i === this.leadIdx;
+        _trSetEndLightState(c.frontEnd, isLeadCar, lightGain, carAlpha);
       }
     }
   }
@@ -1157,15 +1332,18 @@ class TrainInstance {
       }
     }
 
-    // 蒸汽机车噗噗冒白烟
-    if (this.skin.isSteam && speedMult > 0.05 && this.stopTimer <= 0 && Math.abs(this.headPos.x) < _TS_STEAM_CUTOFF_X) {
+    // 蒸汽机车噗噗冒白烟（仅从机车本节烟囱冒出）
+    const steamCar = this.cars[0];
+    const steamPos = steamCar ? steamCar.group.position : this.headPos;
+    const steamYaw = steamCar ? steamCar.group.rotation.y : this.headYaw;
+    if (this.skin.isSteam && speedMult > 0.05 && this.stopTimer <= 0 && Math.abs(steamPos.x) < _TS_STEAM_CUTOFF_X) {
       this.smokeTimer += dt * (0.8 + speedMult);
       if (this.smokeTimer >= 0.24) {
         this.smokeTimer = 0;
         if (callbacks?.onSteamPuff) {
-          const sx = this.headPos.x + Math.sin(this.headYaw) * 0.24;
-          const sz = this.headPos.z + Math.cos(this.headYaw) * 0.24;
-          callbacks.onSteamPuff(sx, this.headPos.y + 0.48, sz);
+          const sx = steamPos.x + Math.sin(steamYaw) * 0.24;
+          const sz = steamPos.z + Math.cos(steamYaw) * 0.24;
+          callbacks.onSteamPuff(sx, steamPos.y + 0.48, sz);
         }
       }
     }
@@ -1308,7 +1486,9 @@ export class TrainAndLifeSystem {
       }
     }
 
-    const maxVillagers = Math.min(12, roadCells.length);
+    const maxVillagers = roadCells.length > 0
+      ? Math.min(24, Math.max(Math.min(6, roadCells.length * 2), Math.round(roadCells.length * 1.35)))
+      : 0;
     if (maxVillagers > 0) {
       const sharedVillagerMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true });
       const sharedPropMat = new THREE.MeshLambertMaterial({
@@ -1340,13 +1520,20 @@ export class TrainAndLifeSystem {
           cx: wx,
           cz: wz,
           baseY,
+          py: baseY,
+          rawX: wx,
+          rawZ: wz,
+          px: wx,
+          pz: wz,
+          sepX: 0,
+          sepZ: 0,
           phase: i * 1.7,
           speed: prof.speed,
           hopFreq: prof.hopFreq,
           hopAmp: prof.hopAmp,
-          laneSign: prof.laneSign,
+          laneSign: i % 2 === 0 ? 1 : -1,
           laneMag: prof.laneMag,
-          walkDist: i * 1.15,
+          walkDist: i * 0.92 + (i % 3) * 0.37,
           curOffX: 0,
           curOffZ: 0,
           radius: 0.14,
@@ -1448,7 +1635,7 @@ export class TrainAndLifeSystem {
 
       const flashTex = _trGetFlashTexture();
       if (flashTex) {
-        for (let fi = 0; fi < 4; fi++) {
+        for (let fi = 0; fi < 6; fi++) {
           const spMat = new THREE.SpriteMaterial({
             map: flashTex,
             color: '#fffef4',
@@ -1596,7 +1783,7 @@ export class TrainAndLifeSystem {
       }
     }
 
-    // 6. 居民沿路边散步、停留拍照（含闪光灯）/喝水/表情包气泡 与海面小船统一 60fps 丝滑插值
+    // 6. 居民沿路边散步、二维碰撞避让、停留拍照/喝水/表情包气泡 与海面小船统一 60fps 丝滑插值
     if (this.villagers.length > 0 && this.villagerShadowInst) {
       const stepDt = Math.max(0.016, dt);
       const yawLerp = Math.min(1, stepDt * 10);
@@ -1604,7 +1791,6 @@ export class TrainAndLifeSystem {
       const envMood = callbacks?.envMood || {};
       let flashUsed = 0;
 
-      this._dummy.rotation.order = 'YXZ';
       for (const v of this.villagers) {
         if (!v.inst) continue;
         const beh = stepVillagerBehavior(v, dt, time, envMood);
@@ -1648,8 +1834,9 @@ export class TrainAndLifeSystem {
           v.curOffX += (ox - v.curOffX) * laneLerp;
           v.curOffZ += (oz - v.curOffZ) * laneLerp;
         }
-        const px = bx + v.curOffX;
-        const pz = bz + v.curOffZ;
+        v.rawX = bx + v.curOffX;
+        v.rawZ = bz + v.curOffZ;
+        v.py = py;
 
         const baseYaw = Math.atan2(tx, tz);
         let targetYaw = baseYaw;
@@ -1684,9 +1871,26 @@ export class TrainAndLifeSystem {
           const diff = ((targetYaw - v.curYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
           v.curYaw += diff * yawLerp;
         }
+        v._beh = beh;
+        v._pitchX = pitchX;
+        v._waddleZ = waddleZ;
+        v._hop = hop;
+        v._sip = sip;
+      }
+
+      resolveVillagerCollisions(this.villagers, stepDt);
+
+      this._dummy.rotation.order = 'YXZ';
+      for (const v of this.villagers) {
+        if (!v.inst) continue;
+        const px = v.px;
+        const pz = v.pz;
+        const py = v.py;
+        const hop = v._hop || 0;
+        const sip = v._sip || 0;
 
         this._dummy.position.set(px, py + hop, pz);
-        this._dummy.rotation.set(pitchX, v.curYaw, waddleZ);
+        this._dummy.rotation.set(v._pitchX || 0, v.curYaw || 0, v._waddleZ || 0);
         this._dummy.scale.set(v.scaleXZ, v.scaleY, v.scaleXZ);
         this._dummy.updateMatrix();
         v.inst.setMatrixAt(v.instIdx, this._dummy.matrix);
@@ -1698,15 +1902,15 @@ export class TrainAndLifeSystem {
         this._dummy.updateMatrix();
         this.villagerShadowInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
 
-        const fwdX = Math.sin(v.curYaw);
-        const fwdZ = Math.cos(v.curYaw);
+        const fwdX = Math.sin(v.curYaw || 0);
+        const fwdZ = Math.cos(v.curYaw || 0);
 
         if (this.villagerPhoneInst) {
           if (v.action === 'photo') {
             const pDist = 0.092 * v.scaleXZ;
             const pScale = v.scaleXZ * 1.15;
             this._dummy.position.set(px + fwdX * pDist, py + 0.145 * v.scaleY + hop, pz + fwdZ * pDist);
-            this._dummy.rotation.set(-0.08, v.curYaw, 0);
+            this._dummy.rotation.set(-0.08, v.curYaw || 0, 0);
             this._dummy.scale.set(pScale, pScale, pScale);
           } else {
             this._dummy.position.set(0, -10, 0);
@@ -1722,7 +1926,7 @@ export class TrainAndLifeSystem {
             const dDist = 0.072 * v.scaleXZ;
             const dScale = v.scaleXZ * 1.15;
             this._dummy.position.set(px + fwdX * dDist, py + (0.125 + sip * 0.032) * v.scaleY, pz + fwdZ * dDist);
-            this._dummy.rotation.set(-0.25 - sip * 0.72, v.curYaw, 0);
+            this._dummy.rotation.set(-0.25 - sip * 0.72, v.curYaw || 0, 0);
             this._dummy.scale.set(dScale, dScale, dScale);
           } else {
             this._dummy.position.set(0, -10, 0);
@@ -1745,9 +1949,9 @@ export class TrainAndLifeSystem {
           sp.visible = sp.material.opacity > 0.02;
         }
 
-        if (beh.emoteEmoji && callbacks?.onVillagerEmote && (time - this._lastGlobalEmoteTime >= 1.15)) {
+        if (v._beh?.emoteEmoji && callbacks?.onVillagerEmote && (time - this._lastGlobalEmoteTime >= 1.15)) {
           this._lastGlobalEmoteTime = time;
-          callbacks.onVillagerEmote(px, py + 0.24 * v.scaleY, pz, beh.emoteEmoji);
+          callbacks.onVillagerEmote(px, py + 0.24 * v.scaleY, pz, v._beh.emoteEmoji);
         }
       }
       this._dummy.rotation.order = 'XYZ';

@@ -47,7 +47,7 @@ export const MOTION_EASE = {
 const _MQ_TIER_PROFILES = {
   3: { tier: 3, label: '高清手绘', dprCap: 2.0, halfResInk: false, shadowRefreshStep: 1, inkSamples: 4 },
   2: { tier: 2, label: '均衡流畅', dprCap: 1.5, halfResInk: false, shadowRefreshStep: 1, inkSamples: 2 },
-  1: { tier: 1, label: '轻享省电', dprCap: 1.0, halfResInk: true, shadowRefreshStep: 2, inkSamples: 0 },
+  1: { tier: 1, label: '轻享省电', dprCap: 1.0, halfResInk: false, shadowRefreshStep: 2, inkSamples: 0 },
 };
 
 export class AdaptiveQualityGovernor {
@@ -106,13 +106,13 @@ export class AdaptiveQualityGovernor {
 
     const sorted = [...this.windowFrames].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
-    const longThresh = Math.max(24, median * 1.45);
+    const longThresh = Math.max(28, median * 1.55);
     let longCount = 0;
     for (let i = 0; i < this.windowFrames.length; i++) {
       if (this.windowFrames[i] > longThresh) longCount++;
     }
 
-    if ((longCount >= 3 || median > 22) && this.tier > 1) {
+    if ((longCount >= 5 || median > 28) && this.tier > 1) {
       this.tier -= 1;
       this.settleFrames = 25;
       this.coolCounter = 0;

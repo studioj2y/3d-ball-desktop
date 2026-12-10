@@ -418,15 +418,15 @@ export function computeMiniatureDofParams(camDist, opts = {}) {
       radialInner: 0.16,
       radialOuter: 0.44,
       ellipseAspect: 0.80,
-      bandInnerY: 0.195,
-      bandOuterY: 0.455,
+      bandInnerY: 0.19,
+      bandOuterY: 0.435,
       bandInnerX: 0.37,
-      bandOuterX: 0.505,
-      edgeBlurX: 0.78,
-      blurSpread: tier <= 1 ? 1.40 : 2.60,
-      focusBand: 0.195,
-      cocRamp: 0.26,
-      maxBlurPx: tier <= 1 ? 4.8 : 9.4,
+      bandOuterX: 0.50,
+      edgeBlurX: 0.80,
+      blurSpread: tier <= 1 ? 1.55 : 2.75,
+      focusBand: 0.19,
+      cocRamp: 0.245,
+      maxBlurPx: tier <= 1 ? 5.2 : 9.8,
     };
   }
   return {
@@ -434,15 +434,15 @@ export function computeMiniatureDofParams(camDist, opts = {}) {
     radialInner: 0.21,
     radialOuter: 0.54,
     ellipseAspect: 0.72,
-    bandInnerY: 0.245,
-    bandOuterY: 0.485,
+    bandInnerY: 0.24,
+    bandOuterY: 0.455,
     bandInnerX: 0.41,
-    bandOuterX: 0.515,
-    edgeBlurX: 0.70,
-    blurSpread: tier <= 1 ? 1.40 : 2.25,
-    focusBand: 0.245,
-    cocRamp: 0.24,
-    maxBlurPx: tier <= 1 ? 4.6 : 9.0,
+    bandOuterX: 0.51,
+    edgeBlurX: 0.74,
+    blurSpread: tier <= 1 ? 1.55 : 2.45,
+    focusBand: 0.24,
+    cocRamp: 0.215,
+    maxBlurPx: tier <= 1 ? 5.0 : 9.6,
   };
 }
 
@@ -658,4 +658,203 @@ export function stepVillagerBehavior(v, dt, time = 0, env = {}, rng = Math.rando
 
   void time;
   return { flashTriggered, emoteEmoji };
+}
+
+function _uxWrapAngle(rad) {
+  let a = rad;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function _uxReverseTrailMeta(pt) {
+  let phase = pt.phase || 'inside';
+  let entryDir = pt.entryDir || 0;
+  let exitDir = pt.exitDir || 0;
+  let t = Number.isFinite(pt.t) ? pt.t : 0.5;
+  if (phase === 'inside') {
+    if (exitDir === 0) {
+      entryDir = 0;
+      exitDir = pt.entryDir || 0;
+    } else if (entryDir === 0) {
+      entryDir = pt.exitDir || 0;
+      exitDir = 0;
+    } else {
+      entryDir = pt.exitDir || 0;
+      exitDir = pt.entryDir || 0;
+    }
+    t = Math.max(0.001, Math.min(0.999, 1 - t));
+  } else if (phase === 'approach') {
+    phase = 'depart';
+  } else if (phase === 'depart') {
+    phase = 'approach';
+  }
+  return {
+    phase,
+    portalSide: pt.portalSide || 'west',
+    gx: pt.gx || 0,
+    gz: pt.gz || 0,
+    entryDir,
+    exitDir,
+    t,
+  };
+}
+
+function _uxSampleTrail(arr, targetS) {
+  if (!arr || arr.length === 0) return null;
+  if (targetS <= arr[0].s) return { ...arr[0], s: targetS };
+  const last = arr[arr.length - 1];
+  if (targetS >= last.s) return { ...last, s: targetS };
+
+  for (let i = arr.length - 2; i >= 0; i--) {
+    if (arr[i].s <= targetS) {
+      const a = arr[i];
+      const b = arr[i + 1];
+      const span = (b.s - a.s) || 1;
+      const alpha = (targetS - a.s) / span;
+      const dYaw = _uxWrapAngle(b.yaw - a.yaw);
+      const sameSeg =
+        a.phase === b.phase &&
+        a.gx === b.gx &&
+        a.gz === b.gz &&
+        a.entryDir === b.entryDir &&
+        a.exitDir === b.exitDir;
+      const metaSrc = alpha >= 0.5 ? b : a;
+      const t = sameSeg
+        ? (Number(a.t) || 0) + ((Number(b.t) || 0) - (Number(a.t) || 0)) * alpha
+        : (Number.isFinite(metaSrc.t) ? metaSrc.t : 0.5);
+      return {
+        s: targetS,
+        x: a.x + (b.x - a.x) * alpha,
+        y: a.y + (b.y - a.y) * alpha,
+        z: a.z + (b.z - a.z) * alpha,
+        yaw: a.yaw + dYaw * alpha,
+        phase: metaSrc.phase || 'inside',
+        portalSide: metaSrc.portalSide || 'west',
+        gx: metaSrc.gx || 0,
+        gz: metaSrc.gz || 0,
+        entryDir: metaSrc.entryDir || 0,
+        exitDir: metaSrc.exitDir || 0,
+        t,
+      };
+    }
+  }
+  return { ...arr[0], s: targetS };
+}
+
+/**
+ * 推拉式双端电车无穿透折返：截取 [totalDist - carGap, totalDist] 轨迹并逆序翻转，
+ * 使原尾车直接成为新首车（s=0），原首车保留在后方（s=-span），彻底消除穿模掉头。
+ */
+export function buildReversedPushPullTrail(trail, totalDist, carGap = 0.82) {
+  if (!Array.isArray(trail) || trail.length === 0) {
+    return { leadPoint: null, reversedTrail: [] };
+  }
+  const frontS = Number.isFinite(totalDist) ? totalDist : trail[trail.length - 1].s;
+  const rearS = frontS - carGap;
+  const rearSample = _uxSampleTrail(trail, rearS);
+  const frontSample = _uxSampleTrail(trail, frontS);
+  if (!rearSample || !frontSample) {
+    return { leadPoint: null, reversedTrail: [] };
+  }
+
+  const ordered = [rearSample];
+  for (const pt of trail) {
+    if (pt.s > rearSample.s + 1e-5 && pt.s < frontSample.s - 1e-5) {
+      ordered.push(pt);
+    }
+  }
+  if (frontSample.s > rearSample.s + 1e-5) {
+    ordered.push(frontSample);
+  }
+
+  const reversedTrail = [];
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const pt = ordered[i];
+    const meta = _uxReverseTrailMeta(pt);
+    reversedTrail.push({
+      s: rearSample.s - pt.s,
+      x: pt.x,
+      y: pt.y,
+      z: pt.z,
+      yaw: _uxWrapAngle(pt.yaw + Math.PI),
+      ...meta,
+    });
+  }
+  const leadPoint = reversedTrail[reversedTrail.length - 1];
+  return { leadPoint, reversedTrail };
+}
+
+/**
+ * 行人轻量二维碰撞避让解算（两轮分离 + 静止拍照/喝水者优先让路 + 最大偏移限幅不踩出小路）
+ */
+export function resolveVillagerCollisions(villagers, dt = 0.016) {
+  if (!Array.isArray(villagers) || villagers.length === 0) return;
+  const decay = Math.exp(-3.2 * Math.max(0.016, dt));
+  for (const v of villagers) {
+    v.sepX = (v.sepX || 0) * decay;
+    v.sepZ = (v.sepZ || 0) * decay;
+    v.px = (v.rawX ?? v.cx ?? 0) + v.sepX;
+    v.pz = (v.rawZ ?? v.cz ?? 0) + v.sepZ;
+  }
+
+  const len = villagers.length;
+  for (let iter = 0; iter < 2; iter++) {
+    for (let i = 0; i < len; i++) {
+      const a = villagers[i];
+      const rA = 0.088 * (a.scaleXZ || 1);
+      for (let j = i + 1; j < len; j++) {
+        const b = villagers[j];
+        if (Math.abs((a.py || 0) - (b.py || 0)) >= 0.25) continue;
+        const rB = 0.088 * (b.scaleXZ || 1);
+        const minDist = (rA + rB) * 1.18;
+        const dx = a.px - b.px;
+        const dz = a.pz - b.pz;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= minDist) continue;
+
+        let nx = 0;
+        let nz = 0;
+        if (dist > 1e-4) {
+          nx = dx / dist;
+          nz = dz / dist;
+        } else {
+          const ang = ((i * 1.9 + j * 2.7) % (Math.PI * 2));
+          nx = Math.cos(ang);
+          nz = Math.sin(ang);
+        }
+        const overlap = minDist - dist;
+        const aWalk = !a.action || a.action === 'walk';
+        const bWalk = !b.action || b.action === 'walk';
+        let wA = 0.5;
+        let wB = 0.5;
+        if (aWalk !== bWalk) {
+          wA = aWalk ? 0.85 : 0.15;
+          wB = bWalk ? 0.85 : 0.15;
+        }
+
+        a.sepX += nx * overlap * wA;
+        a.sepZ += nz * overlap * wA;
+        b.sepX -= nx * overlap * wB;
+        b.sepZ -= nz * overlap * wB;
+
+        const maxSep = 0.22;
+        const mA = Math.hypot(a.sepX, a.sepZ);
+        if (mA > maxSep) {
+          a.sepX = (a.sepX / mA) * maxSep;
+          a.sepZ = (a.sepZ / mA) * maxSep;
+        }
+        const mB = Math.hypot(b.sepX, b.sepZ);
+        if (mB > maxSep) {
+          b.sepX = (b.sepX / mB) * maxSep;
+          b.sepZ = (b.sepZ / mB) * maxSep;
+        }
+
+        a.px = (a.rawX ?? a.cx ?? 0) + a.sepX;
+        a.pz = (a.rawZ ?? a.cz ?? 0) + a.sepZ;
+        b.px = (b.rawX ?? b.cx ?? 0) + b.sepX;
+        b.pz = (b.rawZ ?? b.cz ?? 0) + b.sepZ;
+      }
+    }
+  }
 }
