@@ -415,7 +415,7 @@ export class InteractiveWaterSystem {
     waterMat.depthWrite = false;
     waterMat.roughness = 0.14;
     waterMat.metalness = 0.08;
-    waterMat.customProgramCacheKey = () => 'shiooto-interactive-water-v1';
+    waterMat.customProgramCacheKey = () => 'shiooto-interactive-water-v3';
 
     const uniforms = this.uniforms;
     waterMat.onBeforeCompile = shader => {
@@ -457,27 +457,30 @@ export class InteractiveWaterSystem {
         float _wsNx = _wsSim.b;
         float _wsNz = _wsSim.a;
 
-        // 结合高度场梯度、轻柔慢波与微观手绘水纹构建世界法线
-        float _wsSwellX = -0.022 * cos(vWaterWorldPos.x * 1.05 + uWaterTime * 1.55)
-                        + 0.016 * cos((vWaterWorldPos.x + vWaterWorldPos.z) * 2.6 - uWaterTime * 1.45);
-        float _wsSwellZ = 0.020 * sin(vWaterWorldPos.z * 1.22 + uWaterTime * 1.25)
-                        + 0.016 * sin((vWaterWorldPos.z - vWaterWorldPos.x) * 2.4 + uWaterTime * 1.15);
-        float _wsNScale = mix(0.28, 0.36, uNightAmt);
+        // 结合高度场梯度（近岸平滑衰减防方格畸变）、三向非正交轻柔慢波构建世界法线
+        float _wsW1 = vWaterWorldPos.x * 0.92 + vWaterWorldPos.z * 0.34 + uWaterTime * 1.15;
+        float _wsW2 = -vWaterWorldPos.x * 0.48 + vWaterWorldPos.z * 1.18 - uWaterTime * 0.95;
+        float _wsW3 = vWaterWorldPos.x * 1.55 - vWaterWorldPos.z * 1.38 + uWaterTime * 1.45;
+        float _wsSwellAmp = mix(1.0, 0.58, uNightAmt);
+        float _wsSwellX = (-0.015 * cos(_wsW1) + 0.010 * cos(_wsW2) - 0.008 * cos(_wsW3)) * _wsSwellAmp;
+        float _wsSwellZ = (-0.006 * cos(_wsW1) - 0.014 * cos(_wsW2) + 0.008 * cos(_wsW3)) * _wsSwellAmp;
+        float _wsSimFade = smoothstep(0.04, 0.19, _wsShore.r) * smoothstep(0.03, 0.12, _wsShore.g);
+        float _wsNScale = mix(0.24, 0.13, uNightAmt) * _wsSimFade;
         vec3 _wsWorldN = normalize(vec3(_wsNx * _wsNScale + _wsSwellX, 1.0, _wsNz * _wsNScale + _wsSwellZ));
 
         // 1. 淡水彩海底深浅晕染
         float _wsDepth = _wsShore.a;
         float _wsWash = (_wsNoise(vWaterWorldPos.xz * 0.65 + vec2(uWaterTime * 0.06, -uWaterTime * 0.04)) - 0.5) * 0.10;
         float _wsBlend = clamp(_wsDepth + _wsWash * smoothstep(0.08, 0.45, _wsShore.r), 0.0, 1.0);
-        vec3 _wsColShallow = vec3(0.56, 0.94, 0.92);
-        vec3 _wsColMid = vec3(0.27, 0.73, 0.87);
-        vec3 _wsColDeep = vec3(0.14, 0.47, 0.69);
+        vec3 _wsColShallow = vec3(0.46, 0.96, 0.94);
+        vec3 _wsColMid = vec3(0.20, 0.76, 0.92);
+        vec3 _wsColDeep = vec3(0.11, 0.48, 0.74);
         vec3 _wsWaterBase = _wsBlend < 0.48
           ? mix(_wsColShallow, _wsColMid, _wsBlend / 0.48)
           : mix(_wsColMid, _wsColDeep, (_wsBlend - 0.48) / 0.52);
-        diffuseColor.rgb *= mix(vec3(1.0), _wsWaterBase * 1.22, 0.62);
+        diffuseColor.rgb *= mix(vec3(1.0), _wsWaterBase * 1.24, mix(0.72, 0.62, uNightAmt));
 
-        // 2. 浅滩折射柔焦散 (移植水波法线偏移折射压缩思想)
+        // 2. 浅滩折射柔焦散（夜晚日光焦散平滑淡出）
         vec2 _wsCausticUv = vWaterWorldPos.xz * 0.85 + _wsWorldN.xz * 0.55;
         float _wsC1 = _wsCausticLayer(_wsCausticUv, uWaterTime);
         float _wsC2 = _wsCausticLayer(_wsCausticUv * 1.38 + vec2(2.7, -1.9), uWaterTime * 0.82);
@@ -485,20 +488,21 @@ export class InteractiveWaterSystem {
         float _wsShallowMask = (1.0 - smoothstep(0.12, 0.78, _wsShore.r)) * smoothstep(0.02, 0.08, _wsShore.r);
         float _wsWeatherFade = mix(1.0, 0.35, clamp(uWeatherRain, 0.0, 1.0));
         vec3 _wsCausticTint = mix(vec3(0.95, 1.0, 0.96), vec3(1.0, 0.83, 0.65), uSunsetAmt);
-        _wsCausticTint = mix(_wsCausticTint, vec3(0.62, 0.80, 1.0), uNightAmt);
-        diffuseColor.rgb += _wsCausticTint * _wsCaustic * _wsShallowMask * mix(0.24, 0.12, uNightAmt) * _wsWeatherFade;
+        _wsCausticTint = mix(_wsCausticTint, vec3(0.45, 0.65, 0.92), uNightAmt);
+        diffuseColor.rgb += _wsCausticTint * _wsCaustic * _wsShallowMask * mix(0.22, 0.01, uNightAmt) * _wsWeatherFade;
 
-        // 3. 海岸呼吸白沫 & 外圈石碗浅浪线
+        // 3. 海岸呼吸白沫 & 外圈石碗浅浪线（夜间收柔避免岸线泛白刺眼或条纹闪烁）
         float _wsWobble = (_wsNoise(vWaterWorldPos.xz * 2.1 + uWaterTime * 0.28) - 0.5) * 0.055;
         float _wsShoreDist = _wsShore.r + _wsWobble;
         float _wsWaveScroll = fract(_wsShoreDist * 4.4 - uWaterTime * 0.38);
         float _wsSurfBand = smoothstep(0.06, 0.14, _wsWaveScroll) * (1.0 - smoothstep(0.20, 0.34, _wsWaveScroll));
         float _wsCoastGlow = 1.0 - smoothstep(0.01, 0.25, _wsShoreDist);
         float _wsRimFoam = (1.0 - smoothstep(0.02, 0.11, _wsShore.g + _wsWobble * 0.5)) * 0.55;
-        float _wsFoam = clamp(_wsCoastGlow * (0.45 + 0.55 * _wsSurfBand) + _wsRimFoam, 0.0, 0.85);
+        float _wsSurfVis = mix(0.55, 0.20, uNightAmt);
+        float _wsFoam = clamp(_wsCoastGlow * (0.42 + _wsSurfVis * _wsSurfBand) + _wsRimFoam * mix(1.0, 0.45, uNightAmt), 0.0, 0.82);
         vec3 _wsFoamCol = mix(vec3(0.96, 0.99, 1.0), vec3(1.0, 0.90, 0.82), uSunsetAmt * 0.75);
-        _wsFoamCol = mix(_wsFoamCol, vec3(0.76, 0.86, 0.98), uNightAmt * 0.8);
-        diffuseColor.rgb = mix(diffuseColor.rgb, _wsFoamCol, _wsFoam * 0.78);
+        _wsFoamCol = mix(_wsFoamCol, vec3(0.32, 0.44, 0.62), uNightAmt * 0.88);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _wsFoamCol, _wsFoam * mix(0.76, 0.34, uNightAmt));
         diffuseColor.a = clamp(mix(0.68, 0.90, smoothstep(0.0, 0.55, _wsDepth)) + _wsFoam * 0.20, 0.68, 0.96);`
       );
 
@@ -509,26 +513,32 @@ export class InteractiveWaterSystem {
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <roughnessmap_fragment>',
+        `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.32, uNightAmt);`
+      );
+
+      shader.fragmentShader = shader.fragmentShader.replace(
         '#include <emissivemap_fragment>',
         `#include <emissivemap_fragment>
         vec3 _wsViewDir = normalize(cameraPosition - vWaterWorldPos);
         float _wsNdotV = max(dot(_wsWorldN, _wsViewDir), 0.0);
         float _wsFresnel = 0.04 + 0.96 * pow(1.0 - _wsNdotV, 4.0);
         vec3 _wsSkyRefl = mix(uSkyBot, uSkyMid, 0.42);
-        totalEmissiveRadiance += _wsSkyRefl * _wsFresnel * mix(0.28, 0.42, clamp(uSunsetAmt + uNightAmt * 0.5, 0.0, 1.0));
+        totalEmissiveRadiance += _wsSkyRefl * _wsFresnel * mix(0.28, 0.40, clamp(uSunsetAmt + uNightAmt * 0.45, 0.0, 1.0));
 
         vec3 _wsL = normalize(uSunDir);
         vec3 _wsHVec = normalize(_wsL + _wsViewDir);
         float _wsSpecCore = pow(max(dot(_wsWorldN, _wsHVec), 0.0), mix(96.0, 56.0, uSunsetAmt));
-        float _wsGlintMask = step(0.42, _wsNoise(vWaterWorldPos.xz * 4.5 + _wsWorldN.xz * 3.0 + uWaterTime * 1.4));
+        float _wsGlintMask = smoothstep(0.48, 0.76, _wsNoise(vWaterWorldPos.xz * 3.8 + _wsWorldN.xz * 2.2 + uWaterTime * 1.1));
         float _wsGlint = pow(max(dot(_wsWorldN, _wsHVec), 0.0), 28.0) * _wsGlintMask;
-        float _wsSpecStrength = mix(0.45, 0.85, uSunsetAmt) + uNightAmt * 0.30;
+        float _wsSpecStrength = mix(0.45, 0.78, uSunsetAmt) + uNightAmt * 0.14;
         vec3 _wsSpecTint = mix(uSunColor, vec3(1.0, 0.76, 0.46), uSunsetAmt * 0.55);
-        totalEmissiveRadiance += _wsSpecTint * (_wsSpecCore * 0.58 + _wsGlint * 0.34) * _wsSpecStrength * _wsWeatherFade;
+        totalEmissiveRadiance += _wsSpecTint * (_wsSpecCore * 0.58 + _wsGlint * 0.28) * _wsSpecStrength * _wsWeatherFade;
 
         // 交互涟漪波峰微光
-        float _wsCrest = smoothstep(0.015, 0.11, abs(_wsH));
-        totalEmissiveRadiance += mix(vec3(0.45, 0.82, 0.92), vec3(0.75, 0.85, 1.0), uNightAmt) * _wsCrest * 0.14;`
+        float _wsCrest = smoothstep(0.015, 0.11, abs(_wsH)) * _wsSimFade;
+        totalEmissiveRadiance += mix(vec3(0.45, 0.82, 0.92), vec3(0.62, 0.75, 0.96), uNightAmt) * _wsCrest * mix(0.14, 0.05, uNightAmt);`
       );
     };
     waterMat.needsUpdate = true;

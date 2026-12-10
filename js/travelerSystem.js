@@ -6,7 +6,6 @@
 
 import * as THREE from 'three';
 import { WISHES } from './constants.js';
-import { onTwos } from './motionAndQuality.js';
 import { getTravelerAvatarUrl } from './travelerArt.js';
 import {
   TRAVELER_VISUALS,
@@ -791,15 +790,15 @@ export class TravelerSystem {
       vis.group.visible = true;
       vis.hitMesh.visible = entry.phase !== 'leaving';
 
-      // 1. 角色姿态与位移动画
+      // 1. 角色姿态与位移动画（60fps 丝滑行走步态）
       if (entry.phase === 'arriving' || entry.relocateTimer !== null) {
-        const poseT = onTwos(time, entry.seed * 0.13);
-        const bob = Math.abs(Math.sin(poseT * 10.5)) * 0.022;
+        const walkT = time + entry.seed * 0.13;
+        const bob = Math.abs(Math.sin(walkT * 10.5)) * 0.022;
         vis.group.position.set(entry.wx, entry.wy + bob, entry.wz);
         vis.group.rotation.y = entry.yaw;
-        vis.bodyPivot.rotation.z = Math.sin(poseT * 10.5) * 0.08;
+        vis.bodyPivot.rotation.z = Math.sin(walkT * 10.5) * 0.08;
         vis.armR.rotation.z = 0;
-        vis.armR.rotation.x = Math.sin(poseT * 10.5) * 0.35;
+        vis.armR.rotation.x = Math.sin(walkT * 10.5) * 0.35;
         _tsSetEntryOpacity(vis, 1);
       } else if (entry.phase === 'leaving') {
         if (entry.leaveElapsed < entry.leaveWaveDuration) {
@@ -814,13 +813,13 @@ export class TravelerSystem {
           vis.armR.rotation.z = 2.1 - Math.sin(wt * Math.PI * 6) * 0.45;
           _tsSetEntryOpacity(vis, 1);
         } else {
-          const poseT = onTwos(time, entry.seed * 0.13);
-          const bob = Math.abs(Math.sin(poseT * 10.0)) * 0.020;
+          const walkT = time + entry.seed * 0.13;
+          const bob = Math.abs(Math.sin(walkT * 10.0)) * 0.020;
           vis.group.position.set(entry.wx, entry.wy + bob, entry.wz);
           vis.group.rotation.y = entry.yaw;
-          vis.bodyPivot.rotation.z = Math.sin(poseT * 10.0) * 0.08;
+          vis.bodyPivot.rotation.z = Math.sin(walkT * 10.0) * 0.08;
           vis.armR.rotation.z = 0;
-          vis.armR.rotation.x = Math.sin(poseT * 10.0) * 0.3;
+          vis.armR.rotation.x = Math.sin(walkT * 10.0) * 0.3;
           _tsSetEntryOpacity(vis, entry.leaveAlpha);
         }
       } else {
@@ -833,13 +832,13 @@ export class TravelerSystem {
         const pz = entry.wz + Math.sin(a * 0.85) * rz;
         const vx = -Math.sin(a) * 0.22 * 0.72;
         const vz = Math.cos(a * 0.85) * 0.19 * 0.72 * 0.85;
-        const poseT = onTwos(time, entry.seed * 0.17);
-        const stepBob = Math.abs(Math.sin(poseT * 5.2 + entry.seed)) * 0.015;
-        const readyHop = entry.phase === 'ready' ? Math.max(0, Math.sin(poseT * 6.5)) * 0.024 : 0;
+        const paceT = time + entry.seed * 0.17;
+        const stepBob = Math.abs(Math.sin(paceT * 5.2 + entry.seed)) * 0.015;
+        const readyHop = entry.phase === 'ready' ? Math.max(0, Math.sin(paceT * 6.5)) * 0.024 : 0;
 
         vis.group.position.set(px, entry.wy + stepBob + readyHop, pz);
         vis.group.rotation.y = Math.atan2(vx, vz);
-        vis.bodyPivot.rotation.z = Math.sin(poseT * 5.2 + entry.seed) * 0.04;
+        vis.bodyPivot.rotation.z = Math.sin(paceT * 5.2 + entry.seed) * 0.04;
         vis.armR.rotation.z = 0;
         vis.armR.rotation.x = 0;
         _tsSetEntryOpacity(vis, 1);

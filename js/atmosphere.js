@@ -1,57 +1,61 @@
 import * as THREE from 'three';
-import { mergeStaticGroupByMaterial } from './meshBuilder.js';
+import { mergeStaticGroupByMaterial, applyWatercolorToon } from './meshBuilder.js';
+import { pickTownLightPositions } from './uxHelpers.js';
 
 const TIME_PRESETS = {
   day: {
-    skyTop: new THREE.Color('#53b2f6'),
-    skyMid: new THREE.Color('#a8e0ff'),
-    skyBot: new THREE.Color('#fff6f0'),
-    fog: new THREE.Color('#e4f5ff'),
-    sunColor: new THREE.Color('#fff5dc'),
-    sunIntensity: 2.45,
+    skyTop: new THREE.Color('#6cb9ec'),
+    skyMid: new THREE.Color('#cde8fa'),
+    skyBot: new THREE.Color('#fbf4e6'),
+    fog: new THREE.Color('#f5efe4'),
+    sunColor: new THREE.Color('#fff4d6'),
+    sunIntensity: 2.08,
     sunPos: new THREE.Vector3(-9.5, 14, 7.5),
-    hemiSky: new THREE.Color('#e8f4fa'),
-    hemiGround: new THREE.Color('#c48a58'),
-    hemiIntensity: 0.94,
+    hemiSky: new THREE.Color('#f4f9ff'),
+    hemiGround: new THREE.Color('#d2c2d0'),
+    hemiIntensity: 1.24,
     waterColor: new THREE.Color('#ffffff'),
     cloudColor: new THREE.Color('#ffffff'),
     beamColor: new THREE.Color('#fff8d4'),
     beamAlpha: 0.13,
     nightAmt: 0.0,
+    sunsetAmt: 0.0,
   },
   sunset: {
-    skyTop: new THREE.Color('#7f5163'),
-    skyMid: new THREE.Color('#cc7f68'),
-    skyBot: new THREE.Color('#eed1aa'),
-    fog: new THREE.Color('#deb398'),
-    sunColor: new THREE.Color('#ffa260'),
-    sunIntensity: 1.85,
-    sunPos: new THREE.Vector3(-12, 6.5, 8.5),
-    hemiSky: new THREE.Color('#f4c5a3'),
-    hemiGround: new THREE.Color('#8c4c4e'),
-    hemiIntensity: 0.76,
-    waterColor: new THREE.Color('#dec2ab'),
-    cloudColor: new THREE.Color('#f2cfb8'),
-    beamColor: new THREE.Color('#ffc184'),
-    beamAlpha: 0.11,
-    nightAmt: 0.58,
+    skyTop: new THREE.Color('#4e3b6e'),
+    skyMid: new THREE.Color('#cc6e6c'),
+    skyBot: new THREE.Color('#f7c88d'),
+    fog: new THREE.Color('#e2ab8e'),
+    sunColor: new THREE.Color('#ffae6b'),
+    sunIntensity: 2.35,
+    sunPos: new THREE.Vector3(-15.5, 4.6, 9.2),
+    hemiSky: new THREE.Color('#7d72b5'),
+    hemiGround: new THREE.Color('#543554'),
+    hemiIntensity: 0.72,
+    waterColor: new THREE.Color('#e2bea4'),
+    cloudColor: new THREE.Color('#f5caa8'),
+    beamColor: new THREE.Color('#ffc47d'),
+    beamAlpha: 0.19,
+    nightAmt: 0.45,
+    sunsetAmt: 1.0,
   },
   night: {
-    skyTop: new THREE.Color('#10172b'),
-    skyMid: new THREE.Color('#1c2948'),
-    skyBot: new THREE.Color('#2e3e63'),
-    fog: new THREE.Color('#1b2642'),
-    sunColor: new THREE.Color('#9ab6eb'),
-    sunIntensity: 0.82,
-    sunPos: new THREE.Vector3(-8, 12, -9),
-    hemiSky: new THREE.Color('#466199'),
-    hemiGround: new THREE.Color('#1b264a'),
-    hemiIntensity: 0.56,
-    waterColor: new THREE.Color('#5a7ba3'),
-    cloudColor: new THREE.Color('#344269'),
-    beamColor: new THREE.Color('#9eb8f2'),
-    beamAlpha: 0.045,
+    skyTop: new THREE.Color('#0d1428'),
+    skyMid: new THREE.Color('#182444'),
+    skyBot: new THREE.Color('#293961'),
+    fog: new THREE.Color('#17223e'),
+    sunColor: new THREE.Color('#b9ceff'),
+    sunIntensity: 0.96,
+    sunPos: new THREE.Vector3(-8.5, 12.5, -9.5),
+    hemiSky: new THREE.Color('#435d96'),
+    hemiGround: new THREE.Color('#161f40'),
+    hemiIntensity: 0.50,
+    waterColor: new THREE.Color('#52749e'),
+    cloudColor: new THREE.Color('#303e66'),
+    beamColor: new THREE.Color('#a4bdf8'),
+    beamAlpha: 0.055,
     nightAmt: 1.0,
+    sunsetAmt: 0.0,
   },
 };
 
@@ -83,6 +87,7 @@ export class AtmosphereSystem {
     this.timeMode = 'day';
     this.weatherMode = 'sakura';
     this.currentNightAmt = 0;
+    this.currentSunsetAmt = 0;
     this._timeConverged = false;
     this._envMaterials = [];
     this._cloudAccum = 0;
@@ -118,20 +123,20 @@ export class AtmosphereSystem {
       side: THREE.BackSide,
       depthWrite: false,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(78, 24, 16), this.skyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(130, 24, 16), this.skyMat);
     skyDome.raycast = () => {};
     scene.add(skyDome);
 
     this.envMaps = {};
 
-    this.hemiLight = new THREE.HemisphereLight('#e8f4fa', '#c48a58', 0.94);
+    this.hemiLight = new THREE.HemisphereLight('#f4f9ff', '#d2c2d0', 1.24);
     scene.add(this.hemiLight);
 
-    this.dirLight = new THREE.DirectionalLight('#fff5dc', 2.45);
+    this.dirLight = new THREE.DirectionalLight('#fff4d6', 2.08);
     this.dirLight.position.copy(TIME_PRESETS.day.sunPos);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.width = 1024;
-    this.dirLight.shadow.mapSize.height = 1024;
+    this.dirLight.shadow.mapSize.width = 2048;
+    this.dirLight.shadow.mapSize.height = 2048;
     this.dirLight.shadow.camera.near = 2;
     this.dirLight.shadow.camera.far = 52;
     const d = 10.2;
@@ -139,8 +144,9 @@ export class AtmosphereSystem {
     this.dirLight.shadow.camera.right = d;
     this.dirLight.shadow.camera.top = d;
     this.dirLight.shadow.camera.bottom = -d;
-    this.dirLight.shadow.bias = -0.00055;
-    this.dirLight.shadow.normalBias = 0.022;
+    this.dirLight.shadow.bias = -0.00035;
+    this.dirLight.shadow.normalBias = 0.018;
+    this.dirLight.shadow.radius = 2.2;
     this._shadowTarget = new THREE.Object3D();
     scene.add(this._shadowTarget);
     this.dirLight.target = this._shadowTarget;
@@ -149,10 +155,19 @@ export class AtmosphereSystem {
     this._sunOffset = TIME_PRESETS.day.sunPos.clone();
     scene.add(this.dirLight);
 
-    // 2 盏轻量化非阴影暖光灯，白天主动隐藏避免多余像素光照计算
+    // 6 盏恒定数量柔光点光源（decay=1，不投射阴影避免重编译，随建筑聚落自动分布点亮黄昏与夜晚）
     this.townLights = [];
-    for (const [lx, ly, lz] of [[-1.2, 2.2, 0.2], [1.8, 2.2, -0.8]]) {
-      const pl = new THREE.PointLight('#ffbe6b', 0, 10, 1.6);
+    this._activeTownLights = 2;
+    const defaultAnchors = [
+      [-1.2, 1.5, 0.2],
+      [1.8, 1.5, -0.8],
+      [-3.5, 1.5, -0.5],
+      [3.5, 1.5, 0.5],
+      [0.0, 1.5, 3.0],
+      [0.0, 1.5, -3.0],
+    ];
+    for (const [lx, ly, lz] of defaultAnchors) {
+      const pl = new THREE.PointLight('#ffb266', 0, 6.8, 1.0);
       pl.castShadow = false;
       pl.visible = false;
       pl.position.set(lx, ly, lz);
@@ -161,7 +176,7 @@ export class AtmosphereSystem {
     }
 
     scene.background = TIME_PRESETS.day.skyMid.clone();
-    scene.fog = new THREE.FogExp2('#e4f5ff', 0.0022);
+    scene.fog = new THREE.FogExp2('#f5efe4', 0.00075);
 
     // 1b. 夜晚繁星点阵 + 天空弯月
     const starCount = 220;
@@ -169,7 +184,7 @@ export class AtmosphereSystem {
     for (let i = 0; i < starCount; i++) {
       const th = Math.random() * Math.PI * 2;
       const phi = Math.acos(Math.random() * 0.85 + 0.08);
-      const r = 60 + Math.random() * 8;
+      const r = 92 + Math.random() * 14;
       starPositions[i * 3] = r * Math.sin(phi) * Math.cos(th);
       starPositions[i * 3 + 1] = r * Math.cos(phi);
       starPositions[i * 3 + 2] = r * Math.sin(phi) * Math.sin(th);
@@ -195,19 +210,19 @@ export class AtmosphereSystem {
       depthWrite: false,
     });
     this.moonSprite = new THREE.Sprite(this.moonMat);
-    this.moonSprite.position.set(36, 17, -28);
-    this.moonSprite.scale.set(4.5, 4.5, 1);
+    this.moonSprite.position.set(52, 26, -42);
+    this.moonSprite.scale.set(6.2, 6.2, 1);
     this.moonSprite.raycast = () => {};
     scene.add(this.moonSprite);
 
-    // 1c. 14 朵绕球悬浮飘动的 3D 云海团（InstancedMesh 单 Draw Call）
-    this.cloudMat = new THREE.MeshLambertMaterial({
+    // 1c. 14 朵绕岛悬浮飘动的 3D 云海团（InstancedMesh 单 Draw Call + 绘本色阶云底）
+    this.cloudMat = applyWatercolorToon(new THREE.MeshLambertMaterial({
       color: '#ffffff',
       emissive: '#e8f4ff',
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.10,
       transparent: true,
-      opacity: 0.9,
-    });
+      opacity: 0.96,
+    }));
     const cloudProto = new THREE.Group();
     const puffSpecs = [
       [-1.05, 0.0, 0.08, 0.78],
@@ -468,6 +483,35 @@ export class AtmosphereSystem {
     }
   }
 
+  syncTownLights(state) {
+    if (!this.townLights?.length) return;
+    const picked = pickTownLightPositions(state, this.townLights.length, 2.6);
+    if (picked.length === 0) {
+      const fallback = [[-1.2, 1.4, 0.2], [1.8, 1.4, -0.8]];
+      this._activeTownLights = fallback.length;
+      for (let i = 0; i < this.townLights.length; i++) {
+        const pl = this.townLights[i];
+        if (i < fallback.length) {
+          pl.position.set(fallback[i][0], fallback[i][1], fallback[i][2]);
+        } else {
+          pl.intensity = 0;
+          pl.visible = false;
+        }
+      }
+      return;
+    }
+    this._activeTownLights = picked.length;
+    for (let i = 0; i < this.townLights.length; i++) {
+      const pl = this.townLights[i];
+      if (i < picked.length) {
+        pl.position.set(picked[i].x, picked[i].y, picked[i].z);
+      } else {
+        pl.intensity = 0;
+        pl.visible = false;
+      }
+    }
+  }
+
   setTimeMode(mode) {
     if (TIME_PRESETS[mode]) {
       this.timeMode = mode;
@@ -631,21 +675,26 @@ export class AtmosphereSystem {
       this.sunBeamMat.uniforms.uOpacity.value += (target.beamAlpha - this.sunBeamMat.uniforms.uOpacity.value) * lerpSpeed;
 
       this.currentNightAmt += (target.nightAmt - this.currentNightAmt) * lerpSpeed;
+      this.currentSunsetAmt += ((target.sunsetAmt || 0) - this.currentSunsetAmt) * lerpSpeed;
       this.assets.setNightGlow(this.currentNightAmt);
       this.cloudMat.emissiveIntensity = Math.max(0, 1 - this.currentNightAmt) * 0.22;
 
-      const plInt = this.currentNightAmt * 2.4;
+      const plInt = this.currentSunsetAmt * 1.55 + Math.max(0, this.currentNightAmt - 0.35) * 3.4;
       const plVis = plInt > 0.03;
-      for (const pl of this.townLights) {
-        pl.intensity = plInt;
-        pl.visible = plVis;
+      for (let i = 0; i < this.townLights.length; i++) {
+        const pl = this.townLights[i];
+        const on = i < this._activeTownLights && plVis;
+        pl.intensity = on ? plInt : 0;
+        pl.visible = on;
       }
 
       if (
         Math.abs(target.nightAmt - this.currentNightAmt) < 0.0008 &&
+        Math.abs((target.sunsetAmt || 0) - this.currentSunsetAmt) < 0.0008 &&
         this._sunOffset.distanceToSquared(target.sunPos) < 1e-4
       ) {
         this.currentNightAmt = target.nightAmt;
+        this.currentSunsetAmt = target.sunsetAmt || 0;
         this._sunOffset.copy(target.sunPos);
         this.skyMat.uniforms.uTopColor.value.copy(target.skyTop);
         this.skyMat.uniforms.uMidColor.value.copy(target.skyMid);
@@ -664,10 +713,12 @@ export class AtmosphereSystem {
         this.sunBeamMat.uniforms.uOpacity.value = target.beamAlpha;
         this.assets.setNightGlow(this.currentNightAmt);
         this.cloudMat.emissiveIntensity = Math.max(0, 1 - this.currentNightAmt) * 0.22;
-        const finalPlInt = this.currentNightAmt * 2.4;
-        for (const pl of this.townLights) {
-          pl.intensity = finalPlInt;
-          pl.visible = finalPlInt > 0.03;
+        const finalPlInt = this.currentSunsetAmt * 1.55 + Math.max(0, this.currentNightAmt - 0.35) * 3.4;
+        for (let i = 0; i < this.townLights.length; i++) {
+          const pl = this.townLights[i];
+          const on = i < this._activeTownLights && finalPlInt > 0.03;
+          pl.intensity = on ? finalPlInt : 0;
+          pl.visible = on;
         }
         this._timeConverged = true;
       }

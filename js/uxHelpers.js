@@ -7,7 +7,7 @@
  */
 
 import { DIR_E, DIR_W, LEVEL_H, WATER_Y } from './constants.js';
-import { isInsideBottle, PORTAL_EAST, PORTAL_WEST } from './railGraph.js';
+import { gridToWorld, isInsideBottle, PORTAL_EAST, PORTAL_WEST } from './railGraph.js';
 
 export const HOLD_DEMOLISH_MS = 1500;
 export const HOLD_RING_DELAY_MS = 220;
@@ -336,4 +336,326 @@ export function syncTopBannerBodyClass() {
   });
   document.body.classList.toggle('has-top-banner', anyVisible);
   return anyVisible;
+}
+
+const _UX_LIGHT_PRIORITY = {
+  station: 5,
+  onsen: 4,
+  shrine: 3,
+  house: 2,
+  lighthouse: 1,
+};
+
+/**
+ * 依据岛上实际建造的建筑聚落，挑出最多 6 个间距合理的夜间暖光点坐标
+ */
+export function pickTownLightPositions(state, maxLights = 6, minSpacing = 2.6) {
+  if (!state || !state.tiles) return [];
+  const cap = Math.max(0, maxLights | 0);
+  if (cap === 0) return [];
+  const minDistSq = Math.max(0.01, Number(minSpacing) || 2.6) ** 2;
+
+  const candidates = [];
+  for (let z = 0; z < state.size; z++) {
+    for (let x = 0; x < state.size; x++) {
+      if (!isInsideBottle(x, z)) continue;
+      const tile = state.getTile(x, z);
+      if (!tile || !tile.building) continue;
+      const weight = _UX_LIGHT_PRIORITY[tile.building.type] || 1;
+      const { wx, wz } = gridToWorld(x, z);
+      const centerBias = 1 / (1 + (wx * wx + wz * wz) * 0.01);
+      candidates.push({
+        x: wx,
+        y: Math.max(WATER_Y, tile.level * LEVEL_H) + 0.95,
+        z: wz,
+        weight: weight + centerBias * 0.25,
+      });
+    }
+  }
+
+  candidates.sort((a, b) => b.weight - a.weight);
+
+  const picked = [];
+  for (const c of candidates) {
+    if (picked.length >= cap) break;
+    const tooClose = picked.some(p => {
+      const dx = p.x - c.x;
+      const dz = p.z - c.z;
+      return dx * dx + dz * dz < minDistSq;
+    });
+    if (!tooClose) picked.push(c);
+  }
+
+  if (picked.length < cap && picked.length < candidates.length) {
+    const halfDistSq = minDistSq * 0.25;
+    for (const c of candidates) {
+      if (picked.length >= cap) break;
+      if (picked.includes(c)) continue;
+      const tooClose = picked.some(p => {
+        const dx = p.x - c.x;
+        const dz = p.z - c.z;
+        return dx * dx + dz * dz < halfDistSq;
+      });
+      if (!tooClose) picked.push(c);
+    }
+  }
+
+  return picked;
+}
+
+/**
+ * 计算径向椭圆微缩模型（Radial Tilt-Shift Miniature）滤镜参数：
+ * 围绕画面中心清晰椭圆向外平滑过渡到丝滑高斯散景，并配合聚焦区微观色彩增益
+ */
+export function computeMiniatureDofParams(camDist, opts = {}) {
+  const dist = Math.max(2.0, Number(camDist) || 34);
+  const tier = Number.isFinite(opts.tier) ? opts.tier : 3;
+  const closeMacro = Boolean(opts.followCam || opts.roamMode);
+
+  if (closeMacro) {
+    return {
+      focalDistance: dist,
+      radialInner: 0.16,
+      radialOuter: 0.44,
+      ellipseAspect: 0.80,
+      bandInnerY: 0.195,
+      bandOuterY: 0.455,
+      bandInnerX: 0.37,
+      bandOuterX: 0.505,
+      edgeBlurX: 0.78,
+      blurSpread: tier <= 1 ? 1.40 : 2.60,
+      focusBand: 0.195,
+      cocRamp: 0.26,
+      maxBlurPx: tier <= 1 ? 4.8 : 9.4,
+    };
+  }
+  return {
+    focalDistance: dist,
+    radialInner: 0.21,
+    radialOuter: 0.54,
+    ellipseAspect: 0.72,
+    bandInnerY: 0.245,
+    bandOuterY: 0.485,
+    bandInnerX: 0.41,
+    bandOuterX: 0.515,
+    edgeBlurX: 0.70,
+    blurSpread: tier <= 1 ? 1.40 : 2.25,
+    focusBand: 0.245,
+    cocRamp: 0.24,
+    maxBlurPx: tier <= 1 ? 4.6 : 9.0,
+  };
+}
+
+/**
+ * 为普通小居民从起点道路格收集 1~4 格连通石板小路折返巡游路径（排除铁轨格）
+ */
+export function buildVillagerWalkPath(state, startX, startZ, maxLen = 4) {
+  if (!state || !state.inBounds(startX, startZ)) return [];
+  const t0 = state.getTile(startX, startZ);
+  if (!t0 || !t0.road || t0.level < 1 || t0.trackMask) return [];
+
+  const path = [{
+    x: startX,
+    z: startZ,
+    ...gridToWorld(startX, startZ),
+    y: t0.level * LEVEL_H + 0.015,
+  }];
+  const visited = new Set([`${startX},${startZ}`]);
+  const cap = Math.max(1, maxLen | 0);
+  let cx = startX;
+  let cz = startZ;
+
+  while (path.length < cap) {
+    let picked = null;
+    for (const [dx, dz] of _UX_DIRS) {
+      const nx = cx + dx;
+      const nz = cz + dz;
+      const key = `${nx},${nz}`;
+      if (visited.has(key) || !state.inBounds(nx, nz)) continue;
+      const nb = state.getTile(nx, nz);
+      if (nb && nb.road && nb.level >= 1 && !nb.trackMask) {
+        picked = {
+          x: nx,
+          z: nz,
+          ...gridToWorld(nx, nz),
+          y: nb.level * LEVEL_H + 0.015,
+        };
+        visited.add(key);
+        break;
+      }
+    }
+    if (!picked) break;
+    path.push(picked);
+    cx = picked.x;
+    cz = picked.z;
+  }
+  return path;
+}
+
+/**
+ * 为普通小居民生成个性化档案（含约 25% 的儿童游客、左右靠边车道与步频差异）
+ */
+export function pickVillagerProfile(idx = 0) {
+  const n = Math.max(0, idx | 0);
+  const isChild = n % 4 === 2;
+  return {
+    isChild,
+    archIdx: isChild ? 4 : (n % 4),
+    scaleXZ: isChild ? 0.65 : 0.84 + (n % 3) * 0.025,
+    scaleY: isChild ? 0.61 : 0.84 + (n % 3) * 0.03,
+    speed: isChild ? 0.43 : 0.34 + (n % 3) * 0.05,
+    hopFreq: isChild ? 8.2 : 6.2,
+    hopAmp: isChild ? 0.019 : 0.014,
+    laneSign: n % 2 === 0 ? 1 : -1,
+    laneMag: 0.145 + (n % 3) * 0.022,
+    initialWalkTimer: 1.6 + ((n * 1.37) % 6.2),
+  };
+}
+
+/**
+ * 计算沿道路切线垂直方向的靠边行人偏移，避免居民走在道路正中线
+ */
+export function computeVillagerLaneOffset(tx, tz, laneSign = 1, laneMag = 0.16, swayTime = 0, phase = 0) {
+  const len = Math.hypot(tx, tz);
+  if (len < 1e-5) {
+    const fallbackAngle = phase * 1.3;
+    const clamped = Math.max(-0.215, Math.min(0.215, laneSign * laneMag));
+    return {
+      ox: Math.cos(fallbackAngle) * clamped,
+      oz: Math.sin(fallbackAngle) * clamped,
+    };
+  }
+  const ux = tx / len;
+  const uz = tz / len;
+  const nx = -uz;
+  const nz = ux;
+  const raw = laneSign * laneMag + Math.sin(swayTime * 0.75 + phase) * 0.018;
+  const dist = Math.max(-0.215, Math.min(0.215, raw));
+  return { ox: nx * dist, oz: nz * dist };
+}
+
+/**
+ * 按行为类型、儿童/成人身份与当前昼夜天气挑选心情表情
+ */
+export function pickVillagerMoodEmoji(kind, isChild = false, env = {}, rng = Math.random) {
+  let pool;
+  if (kind === 'photo') {
+    pool = ['📸', '✨'];
+  } else if (kind === 'drink') {
+    pool = isChild ? ['🧃', '🍦', '🥤'] : ['🥤', '🍵', '😌'];
+  } else {
+    pool = isChild
+      ? ['🎵', '✨', '🎈', '😊', '🚃']
+      : ['😊', '🎵', '🌊', '🚃', '✨'];
+    if (env.weatherMode === 'sakura') pool = pool.concat(['🌸', '🌸']);
+    else if (env.weatherMode === 'rain') pool = pool.concat(['☔', '💧']);
+    if (env.timeMode === 'sunset') pool = pool.concat(['🌇']);
+    else if (env.timeMode === 'night') pool = pool.concat(['🏮', '🌙']);
+  }
+  const pick = Math.floor(Math.max(0, Math.min(0.9999, rng())) * pool.length);
+  return pool[pick];
+}
+
+/**
+ * 步进单个游客行为状态机：巡游行走 <-> 停下拍照(闪光) / 喝水 / 弹出心情表情包
+ */
+export function stepVillagerBehavior(v, dt, time = 0, env = {}, rng = Math.random) {
+  const stepDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
+  v.actionAge = (v.actionAge || 0) + stepDt;
+  v.actionTimer = (v.actionTimer ?? 4) - stepDt;
+  v.flashTimer = Math.max(0, (v.flashTimer || 0) - stepDt);
+  v.walkEmoteCooldown = Math.max(0, (v.walkEmoteCooldown ?? 6) - stepDt);
+
+  let flashTriggered = false;
+  let emoteEmoji = null;
+
+  if (v.action === 'photo') {
+    if (v.actionAge >= 0.85 && !v.flashDone) {
+      v.flashDone = true;
+      v.flashTimer = 0.20;
+      flashTriggered = true;
+    } else if (v.actionAge >= 1.55 && !v.flash2Done && v.photoDoubleSnap) {
+      v.flash2Done = true;
+      v.flashTimer = 0.18;
+      flashTriggered = true;
+    }
+    if (v.actionAge >= 1.15 && !v.emoteSent) {
+      v.emoteSent = true;
+      emoteEmoji = pickVillagerMoodEmoji('photo', v.isChild, env, rng);
+    }
+    if (v.actionTimer <= 0) {
+      v.lastAction = 'photo';
+      v.action = 'walk';
+      v.actionAge = 0;
+      v.actionTimer = 5.2 + rng() * 5.8;
+    }
+  } else if (v.action === 'drink') {
+    if (v.actionAge >= 1.25 && !v.emoteSent) {
+      v.emoteSent = true;
+      emoteEmoji = pickVillagerMoodEmoji('drink', v.isChild, env, rng);
+    }
+    if (v.actionTimer <= 0) {
+      v.lastAction = 'drink';
+      v.action = 'walk';
+      v.actionAge = 0;
+      v.actionTimer = 5.2 + rng() * 5.8;
+    }
+  } else if (v.action === 'emote') {
+    if (v.actionAge >= 0.35 && !v.emoteSent) {
+      v.emoteSent = true;
+      emoteEmoji = pickVillagerMoodEmoji('emote', v.isChild, env, rng);
+    }
+    if (v.actionTimer <= 0) {
+      v.lastAction = 'emote';
+      v.action = 'walk';
+      v.actionAge = 0;
+      v.actionTimer = 5.0 + rng() * 5.5;
+    }
+  } else {
+    v.action = 'walk';
+    v.walkDist = (v.walkDist || 0) + stepDt * (v.speed || 0.36);
+
+    if (v.walkEmoteCooldown <= 0 && v.actionTimer > 1.8) {
+      v.walkEmoteCooldown = 10 + rng() * 8;
+      if (rng() < 0.24) {
+        emoteEmoji = pickVillagerMoodEmoji('walk', v.isChild, env, rng);
+      }
+    }
+
+    if (v.actionTimer <= 0) {
+      const candidates = v.isChild
+        ? [
+            { kind: 'drink', w: 0.35, dur: 2.6 + rng() * 0.7 },
+            { kind: 'emote', w: 0.40, dur: 1.9 + rng() * 0.6 },
+            { kind: 'photo', w: 0.25, dur: 2.5 + rng() * 0.6 },
+          ]
+        : [
+            { kind: 'photo', w: 0.38, dur: 2.5 + rng() * 0.6 },
+            { kind: 'drink', w: 0.32, dur: 2.6 + rng() * 0.7 },
+            { kind: 'emote', w: 0.30, dur: 1.9 + rng() * 0.6 },
+          ];
+      const filtered = candidates.filter(c => c.kind !== v.lastAction);
+      const totalW = filtered.reduce((s, c) => s + c.w, 0);
+      let roll = rng() * totalW;
+      let chosen = filtered[0];
+      for (const c of filtered) {
+        roll -= c.w;
+        if (roll <= 0) {
+          chosen = c;
+          break;
+        }
+      }
+      v.action = chosen.kind;
+      v.actionAge = 0;
+      v.actionDur = chosen.dur;
+      v.actionTimer = chosen.dur;
+      v.flashDone = false;
+      v.flash2Done = false;
+      v.emoteSent = false;
+      v.lookSide = rng() < 0.5 ? 1 : -1;
+    }
+  }
+
+  void time;
+  return { flashTriggered, emoteEmoji };
 }

@@ -31,7 +31,9 @@ export function createDefaultPrefs() {
     speedMult: 1.0,
     compactMode: false,
     alwaysOnTop: false,
-    inkOutline: true,
+    inkOutline: false,
+    inkDefaultV2Migrated: true,
+    dofEnabled: true,
     freeBuild: false,
     onboardingDone: false,
     audio: {
@@ -492,7 +494,11 @@ export class WorldState {
       speedMult: Number.isFinite(Number(rawPrefs.speedMult)) ? Math.max(0, Math.min(2.2, Number(rawPrefs.speedMult))) : def.speedMult,
       compactMode: Boolean(rawPrefs.compactMode),
       alwaysOnTop: Boolean(rawPrefs.alwaysOnTop),
-      inkOutline: rawPrefs.inkOutline !== undefined ? Boolean(rawPrefs.inkOutline) : def.inkOutline,
+      inkOutline: rawPrefs.inkDefaultV2Migrated
+        ? (rawPrefs.inkOutline !== undefined ? Boolean(rawPrefs.inkOutline) : def.inkOutline)
+        : false,
+      inkDefaultV2Migrated: true,
+      dofEnabled: rawPrefs.dofEnabled !== undefined ? Boolean(rawPrefs.dofEnabled) : def.dofEnabled,
       freeBuild: Boolean(rawPrefs.freeBuild),
       onboardingDone: Boolean(rawPrefs.onboardingDone),
       audio: {

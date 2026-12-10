@@ -313,13 +313,15 @@ export function createGroundTextures(baseHex, style = 'grass', opts = {}) {
         const n = hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 211);
         const idx = (y * size + x) * 4;
         if (style === 'grass') {
-          const clump = Math.sin(x * 0.065) * Math.cos(y * 0.065) * 0.045
-            + Math.sin((x + y) * 0.045) * 0.025;
-          const blade = n > 0.88 ? 1.045 : (n < 0.12 ? 0.955 : 1.0);
+          const u = (x / size) * Math.PI * 2;
+          const v = (y / size) * Math.PI * 2;
+          const clump = Math.sin(u * 2) * Math.cos(v * 2) * 0.032
+            + Math.sin((u + v) * 3) * 0.018;
+          const blade = n > 0.88 ? 1.032 : (n < 0.12 ? 0.968 : 1.0);
           const k = blade + clump;
           data[idx] = clampByte(br * k);
-          data[idx + 1] = clampByte(bg * (k + 0.015));
-          data[idx + 2] = clampByte(bb * (k - 0.015));
+          data[idx + 1] = clampByte(bg * (k + 0.012));
+          data[idx + 2] = clampByte(bb * (k - 0.012));
         } else if (style === 'sand') {
           const ripple = Math.sin(y * 0.18 + Math.sin(x * 0.06) * 1.4) * 0.032;
           const speck = n > 0.95 ? 1.05 : (n < 0.05 ? 0.95 : 1.0);
@@ -539,4 +541,19 @@ export function createContactShadowTexture() {
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   }, { srgb: true, wrap: false, anisotropy: 1 });
+}
+
+/**
+ * 10. 崖脚与墙根线性接触阴影带（顶边 v=1 最暗贴墙根，向草地平滑淡出）
+ */
+export function createEdgeAoTexture() {
+  return createSeamlessCanvasTex(64, 32, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const g = ctx.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0.0, 'rgba(44, 34, 64, 0.30)');
+    g.addColorStop(0.45, 'rgba(44, 34, 64, 0.11)');
+    g.addColorStop(1.0, 'rgba(44, 34, 64, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, w, h);
+  }, { srgb: false, wrap: false, anisotropy: 1 });
 }

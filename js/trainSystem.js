@@ -24,8 +24,14 @@ import {
   detectPortalRoute,
   maskToDirs,
 } from './railGraph.js';
-import { createVolumetricBeamMaterial } from './meshBuilder.js';
+import { createVolumetricBeamMaterial, applyWatercolorToon } from './meshBuilder.js';
 import { onTwos, MOTION_EASE } from './motionAndQuality.js';
+import {
+  buildVillagerWalkPath,
+  pickVillagerProfile,
+  computeVillagerLaneOffset,
+  stepVillagerBehavior,
+} from './uxHelpers.js';
 
 const _TS_GATE_X = HALF_GRID + 0.5;
 const _TS_SKY_START_X = _TS_GATE_X + 3.2;
@@ -96,6 +102,12 @@ function createCarMesh(skin, isLead, trainId) {
   const roofMat = new THREE.MeshBasicMaterial({ color: skin.roof });
   const accentMat = new THREE.MeshBasicMaterial({ color: skin.accent });
   const darkMat = new THREE.MeshBasicMaterial({ color: '#2b2e33' });
+  const extraMats = [];
+  const mkMat = hex => {
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    extraMats.push(m);
+    return m;
+  };
   const winMat = new THREE.MeshLambertMaterial({
     color: '#ffeec2',
     emissive: '#ffcf6b',
@@ -143,64 +155,181 @@ function createCarMesh(skin, isLead, trainId) {
     cabWin.position.set(0, 0.29, -0.2);
     winParts.push(cabWin);
   } else {
-    // 日系复古海滨电车厢
-    const bogie = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.07, 0.64), darkMat);
-    bogie.position.y = 0.055;
-    bodyParts.push(bogie);
+    // 日系复古海滨电车厢（精雕转向架滚轮、内凹窗框中柱、丸形头标与菱形受电弓）
+    const underframe = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.04, 0.70), darkMat);
+    underframe.position.y = 0.075;
+    bodyParts.push(underframe);
 
-    // 下半车身
-    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.15, 0.72), primaryMat);
+    const wheelMat = mkMat('#464a52');
+    const wheelGeo = new THREE.CylinderGeometry(0.036, 0.036, 0.022, 8);
+    wheelGeo.rotateZ(Math.PI / 2);
+    for (const bz of [-0.21, 0.21]) {
+      const bogie = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.055, 0.18), darkMat);
+      bogie.position.set(0, 0.052, bz);
+      bodyParts.push(bogie);
+      for (const az of [-0.048, 0.048]) {
+        for (const sx of [-0.122, 0.122]) {
+          const wh = new THREE.Mesh(wheelGeo, wheelMat);
+          wh.position.set(sx, 0.036, bz + az);
+          bodyParts.push(wh);
+        }
+      }
+    }
+    for (const cz of [-0.372, 0.372]) {
+      const coupler = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.026, 0.045), darkMat);
+      coupler.position.set(0, 0.068, cz);
+      bodyParts.push(coupler);
+    }
+
+    // 下裙饰条 + 下半车身 + 上半奶油车身 + 金色腰线
+    const skirtTrim = new THREE.Mesh(new THREE.BoxGeometry(0.334, 0.022, 0.724), darkMat);
+    skirtTrim.position.y = 0.095;
+    bodyParts.push(skirtTrim);
+
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.145, 0.72), primaryMat);
     lowerBody.position.y = 0.155;
     bodyParts.push(lowerBody);
 
-    // 上半奶油/拼色车身
-    const upperBody = new THREE.Mesh(new THREE.BoxGeometry(0.325, 0.16, 0.71), secondaryMat);
+    const upperBody = new THREE.Mesh(new THREE.BoxGeometry(0.324, 0.155, 0.705), secondaryMat);
     upperBody.position.y = 0.305;
     bodyParts.push(upperBody);
 
-    // 金色或亮色腰线
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.336, 0.025, 0.725), accentMat);
-    stripe.position.y = 0.23;
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.338, 0.024, 0.728), accentMat);
+    stripe.position.y = 0.228;
     bodyParts.push(stripe);
 
-    // 侧面暖光车窗（每侧三扇）
+    // 侧面车门细槽 + 内凹深色窗框 + 暖光车窗 + 中柱
+    for (const dz of [-0.115, 0.115]) {
+      const seam = new THREE.Mesh(new THREE.BoxGeometry(0.333, 0.24, 0.010), darkMat);
+      seam.position.set(0, 0.225, dz);
+      bodyParts.push(seam);
+    }
     for (const wz of [-0.21, 0, 0.21]) {
-      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.338, 0.095, 0.14), winMat);
+      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.332, 0.106, 0.152), darkMat);
+      frame.position.set(0, 0.31, wz);
+      bodyParts.push(frame);
+
+      const sideWin = new THREE.Mesh(new THREE.BoxGeometry(0.338, 0.092, 0.136), winMat);
       sideWin.position.set(0, 0.31, wz);
       winParts.push(sideWin);
+
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.340, 0.094, 0.012), secondaryMat);
+      mullion.position.set(0, 0.31, wz);
+      bodyParts.push(mullion);
     }
 
-    // 前后挡风窗
-    const endWin = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.722), winMat);
+    // 前后挡风玻璃框 + 中柱 + 遮阳眉檐
+    const endFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.112, 0.718), darkMat);
+    endFrame.position.set(0, 0.31, 0);
+    bodyParts.push(endFrame);
+
+    const endWin = new THREE.Mesh(new THREE.BoxGeometry(0.215, 0.096, 0.722), winMat);
     endWin.position.set(0, 0.31, 0);
     winParts.push(endWin);
 
-    // 车顶与冷气设备
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.045, 0.68), roofMat);
-    roof.position.y = 0.405;
-    bodyParts.push(roof);
+    const endPillar = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.102, 0.726), secondaryMat);
+    endPillar.position.set(0, 0.31, 0);
+    bodyParts.push(endPillar);
 
-    const acBox = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.04, 0.24), secondaryMat);
-    acBox.position.y = 0.445;
-    bodyParts.push(acBox);
+    for (const bz of [-0.362, 0.362]) {
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.020, 0.045), roofMat);
+      brow.position.set(0, 0.378, bz);
+      bodyParts.push(brow);
+    }
 
-    // 主车配备受电弓
+    // 主车头复古圆形头标（Headmark）、行先指示牌与黄铜头灯圈
     if (isLead) {
-      const pantoBase = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.14), darkMat);
-      pantoBase.position.set(0, 0.435, -0.2);
+      const headRimMat = mkMat('#e65242');
+      const headFaceMat = mkMat('#f7e4a1');
+      const boardMat = mkMat('#26303d');
+
+      const headRim = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.012, 12), headRimMat);
+      headRim.rotation.x = Math.PI / 2;
+      headRim.position.set(0, 0.218, 0.364);
+      bodyParts.push(headRim);
+
+      const headFace = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, 0.015, 12), headFaceMat);
+      headFace.rotation.x = Math.PI / 2;
+      headFace.position.set(0, 0.218, 0.365);
+      bodyParts.push(headFace);
+
+      const destBoard = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.024, 0.014), boardMat);
+      destBoard.position.set(0, 0.368, 0.358);
+      bodyParts.push(destBoard);
+
+      const hlBezel = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.020, 10), accentMat);
+      hlBezel.rotation.x = Math.PI / 2;
+      hlBezel.position.set(0, 0.17, 0.362);
+      bodyParts.push(hlBezel);
+    }
+
+    // 弧形桶拱车顶 + 雨槽边饰 + 双冷气机箱 + 通风帽
+    const roofDeck = new THREE.Mesh(new THREE.BoxGeometry(0.328, 0.024, 0.70), roofMat);
+    roofDeck.position.y = 0.392;
+    bodyParts.push(roofDeck);
+
+    const roofCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.162, 0.162, 0.695, 10), roofMat);
+    roofCrown.rotation.x = Math.PI / 2;
+    roofCrown.scale.set(1.0, 1.0, 0.26);
+    roofCrown.position.y = 0.402;
+    bodyParts.push(roofCrown);
+
+    for (const gx of [-0.164, 0.164]) {
+      const gutter = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.016, 0.705), darkMat);
+      gutter.position.set(gx, 0.388, 0);
+      bodyParts.push(gutter);
+    }
+    for (const az of [-0.02, 0.18]) {
+      const acPod = new THREE.Mesh(new THREE.BoxGeometry(0.175, 0.038, 0.145), secondaryMat);
+      acPod.position.set(0, 0.448, az);
+      bodyParts.push(acPod);
+      const acVent = new THREE.Mesh(new THREE.BoxGeometry(0.182, 0.018, 0.105), darkMat);
+      acVent.position.set(0, 0.446, az);
+      bodyParts.push(acVent);
+    }
+    for (const vz of [-0.28, 0.29]) {
+      const ventCap = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.028, 0.022, 8), roofMat);
+      ventCap.position.set(0, 0.442, vz);
+      bodyParts.push(ventCap);
+    }
+
+    // 主车菱形集电弓 + 白色绝缘瓷瓶 + 双受电滑板
+    if (isLead) {
+      const insulMat = mkMat('#f4f0e8');
+      const pantoBase = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.016, 0.15), darkMat);
+      pantoBase.position.set(0, 0.436, -0.21);
       bodyParts.push(pantoBase);
-      const pantoTop = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.015, 0.03), accentMat);
-      pantoTop.position.set(0, 0.51, -0.2);
-      bodyParts.push(pantoTop);
-      for (const sx of [-0.05, 0.05]) {
-        const strut = new THREE.Mesh(new THREE.BoxGeometry(0.015, 0.08, 0.015), darkMat);
-        strut.position.set(sx, 0.47, -0.2);
-        bodyParts.push(strut);
+      for (const ix of [-0.055, 0.055]) {
+        for (const iz of [-0.055, 0.055]) {
+          const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.012, 0.024, 6), insulMat);
+          ins.position.set(ix, 0.425, -0.21 + iz);
+          bodyParts.push(ins);
+        }
+      }
+      for (const sx of [-0.052, 0.052]) {
+        const lowerArm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.068, 0.012), darkMat);
+        lowerArm.position.set(sx, 0.464, -0.232);
+        lowerArm.rotation.x = -0.58;
+        bodyParts.push(lowerArm);
+
+        const upperArm = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.068, 0.012), darkMat);
+        upperArm.position.set(sx, 0.506, -0.228);
+        upperArm.rotation.x = 0.58;
+        bodyParts.push(upperArm);
+      }
+      for (const pz of [-0.225, -0.195]) {
+        const bow = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.010, 0.014), accentMat);
+        bow.position.set(0, 0.530, pz);
+        bodyParts.push(bow);
       }
     }
   }
 
-  const bodyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const bodyMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), {
+    vibrant: true,
+    sheen: 0.36,
+    gloss: 46.0,
+  });
   const bodyMesh = _trMergeMeshes(bodyParts, bodyMat, true);
   if (bodyMesh) {
     bodyMesh.castShadow = true;
@@ -221,6 +350,7 @@ function createCarMesh(skin, isLead, trainId) {
   roofMat.dispose();
   accentMat.dispose();
   darkMat.dispose();
+  for (const m of extraMats) m.dispose();
 
   // 头灯与柔和体积光束（不投射阴影、外围羽化，配真实聚光灯）
   let beamMat = null;
@@ -286,6 +416,286 @@ function setCarAlpha(car, alpha) {
   for (const m of car.shadowMeshes) {
     m.castShadow = cast;
   }
+}
+
+const _TS_VILLAGER_THEMES = [
+  { coat: '#d47c62', lower: '#3d4f68', hair: '#3b2d28', hat: null, hatStyle: null, scarf: '#efe4d0' },
+  { coat: '#7fa88e', lower: '#4a4e58', hair: '#4a352a', hat: '#e3c48a', hatStyle: 'sunhat', scarf: null },
+  { coat: '#d9c5a0', lower: '#4e463f', hair: '#2e2725', hat: '#4f627d', hatStyle: 'beret', scarf: '#c85a46' },
+  { coat: '#c98a9a', lower: '#3c4559', hair: '#2c2524', hat: null, hatStyle: 'bun', scarf: '#f2e8d5' },
+  { coat: '#74a9cf', lower: '#3a4a63', hair: '#312622', hat: '#f2c94c', hatStyle: 'kidcap', scarf: null, backpack: '#d96b59' },
+];
+
+const _TR_VILLAGER_GEO_CACHE = new Array(_TS_VILLAGER_THEMES.length).fill(null);
+let _TR_VILLAGER_SHADOW_GEO = null;
+let _TR_PHONE_PROP_GEO = null;
+let _TR_DRINK_PROP_GEO = null;
+let _TR_FLASH_TEX = null;
+
+function _trGetPhonePropGeo() {
+  if (_TR_PHONE_PROP_GEO) return _TR_PHONE_PROP_GEO;
+  const parts = [];
+  const mats = [];
+  const mk = hex => {
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    mats.push(m);
+    return m;
+  };
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.036, 0.007), mk('#2e3440'));
+  parts.push(body);
+  const screen = new THREE.Mesh(new THREE.BoxGeometry(0.017, 0.028, 0.002), mk('#cdefff'));
+  screen.position.set(0, 0, -0.004);
+  parts.push(screen);
+  const lens = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.007, 0.002), mk('#f4f7fc'));
+  lens.position.set(0.004, 0.010, 0.004);
+  parts.push(lens);
+
+  const dummyMat = new THREE.MeshBasicMaterial();
+  const merged = _trMergeMeshes(parts, dummyMat, true);
+  dummyMat.dispose();
+  for (const m of mats) m.dispose();
+  if (merged?.geometry) {
+    merged.geometry.userData.sharedCache = true;
+    _TR_PHONE_PROP_GEO = merged.geometry;
+  }
+  return _TR_PHONE_PROP_GEO;
+}
+
+function _trGetDrinkPropGeo() {
+  if (_TR_DRINK_PROP_GEO) return _TR_DRINK_PROP_GEO;
+  const parts = [];
+  const mats = [];
+  const mk = hex => {
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    mats.push(m);
+    return m;
+  };
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.036, 7), mk('#8ad9e6'));
+  parts.push(body);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.010, 0.010, 7), mk('#a6e5ef'));
+  neck.position.set(0, 0.022, 0);
+  parts.push(neck);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.006, 7), mk('#f7eed8'));
+  cap.position.set(0, 0.029, 0);
+  parts.push(cap);
+
+  const dummyMat = new THREE.MeshBasicMaterial();
+  const merged = _trMergeMeshes(parts, dummyMat, true);
+  dummyMat.dispose();
+  for (const m of mats) m.dispose();
+  if (merged?.geometry) {
+    merged.geometry.userData.sharedCache = true;
+    _TR_DRINK_PROP_GEO = merged.geometry;
+  }
+  return _TR_DRINK_PROP_GEO;
+}
+
+function _trGetFlashTexture() {
+  if (_TR_FLASH_TEX) return _TR_FLASH_TEX;
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(32, 32, 1, 32, 32, 30);
+    grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+    grad.addColorStop(0.24, 'rgba(255, 250, 224, 0.92)');
+    grad.addColorStop(0.55, 'rgba(255, 232, 168, 0.36)');
+    grad.addColorStop(1, 'rgba(255, 232, 168, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 64, 64);
+
+    // 十字星芒高光
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.beginPath();
+    ctx.moveTo(32, 4);
+    ctx.lineTo(35, 29);
+    ctx.lineTo(60, 32);
+    ctx.lineTo(35, 35);
+    ctx.lineTo(32, 60);
+    ctx.lineTo(29, 35);
+    ctx.lineTo(4, 32);
+    ctx.lineTo(29, 29);
+    ctx.closePath();
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  _TR_FLASH_TEX = tex;
+  return _TR_FLASH_TEX;
+}
+
+function _trGetVillagerShadowGeo() {
+  if (!_TR_VILLAGER_SHADOW_GEO) {
+    const geo = new THREE.CircleGeometry(0.066, 10);
+    geo.rotateX(-Math.PI / 2);
+    geo.userData.sharedCache = true;
+    _TR_VILLAGER_SHADOW_GEO = geo;
+  }
+  return _TR_VILLAGER_SHADOW_GEO;
+}
+
+function _trGetVillagerGeo(archetypeIdx) {
+  const idx = archetypeIdx % _TS_VILLAGER_THEMES.length;
+  if (_TR_VILLAGER_GEO_CACHE[idx]) return _TR_VILLAGER_GEO_CACHE[idx];
+
+  const cfg = _TS_VILLAGER_THEMES[idx];
+  const parts = [];
+  const mats = [];
+  const mkMat = hex => {
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    mats.push(m);
+    return m;
+  };
+  const addPart = (geom, hex, px, py, pz, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geom, mkMat(hex));
+    m.position.set(px, py, pz);
+    m.rotation.set(rx, ry, rz);
+    parts.push(m);
+    return m;
+  };
+
+  // 下装 + 上衣外套 + 领饰
+  addPart(new THREE.CylinderGeometry(0.040, 0.046, 0.054, 8), cfg.lower, 0, 0.027, 0);
+  addPart(new THREE.CylinderGeometry(0.038, 0.050, 0.090, 8), cfg.coat, 0, 0.095, 0);
+  if (cfg.scarf) {
+    addPart(new THREE.TorusGeometry(0.033, 0.010, 5, 10), cfg.scarf, 0, 0.132, 0.002, Math.PI / 2, 0, 0);
+  }
+
+  // 左右垂臂
+  for (const sx of [-0.049, 0.049]) {
+    addPart(new THREE.CylinderGeometry(0.012, 0.010, 0.062, 6), cfg.coat, sx, 0.104, 0.004, -0.1, 0, sx < 0 ? 0.12 : -0.12);
+  }
+
+  // 头部、双眼与发型/帽子
+  addPart(new THREE.SphereGeometry(0.042, 9, 8), '#f6d8bf', 0, 0.172, 0);
+  for (const ex of [-0.014, 0.014]) {
+    addPart(new THREE.SphereGeometry(0.0048, 5, 5), '#262124', ex, 0.174, 0.038);
+  }
+  addPart(
+    new THREE.SphereGeometry(0.045, 9, 7, 0, Math.PI * 2, 0, Math.PI * 0.62),
+    cfg.hair,
+    0,
+    0.176,
+    -0.005,
+    -0.24,
+    0,
+    0
+  );
+  addPart(new THREE.BoxGeometry(0.064, 0.044, 0.026), cfg.hair, 0, 0.164, -0.029);
+
+  if (cfg.hatStyle === 'sunhat' && cfg.hat) {
+    addPart(new THREE.CylinderGeometry(0.064, 0.068, 0.009, 10), cfg.hat, 0, 0.200, -0.003, -0.08, 0, 0);
+    addPart(new THREE.CylinderGeometry(0.035, 0.044, 0.024, 9), cfg.hat, 0, 0.214, -0.003, -0.08, 0, 0);
+    addPart(new THREE.BoxGeometry(0.028, 0.034, 0.016), '#9e754f', 0.044, 0.084, -0.01);
+  } else if (cfg.hatStyle === 'beret' && cfg.hat) {
+    addPart(new THREE.CylinderGeometry(0.052, 0.044, 0.020, 9), cfg.hat, 0.007, 0.206, -0.004, 0, 0, -0.20);
+  } else if (cfg.hatStyle === 'bun') {
+    addPart(new THREE.SphereGeometry(0.020, 7, 6), cfg.hair, 0, 0.194, -0.042);
+    addPart(new THREE.TorusGeometry(0.014, 0.004, 4, 8), '#f0a6ba', 0, 0.192, -0.032, 0.3, 0, 0);
+  } else if (cfg.hatStyle === 'kidcap' && cfg.hat) {
+    addPart(new THREE.SphereGeometry(0.047, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.56), cfg.hat, 0, 0.180, 0.002, 0.08, 0, 0);
+    addPart(new THREE.CylinderGeometry(0.032, 0.036, 0.006, 8, 1, false, -0.9, 1.8), cfg.hat, 0, 0.190, 0.032, 0.16, 0, 0);
+  }
+  if (cfg.backpack) {
+    addPart(new THREE.BoxGeometry(0.054, 0.068, 0.028), cfg.backpack, 0, 0.102, -0.052);
+  }
+
+  const dummyMat = new THREE.MeshBasicMaterial();
+  const mergedBody = _trMergeMeshes(parts, dummyMat, true);
+  dummyMat.dispose();
+  for (const m of mats) m.dispose();
+
+  const geo = mergedBody ? mergedBody.geometry : null;
+  if (geo) {
+    geo.userData.sharedCache = true;
+    _TR_VILLAGER_GEO_CACHE[idx] = geo;
+  }
+  return geo;
+}
+
+function _trBuildRowboatMesh(sharedMat) {
+  const parts = [];
+  const mats = [];
+  const mkMat = hex => {
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    mats.push(m);
+    return m;
+  };
+  const addPart = (geom, hex, px, py, pz, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+    const m = new THREE.Mesh(geom, mkMat(hex));
+    m.position.set(px, py, pz);
+    m.rotation.set(rx, ry, rz);
+    m.scale.set(sx, sy, sz);
+    parts.push(m);
+  };
+
+  // 微缩和船：流线型木船体 + 弦缘木边 + 弧形竹编蓬 + 船头小灯笼 + 双桨
+  addPart(new THREE.CylinderGeometry(0.11, 0.075, 0.44, 8), '#9a6239', 0, 0.025, 0, Math.PI / 2, 0, 0, 1.0, 1.0, 0.45);
+  addPart(new THREE.BoxGeometry(0.18, 0.018, 0.32), '#c48f5c', 0, 0.044, 0);
+  addPart(new THREE.BoxGeometry(0.16, 0.024, 0.05), '#78492a', 0, 0.058, 0.16, -0.35, 0, 0);
+  addPart(new THREE.BoxGeometry(0.15, 0.024, 0.05), '#78492a', 0, 0.056, -0.16, 0.30, 0, 0);
+
+  // 竹蓬船舱与暖黄提灯
+  addPart(new THREE.CylinderGeometry(0.088, 0.088, 0.18, 8, 1, false, 0, Math.PI), '#efe3ca', 0, 0.054, -0.02, Math.PI / 2, 0, Math.PI / 2);
+  addPart(new THREE.BoxGeometry(0.17, 0.018, 0.19), '#b58754', 0, 0.054, -0.02);
+  addPart(new THREE.SphereGeometry(0.020, 6, 6), '#ffd478', 0, 0.084, 0.17);
+
+  // 左右木桨
+  for (const sx of [-1, 1]) {
+    addPart(new THREE.CylinderGeometry(0.006, 0.006, 0.22, 5), '#b88652', sx * 0.12, 0.042, 0.02, 0.2, 0, sx * 1.12);
+    addPart(new THREE.BoxGeometry(0.024, 0.055, 0.008), '#9b6b3e', sx * 0.21, 0.006, 0.03, 0.2, 0, sx * 1.12);
+  }
+
+  const mesh = _trMergeMeshes(parts, sharedMat, true);
+  for (const m of mats) m.dispose();
+  return mesh;
+}
+
+function _trBuildSeagullGeometries() {
+  const dummyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const mats = [];
+  const mkMat = hex => {
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    mats.push(m);
+    return m;
+  };
+  const bodyParts = [];
+  const addB = (geom, hex, px, py, pz, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+    const m = new THREE.Mesh(geom, mkMat(hex));
+    m.position.set(px, py, pz);
+    m.rotation.set(rx, ry, rz);
+    m.scale.set(sx, sy, sz);
+    bodyParts.push(m);
+  };
+  // 流线雪白躯干 + 浅灰背羽 + 小橙喙 + 尾扇
+  addB(new THREE.SphereGeometry(0.032, 7, 6), '#ffffff', 0, 0, 0, 0, 0, 0, 0.78, 0.72, 2.25);
+  addB(new THREE.SphereGeometry(0.024, 6, 5), '#eef4f8', 0, 0.012, 0.052);
+  addB(new THREE.ConeGeometry(0.009, 0.028, 5), '#f29f46', 0, 0.008, 0.082, Math.PI / 2, 0, 0);
+  addB(new THREE.BoxGeometry(0.042, 0.010, 0.045), '#d4dde6', 0, 0.006, -0.072);
+
+  const bodyMerged = _trMergeMeshes(bodyParts, dummyMat, true);
+  const bodyGeo = bodyMerged ? bodyMerged.geometry : new THREE.BoxGeometry(0.05, 0.04, 0.16);
+
+  // 折角海鸥双节翼 + 浅灰翼梢
+  const wingParts = [];
+  const inner = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.013, 0.058), mkMat('#f7f9fb'));
+  inner.position.set(0.05, 0.008, 0);
+  inner.rotation.z = 0.14;
+  wingParts.push(inner);
+
+  const outer = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.010, 0.044), mkMat('#cad5e0'));
+  outer.position.set(0.135, -0.002, -0.012);
+  outer.rotation.set(0, -0.22, -0.18);
+  wingParts.push(outer);
+
+  const wingMerged = _trMergeMeshes(wingParts, dummyMat, true);
+  const wingGeo = wingMerged ? wingMerged.geometry : new THREE.BoxGeometry(0.16, 0.015, 0.06);
+
+  for (const m of mats) m.dispose();
+  dummyMat.dispose();
+  return { bodyGeo, wingGeo };
 }
 
 class TrainInstance {
@@ -778,10 +1188,13 @@ export class TrainAndLifeSystem {
     this.crittersGroup = new THREE.Group();
     this.scene.add(this.crittersGroup);
     this._dummy = new THREE.Object3D();
-    this._lastCritterStep = -1;
     this.villagers = [];
-    this.villagerBodyInst = null;
-    this.villagerHeadInst = null;
+    this.villagerArchInsts = [];
+    this.villagerShadowInst = null;
+    this.villagerPhoneInst = null;
+    this.villagerDrinkInst = null;
+    this.villagerFlashSprites = [];
+    this._lastGlobalEmoteTime = -10;
     this.seagulls = [];
     this.gullBodyInst = null;
     this.gullWingInst = null;
@@ -848,28 +1261,36 @@ export class TrainAndLifeSystem {
    * 重建微缩生灵：Instanced 散步小居民与海鸥 + 合并顶点色海上小船
    */
   rebuildCritters(state) {
+    const disposedMats = new Set();
     this.crittersGroup.traverse(o => {
-      if ((o.isMesh || o.isInstancedMesh) && o.geometry) o.geometry.dispose();
+      if ((o.isMesh || o.isInstancedMesh) && o.geometry && !o.geometry.userData?.sharedCache) {
+        o.geometry.dispose();
+      }
       if (o.material) {
-        if (Array.isArray(o.material)) o.material.forEach(m => m?.dispose?.());
-        else o.material.dispose?.();
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of mats) {
+          if (m && !disposedMats.has(m)) {
+            disposedMats.add(m);
+            m.dispose?.();
+          }
+        }
       }
     });
     while (this.crittersGroup.children.length > 0) {
       this.crittersGroup.remove(this.crittersGroup.children[0]);
     }
     this.villagers = [];
-    this.villagerBodyInst = null;
-    this.villagerHeadInst = null;
+    this.villagerArchInsts = [];
+    this.villagerShadowInst = null;
+    this.villagerPhoneInst = null;
+    this.villagerDrinkInst = null;
+    this.villagerFlashSprites = [];
     this.seagulls = [];
     this.gullBodyInst = null;
     this.gullWingInst = null;
     this.boats = [];
-    this._lastCritterStep = -1;
 
-    const villagerColors = ['#e07a5f', '#81b29a', '#f2cc8f', '#6d9dc5', '#e5989b', '#9b8ec4'];
-
-    // 1. 在道路与车站旁边放置漫步小居民（2 个 InstancedMesh，零阴影消耗）
+    // 1. 在道路两侧放置立体和风散步游客（含儿童比例、路边靠边行走与拍照/喝水/表情包行为）
     const roadCells = [];
     const seaCells = [];
     for (let z = 0; z < state.size; z++) {
@@ -887,91 +1308,189 @@ export class TrainAndLifeSystem {
       }
     }
 
-    const maxVillagers = Math.min(10, roadCells.length);
+    const maxVillagers = Math.min(12, roadCells.length);
     if (maxVillagers > 0) {
-      const vBodyGeo = new THREE.CylinderGeometry(0.036, 0.044, 0.11, 7);
-      vBodyGeo.translate(0, 0.06, 0);
-      const vHeadGeo = new THREE.SphereGeometry(0.034, 8, 6);
-      vHeadGeo.translate(0, 0.14, 0);
-      this.villagerBodyInst = new THREE.InstancedMesh(
-        vBodyGeo,
-        new THREE.MeshLambertMaterial({ color: '#ffffff' }),
-        maxVillagers
-      );
-      this.villagerHeadInst = new THREE.InstancedMesh(
-        vHeadGeo,
-        new THREE.MeshLambertMaterial({ color: '#f7d8c0' }),
-        maxVillagers
-      );
-      for (const inst of [this.villagerBodyInst, this.villagerHeadInst]) {
+      const sharedVillagerMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true });
+      const sharedPropMat = new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        emissive: '#334455',
+        emissiveIntensity: 0.18,
+      });
+      const contactShadowMat = new THREE.MeshBasicMaterial({
+        color: '#241a14',
+        transparent: true,
+        opacity: 0.24,
+        depthWrite: false,
+      });
+
+      const buckets = Array.from({ length: _TS_VILLAGER_THEMES.length }, () => []);
+      for (let i = 0; i < maxVillagers; i++) {
+        const cell = roadCells[Math.floor((i * roadCells.length) / maxVillagers)];
+        const path = buildVillagerWalkPath(state, cell.x, cell.z, 4);
+        const { wx, wz } = gridToWorld(cell.x, cell.z);
+        const baseY = cell.level * LEVEL_H + 0.015;
+        const prof = pickVillagerProfile(i);
+        const desc = {
+          archIdx: prof.archIdx,
+          isChild: prof.isChild,
+          scaleXZ: prof.scaleXZ,
+          scaleY: prof.scaleY,
+          shadowIdx: i,
+          path,
+          cx: wx,
+          cz: wz,
+          baseY,
+          phase: i * 1.7,
+          speed: prof.speed,
+          hopFreq: prof.hopFreq,
+          hopAmp: prof.hopAmp,
+          laneSign: prof.laneSign,
+          laneMag: prof.laneMag,
+          walkDist: i * 1.15,
+          curOffX: 0,
+          curOffZ: 0,
+          radius: 0.14,
+          curYaw: null,
+          action: 'walk',
+          actionAge: 0,
+          actionDur: prof.initialWalkTimer,
+          actionTimer: prof.initialWalkTimer,
+          lastAction: null,
+          flashTimer: 0,
+          flashDone: false,
+          flash2Done: false,
+          photoDoubleSnap: i % 3 === 0,
+          emoteSent: false,
+          walkEmoteCooldown: 4 + (i % 5) * 2.5,
+          lookSide: i % 2 === 0 ? 1 : -1,
+        };
+        buckets[desc.archIdx].push(desc);
+        this.villagers.push(desc);
+      }
+
+      for (let archIdx = 0; archIdx < buckets.length; archIdx++) {
+        const bucket = buckets[archIdx];
+        if (bucket.length === 0) continue;
+        const geo = _trGetVillagerGeo(archIdx);
+        if (!geo) continue;
+        const inst = new THREE.InstancedMesh(geo, sharedVillagerMat, bucket.length);
         inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         inst.castShadow = false;
         inst.receiveShadow = false;
         inst.frustumCulled = false;
         inst.raycast = () => {};
         this.crittersGroup.add(inst);
+        this.villagerArchInsts.push(inst);
+
+        for (let bi = 0; bi < bucket.length; bi++) {
+          const v = bucket[bi];
+          v.inst = inst;
+          v.instIdx = bi;
+          this._dummy.position.set(v.cx, v.baseY, v.cz);
+          this._dummy.rotation.set(0, v.phase, 0);
+          this._dummy.scale.set(v.scaleXZ, v.scaleY, v.scaleXZ);
+          this._dummy.updateMatrix();
+          inst.setMatrixAt(bi, this._dummy.matrix);
+        }
+        inst.instanceMatrix.needsUpdate = true;
       }
 
-      const tmpColor = new THREE.Color();
-      for (let i = 0; i < maxVillagers; i++) {
-        const cell = roadCells[Math.floor((i * roadCells.length) / maxVillagers)];
-        const { wx, wz } = gridToWorld(cell.x, cell.z);
-        const baseY = cell.level * LEVEL_H + 0.025;
-        tmpColor.set(villagerColors[i % villagerColors.length]);
-        this.villagerBodyInst.setColorAt(i, tmpColor);
-        this._dummy.position.set(wx, baseY, wz);
+      const shadowInst = new THREE.InstancedMesh(_trGetVillagerShadowGeo(), contactShadowMat, maxVillagers);
+      shadowInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      shadowInst.castShadow = false;
+      shadowInst.receiveShadow = false;
+      shadowInst.frustumCulled = false;
+      shadowInst.raycast = () => {};
+      for (const v of this.villagers) {
+        this._dummy.position.set(v.cx, v.baseY + 0.004, v.cz);
         this._dummy.rotation.set(0, 0, 0);
-        this._dummy.scale.set(1, 1, 1);
+        this._dummy.scale.set(v.scaleXZ, 1, v.scaleXZ);
         this._dummy.updateMatrix();
-        this.villagerBodyInst.setMatrixAt(i, this._dummy.matrix);
-        this.villagerHeadInst.setMatrixAt(i, this._dummy.matrix);
-        this.villagers.push({
-          cx: wx,
-          cz: wz,
-          baseY,
-          phase: i * 1.7,
-          radius: 0.16,
-        });
+        shadowInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
       }
-      if (this.villagerBodyInst.instanceColor) {
-        this.villagerBodyInst.instanceColor.needsUpdate = true;
+      shadowInst.instanceMatrix.needsUpdate = true;
+      this.crittersGroup.add(shadowInst);
+      this.villagerShadowInst = shadowInst;
+
+      const phoneGeo = _trGetPhonePropGeo();
+      if (phoneGeo) {
+        const phoneInst = new THREE.InstancedMesh(phoneGeo, sharedPropMat, maxVillagers);
+        phoneInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        phoneInst.castShadow = false;
+        phoneInst.receiveShadow = false;
+        phoneInst.frustumCulled = false;
+        phoneInst.raycast = () => {};
+        this._dummy.position.set(0, -10, 0);
+        this._dummy.scale.set(0, 0, 0);
+        this._dummy.updateMatrix();
+        for (let i = 0; i < maxVillagers; i++) phoneInst.setMatrixAt(i, this._dummy.matrix);
+        phoneInst.instanceMatrix.needsUpdate = true;
+        this.crittersGroup.add(phoneInst);
+        this.villagerPhoneInst = phoneInst;
       }
-      this.villagerBodyInst.instanceMatrix.needsUpdate = true;
-      this.villagerHeadInst.instanceMatrix.needsUpdate = true;
+
+      const drinkGeo = _trGetDrinkPropGeo();
+      if (drinkGeo) {
+        const drinkInst = new THREE.InstancedMesh(drinkGeo, sharedPropMat, maxVillagers);
+        drinkInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        drinkInst.castShadow = false;
+        drinkInst.receiveShadow = false;
+        drinkInst.frustumCulled = false;
+        drinkInst.raycast = () => {};
+        this._dummy.position.set(0, -10, 0);
+        this._dummy.scale.set(0, 0, 0);
+        this._dummy.updateMatrix();
+        for (let i = 0; i < maxVillagers; i++) drinkInst.setMatrixAt(i, this._dummy.matrix);
+        drinkInst.instanceMatrix.needsUpdate = true;
+        this.crittersGroup.add(drinkInst);
+        this.villagerDrinkInst = drinkInst;
+      }
+
+      const flashTex = _trGetFlashTexture();
+      if (flashTex) {
+        for (let fi = 0; fi < 4; fi++) {
+          const spMat = new THREE.SpriteMaterial({
+            map: flashTex,
+            color: '#fffef4',
+            transparent: true,
+            opacity: 0,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            depthTest: true,
+          });
+          const sp = new THREE.Sprite(spMat);
+          sp.visible = false;
+          sp.raycast = () => {};
+          this.crittersGroup.add(sp);
+          this.villagerFlashSprites.push(sp);
+        }
+      }
     }
 
-    // 2. 在空白外海放 2 只小木船随浪摇晃（每艘合并为 1 个顶点色 Mesh）
+    // 2. 在空白外海放 2 只细腻日系木船随浪摇晃（每艘合并为 1 个顶点色 Mesh）
     if (seaCells.length > 0) {
       const picks = [seaCells[2] || seaCells[0], seaCells[Math.floor(seaCells.length * 0.75)]].filter(Boolean);
-      const boatMat = new THREE.MeshBasicMaterial({ color: '#a86b3e' });
-      const canopyMat = new THREE.MeshBasicMaterial({ color: '#f3ebd8' });
-      const sharedBoatMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+      const sharedBoatMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true });
       picks.slice(0, 2).forEach((sc, idx) => {
         const { wx, wz } = gridToWorld(sc.x, sc.z);
-        const hull = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.07, 0.42), boatMat);
-        const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.16), canopyMat);
-        cabin.position.set(0, 0.065, -0.02);
-        const boatMesh = _trMergeMeshes([hull, cabin], sharedBoatMat, true);
+        const boatMesh = _trBuildRowboatMesh(sharedBoatMat);
         if (boatMesh) {
-          boatMesh.position.set(wx, WATER_Y + 0.02, wz);
+          boatMesh.position.set(wx, WATER_Y + 0.016, wz);
           boatMesh.rotation.y = idx * 1.4 + 0.5;
           boatMesh.castShadow = false;
           boatMesh.receiveShadow = false;
           boatMesh.raycast = () => {};
           this.crittersGroup.add(boatMesh);
-          this.boats.push({ mesh: boatMesh, baseY: WATER_Y + 0.02, phase: idx * 2.1 });
+          this.boats.push({ mesh: boatMesh, baseY: WATER_Y + 0.016, phase: idx * 2.1 });
         }
       });
-      boatMat.dispose();
-      canopyMat.dispose();
     }
 
-    // 3. 盘旋海鸥 3 只（躯干 + 翅膀共用 2 个 InstancedMesh）
-    const gullMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
-    this.gullBodyInst = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.04, 0.16), gullMat, 3);
-    const wingGeo = new THREE.BoxGeometry(0.16, 0.015, 0.06);
-    wingGeo.translate(0.08, 0, 0);
-    this.gullWingInst = new THREE.InstancedMesh(wingGeo, gullMat, 6);
+    // 3. 盘旋海鸥 3 只（流线顶点色躯干 + 折角翼共用 2 个 InstancedMesh）
+    const gullMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const { bodyGeo: gullBodyGeo, wingGeo: gullWingGeo } = _trBuildSeagullGeometries();
+    this.gullBodyInst = new THREE.InstancedMesh(gullBodyGeo, gullMat, 3);
+    this.gullWingInst = new THREE.InstancedMesh(gullWingGeo, gullMat, 6);
     for (const inst of [this.gullBodyInst, this.gullWingInst]) {
       inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       inst.castShadow = false;
@@ -1038,10 +1557,10 @@ export class TrainAndLifeSystem {
     dynamicRefs.lighthouses.forEach((lh, idx) => {
       lh.beamPivot.rotation.y = time * 0.75 + lh.phase;
       if (lh.beamMat?.uniforms?.uOpacity) {
-        lh.beamMat.uniforms.uOpacity.value = 0.03 + nightAmt * 0.26;
+        lh.beamMat.uniforms.uOpacity.value = 0.015 + nightAmt * 0.24;
       }
       if (lh.spotLight) {
-        const sInt = (idx < 2 && nightAmt > 0.05) ? (0.15 + nightAmt * 7.5) : 0;
+        const sInt = (idx < 2 && nightAmt > 0.05) ? (0.25 + nightAmt * 8.2) : 0;
         lh.spotLight.intensity = sInt;
         lh.spotLight.visible = sInt > 0.03;
       }
@@ -1077,36 +1596,177 @@ export class TrainAndLifeSystem {
       }
     }
 
-    // 6. 位移一拍一平滑（海鸥巡游），姿态一拍二错相（居民步态/船身摇曳）按 12fps 节流上传矩阵
-    const critterStep = Math.floor(time * 12);
-    if (critterStep !== this._lastCritterStep) {
-      this._lastCritterStep = critterStep;
-      const stepT = critterStep / 12;
-      if (this.villagers.length > 0 && this.villagerBodyInst && this.villagerHeadInst) {
-        this._dummy.rotation.set(0, 0, 0);
-        this._dummy.scale.set(1, 1, 1);
-        for (let i = 0; i < this.villagers.length; i++) {
-          const v = this.villagers[i];
-          const a = stepT * 0.9 + v.phase;
-          const poseT = onTwos(stepT, v.phase * 0.13);
-          this._dummy.position.set(
-            v.cx + Math.cos(a) * v.radius,
-            v.baseY + Math.abs(Math.sin(poseT * 6.0 + v.phase)) * 0.017,
-            v.cz + Math.sin(a * 0.8) * v.radius
-          );
-          this._dummy.updateMatrix();
-          this.villagerBodyInst.setMatrixAt(i, this._dummy.matrix);
-          this.villagerHeadInst.setMatrixAt(i, this._dummy.matrix);
+    // 6. 居民沿路边散步、停留拍照（含闪光灯）/喝水/表情包气泡 与海面小船统一 60fps 丝滑插值
+    if (this.villagers.length > 0 && this.villagerShadowInst) {
+      const stepDt = Math.max(0.016, dt);
+      const yawLerp = Math.min(1, stepDt * 10);
+      const laneLerp = Math.min(1, stepDt * 5.5);
+      const envMood = callbacks?.envMood || {};
+      let flashUsed = 0;
+
+      this._dummy.rotation.order = 'YXZ';
+      for (const v of this.villagers) {
+        if (!v.inst) continue;
+        const beh = stepVillagerBehavior(v, dt, time, envMood);
+
+        let bx = v.cx;
+        let py = v.baseY;
+        let bz = v.cz;
+        let tx = Math.cos(v.phase);
+        let tz = Math.sin(v.phase);
+
+        if (v.path && v.path.length >= 2) {
+          const segMax = v.path.length - 1;
+          const totalDist = ((v.walkDist % (segMax * 2)) + segMax * 2) % (segMax * 2);
+          const forward = totalDist <= segMax;
+          const u = forward ? totalDist : segMax * 2 - totalDist;
+          const segIdx = Math.min(segMax - 1, Math.floor(u));
+          const frac = u - segIdx;
+          const pA = v.path[segIdx];
+          const pB = v.path[segIdx + 1];
+          bx = pA.wx + (pB.wx - pA.wx) * frac;
+          py = pA.y + (pB.y - pA.y) * frac;
+          bz = pA.wz + (pB.wz - pA.wz) * frac;
+          tx = forward ? (pB.wx - pA.wx) : (pA.wx - pB.wx);
+          tz = forward ? (pB.wz - pA.wz) : (pA.wz - pB.wz);
+        } else {
+          const a = v.walkDist * 2.2 + v.phase;
+          const anchorX = v.cx + v.laneSign * 0.14;
+          const anchorZ = v.cz + (v.phase % 2 > 1 ? 0.12 : -0.12);
+          bx = anchorX + Math.cos(a) * v.radius;
+          bz = anchorZ + Math.sin(a) * v.radius;
+          tx = -Math.sin(a);
+          tz = Math.cos(a);
         }
-        this.villagerBodyInst.instanceMatrix.needsUpdate = true;
-        this.villagerHeadInst.instanceMatrix.needsUpdate = true;
+
+        const { ox, oz } = computeVillagerLaneOffset(tx, tz, v.laneSign, v.laneMag, time, v.phase);
+        const firstFrame = v.curYaw === null;
+        if (firstFrame) {
+          v.curOffX = ox;
+          v.curOffZ = oz;
+        } else {
+          v.curOffX += (ox - v.curOffX) * laneLerp;
+          v.curOffZ += (oz - v.curOffZ) * laneLerp;
+        }
+        const px = bx + v.curOffX;
+        const pz = bz + v.curOffZ;
+
+        const baseYaw = Math.atan2(tx, tz);
+        let targetYaw = baseYaw;
+        let pitchX = 0;
+        let waddleZ = 0;
+        let hop = 0;
+        let sip = 0;
+
+        if (v.action === 'photo') {
+          targetYaw = baseYaw + v.lookSide * (Math.PI * 0.45);
+          pitchX = 0.05;
+        } else if (v.action === 'drink') {
+          targetYaw = baseYaw + v.lookSide * 0.65;
+          sip = Math.max(0, Math.sin(v.actionAge * 4.2));
+          pitchX = -0.18 * sip;
+          waddleZ = Math.sin(v.actionAge * 2.1) * 0.025;
+        } else if (v.action === 'emote') {
+          targetYaw = baseYaw + Math.sin(v.actionAge * 3.2) * 0.45;
+          hop = v.isChild
+            ? Math.abs(Math.sin(v.actionAge * 9.0)) * 0.024
+            : Math.abs(Math.sin(v.actionAge * 5.0)) * 0.008;
+          waddleZ = Math.sin(v.actionAge * 5.0) * 0.04;
+        } else {
+          const walkPhase = time * v.hopFreq + v.phase;
+          hop = Math.abs(Math.sin(walkPhase)) * v.hopAmp;
+          waddleZ = Math.sin(walkPhase) * 0.055;
+        }
+
+        if (firstFrame) {
+          v.curYaw = targetYaw;
+        } else {
+          const diff = ((targetYaw - v.curYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+          v.curYaw += diff * yawLerp;
+        }
+
+        this._dummy.position.set(px, py + hop, pz);
+        this._dummy.rotation.set(pitchX, v.curYaw, waddleZ);
+        this._dummy.scale.set(v.scaleXZ, v.scaleY, v.scaleXZ);
+        this._dummy.updateMatrix();
+        v.inst.setMatrixAt(v.instIdx, this._dummy.matrix);
+
+        const shadowScale = v.scaleXZ * (1 - hop * 7.0);
+        this._dummy.position.set(px, py + 0.004, pz);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(shadowScale, 1, shadowScale);
+        this._dummy.updateMatrix();
+        this.villagerShadowInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+
+        const fwdX = Math.sin(v.curYaw);
+        const fwdZ = Math.cos(v.curYaw);
+
+        if (this.villagerPhoneInst) {
+          if (v.action === 'photo') {
+            const pDist = 0.092 * v.scaleXZ;
+            const pScale = v.scaleXZ * 1.15;
+            this._dummy.position.set(px + fwdX * pDist, py + 0.145 * v.scaleY + hop, pz + fwdZ * pDist);
+            this._dummy.rotation.set(-0.08, v.curYaw, 0);
+            this._dummy.scale.set(pScale, pScale, pScale);
+          } else {
+            this._dummy.position.set(0, -10, 0);
+            this._dummy.rotation.set(0, 0, 0);
+            this._dummy.scale.set(0, 0, 0);
+          }
+          this._dummy.updateMatrix();
+          this.villagerPhoneInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+        }
+
+        if (this.villagerDrinkInst) {
+          if (v.action === 'drink') {
+            const dDist = 0.072 * v.scaleXZ;
+            const dScale = v.scaleXZ * 1.15;
+            this._dummy.position.set(px + fwdX * dDist, py + (0.125 + sip * 0.032) * v.scaleY, pz + fwdZ * dDist);
+            this._dummy.rotation.set(-0.25 - sip * 0.72, v.curYaw, 0);
+            this._dummy.scale.set(dScale, dScale, dScale);
+          } else {
+            this._dummy.position.set(0, -10, 0);
+            this._dummy.rotation.set(0, 0, 0);
+            this._dummy.scale.set(0, 0, 0);
+          }
+          this._dummy.updateMatrix();
+          this.villagerDrinkInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+        }
+
+        if (v.flashTimer > 0 && flashUsed < this.villagerFlashSprites.length) {
+          const sp = this.villagerFlashSprites[flashUsed++];
+          const norm = Math.min(1, v.flashTimer / 0.20);
+          const flashCurve = norm > 0.8 ? (1 - norm) / 0.2 : Math.pow(norm / 0.8, 1.5);
+          const fDist = 0.125 * v.scaleXZ;
+          const fSize = 0.10 + flashCurve * 0.36;
+          sp.position.set(px + fwdX * fDist, py + 0.155 * v.scaleY, pz + fwdZ * fDist);
+          sp.scale.set(fSize, fSize, 1);
+          sp.material.opacity = Math.min(1, flashCurve * (0.95 + nightAmt * 0.25));
+          sp.visible = sp.material.opacity > 0.02;
+        }
+
+        if (beh.emoteEmoji && callbacks?.onVillagerEmote && (time - this._lastGlobalEmoteTime >= 1.15)) {
+          this._lastGlobalEmoteTime = time;
+          callbacks.onVillagerEmote(px, py + 0.24 * v.scaleY, pz, beh.emoteEmoji);
+        }
       }
-      for (const b of this.boats) {
-        const poseT = onTwos(stepT, b.phase * 0.19);
-        b.mesh.position.y = b.baseY + Math.sin(poseT * 1.8 + b.phase) * 0.02;
-        b.mesh.rotation.z = Math.sin(poseT * 1.4 + b.phase) * 0.06;
-        b.mesh.rotation.x = Math.cos(poseT * 1.2 + b.phase) * 0.038;
+      this._dummy.rotation.order = 'XYZ';
+
+      for (let fi = flashUsed; fi < this.villagerFlashSprites.length; fi++) {
+        this.villagerFlashSprites[fi].visible = false;
       }
+      for (const inst of this.villagerArchInsts) {
+        inst.instanceMatrix.needsUpdate = true;
+      }
+      this.villagerShadowInst.instanceMatrix.needsUpdate = true;
+      if (this.villagerPhoneInst) this.villagerPhoneInst.instanceMatrix.needsUpdate = true;
+      if (this.villagerDrinkInst) this.villagerDrinkInst.instanceMatrix.needsUpdate = true;
+    }
+
+    for (const b of this.boats) {
+      b.mesh.position.y = b.baseY + Math.sin(time * 1.8 + b.phase) * 0.02;
+      b.mesh.rotation.z = Math.sin(time * 1.4 + b.phase) * 0.06;
+      b.mesh.rotation.x = Math.cos(time * 1.2 + b.phase) * 0.038;
     }
 
     if (this.seagulls.length > 0 && this.gullBodyInst && this.gullWingInst) {

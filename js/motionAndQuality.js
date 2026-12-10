@@ -45,9 +45,9 @@ export const MOTION_EASE = {
 };
 
 const _MQ_TIER_PROFILES = {
-  3: { tier: 3, label: '高清手绘', dprCap: 1.5, halfResInk: false, shadowRefreshStep: 3, inkSamples: 2 },
-  2: { tier: 2, label: '均衡流畅', dprCap: 1.2, halfResInk: false, shadowRefreshStep: 4, inkSamples: 0 },
-  1: { tier: 1, label: '轻享省电', dprCap: 1.0, halfResInk: true, shadowRefreshStep: 5, inkSamples: 0 },
+  3: { tier: 3, label: '高清手绘', dprCap: 2.0, halfResInk: false, shadowRefreshStep: 1, inkSamples: 4 },
+  2: { tier: 2, label: '均衡流畅', dprCap: 1.5, halfResInk: false, shadowRefreshStep: 1, inkSamples: 2 },
+  1: { tier: 1, label: '轻享省电', dprCap: 1.0, halfResInk: true, shadowRefreshStep: 2, inkSamples: 0 },
 };
 
 export class AdaptiveQualityGovernor {

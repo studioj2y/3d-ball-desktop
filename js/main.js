@@ -48,6 +48,7 @@ import {
   canTileBeDemolished,
   computeHoldDemolishState,
   computeHoverPreview,
+  computeMiniatureDofParams,
   pickSampleFromTile,
   createIdlePowerLimiter,
   syncTopBannerBodyClass,
@@ -216,10 +217,10 @@ class DioramaApp {
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -229,14 +230,14 @@ class DioramaApp {
     setTextureAnisotropy(Math.min(16, this.renderer.capabilities?.getMaxAnisotropy?.() || 8));
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 180);
-    this.camera.position.set(-23.8, 13.0, 33.0);
+    this.camera = new THREE.PerspectiveCamera(22, window.innerWidth / window.innerHeight, 0.2, 240);
+    this.camera.position.set(-26.8, 15.2, 37.2);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 6.0;
-    this.controls.maxDistance = 62;
+    this.controls.minDistance = 9.0;
+    this.controls.maxDistance = 88.0;
     this.controls.maxPolarAngle = Math.PI * 0.64;
     this.controls.minPolarAngle = 0.2;
     this.controls.target.set(0, -0.7, 0);
@@ -323,13 +324,28 @@ class DioramaApp {
 
   renderSceneFrame() {
     const nightAmt = this.atmosphere?.currentNightAmt || 0;
-    const tMode = this.atmosphere?.timeMode || 'day';
-    const sunsetAmt = tMode === 'sunset' ? 1.0 : 0.0;
+    const sunsetAmt = this.atmosphere?.currentSunsetAmt || 0;
     const camDist = this.camera.position.distanceTo(this.controls.target);
+    const tier = this.qualityGov?.getProfile?.()?.tier || 3;
+    const dof = computeMiniatureDofParams(camDist, {
+      followCam: this.followCam,
+      roamMode: this.roamMode,
+      tier,
+    });
     this.inkPipeline.render(this.scene, this.camera, {
       nightAmt,
       sunsetAmt,
       cameraDist: camDist,
+      focalDist: dof.focalDistance,
+      radialInner: dof.radialInner,
+      radialOuter: dof.radialOuter,
+      ellipseAspect: dof.ellipseAspect,
+      bandInnerY: dof.bandInnerY,
+      bandOuterY: dof.bandOuterY,
+      bandInnerX: dof.bandInnerX,
+      bandOuterX: dof.bandOuterX,
+      edgeBlurX: dof.edgeBlurX,
+      blurSpread: dof.blurSpread,
     });
   }
 
@@ -421,7 +437,7 @@ class DioramaApp {
         this.dropTool();
         this.applyLoadedStateAndPrefs(false);
         this.camTween = null;
-        this.camera.position.set(-23.8, 13.0, 33.0);
+        this.camera.position.set(-26.8, 15.2, 37.2);
         this.controls.target.set(0, -0.7, 0);
         this.controls.update();
         this.audio.unlock();
@@ -489,7 +505,8 @@ class DioramaApp {
     p.currentSkin = this.currentSkin;
     p.speedMult = this.trainSys.speedMultiplier;
     p.compactMode = document.body.classList.contains('compact-mode');
-    p.inkOutline = this.inkPipeline ? this.inkPipeline.enabled : Boolean(p.inkOutline !== false);
+    p.inkOutline = this.inkPipeline ? this.inkPipeline.inkEnabled : Boolean(p.inkOutline);
+    p.dofEnabled = this.inkPipeline ? this.inkPipeline.dofEnabled : Boolean(p.dofEnabled !== false);
     p.audio = { ...this.audio.settings };
   }
 
@@ -528,9 +545,12 @@ class DioramaApp {
     if (chkFree) chkFree.checked = Boolean(p.freeBuild);
 
     syncCycleControlsUi(p);
-    const inkOn = p.inkOutline !== false;
-    this.inkPipeline?.setEnabled(inkOn);
+    const inkOn = Boolean(p.inkOutline);
+    const dofOn = p.dofEnabled !== false;
+    this.inkPipeline?.setInkEnabled(inkOn);
+    this.inkPipeline?.setDofEnabled(dofOn);
     document.getElementById('btn-ink-toggle')?.classList.toggle('active', inkOn);
+    document.getElementById('btn-dof-toggle')?.classList.toggle('active', dofOn);
     this.applyCompactMode(Boolean(p.compactMode), syncNativeWindow);
     this.applyAlwaysOnTop(Boolean(p.alwaysOnTop), syncNativeWindow);
 
@@ -617,16 +637,20 @@ class DioramaApp {
     }
   }
 
+  getOverviewBaseFov(aspect = window.innerWidth / Math.max(1, window.innerHeight)) {
+    return aspect < 1.25 ? Math.min(34, 22 * (1.28 / Math.max(0.75, aspect))) : 22;
+  }
+
   onWindowResize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const aspect = w / Math.max(1, h);
-    // 陪伴小窗模式下（偏正方形或窄窗），自动放宽视野角确保玻璃球不被裁切
-    this.camera.fov = aspect < 1.25 ? Math.min(44, 32 * (1.28 / Math.max(0.75, aspect))) : 32;
+    // 长焦微缩等距视角：窄窗/正方形窗口自动温和放宽视野角防裁切
+    this.camera.fov = this.getOverviewBaseFov(aspect);
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     const prof = this.qualityGov?.getProfile();
-    const dpr = Math.min(window.devicePixelRatio || 1, prof?.dprCap || 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, prof?.dprCap || 2.0);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     this.inkPipeline?.setSize(w, h, dpr, Boolean(prof?.halfResInk), prof?.inkSamples ?? 0);
@@ -677,6 +701,7 @@ class DioramaApp {
     this.recollectDynamicRefs();
     this.refreshStaticWorldBatch();
     this.waterSys?.updateShoreMap(this.state);
+    this.atmosphere?.syncTownLights(this.state);
     this.requestShadowRefresh();
     this.travelerSys?.relocateIfBlocked(this.state);
   }
@@ -717,6 +742,7 @@ class DioramaApp {
     // 局部刷新时重新统计动态引用列表（确保道口/灯塔/温泉引用无残留或缺失）
     this.recollectDynamicRefs();
     this.waterSys?.updateShoreMap(this.state);
+    this.atmosphere?.syncTownLights(this.state);
     this.requestShadowRefresh();
     this.travelerSys?.relocateIfBlocked(this.state);
     if (!deferBatch) {
@@ -1430,12 +1456,22 @@ class DioramaApp {
 
     // 手绘墨线与纸纹质感开关
     document.getElementById('btn-ink-toggle')?.addEventListener('click', () => {
-      const next = !(this.inkPipeline ? this.inkPipeline.enabled : true);
-      this.inkPipeline?.setEnabled(next);
+      const next = !(this.inkPipeline ? this.inkPipeline.inkEnabled : false);
+      this.inkPipeline?.setInkEnabled(next);
       this.state.prefs.inkOutline = next;
       document.getElementById('btn-ink-toggle')?.classList.toggle('active', next);
       this.scheduleAutoSave();
-      this.showToast('🖋️', next ? '已开启手绘墨线与纸纹' : '已切换为柔和光影');
+      this.showToast('🖋️', next ? '已开启手绘墨线与纸纹' : '已隐藏描边墨线');
+    });
+
+    // 微缩浅景深镜头开关
+    document.getElementById('btn-dof-toggle')?.addEventListener('click', () => {
+      const next = !(this.inkPipeline ? this.inkPipeline.dofEnabled : true);
+      this.inkPipeline?.setDofEnabled(next);
+      this.state.prefs.dofEnabled = next;
+      document.getElementById('btn-dof-toggle')?.classList.toggle('active', next);
+      this.scheduleAutoSave();
+      this.showToast('📷', next ? '已开启微缩浅景深镜头' : '已切换为全域清晰对焦');
     });
 
     document.getElementById('train-skin-select').addEventListener('change', e => {
@@ -2670,8 +2706,8 @@ class DioramaApp {
     } else {
       this.roamMode = false;
       this.roamKeys.clear();
-      this.controls.minDistance = 6.0;
-      this.controls.maxDistance = 62.0;
+      this.controls.minDistance = 9.0;
+      this.controls.maxDistance = 88.0;
       this.atmosphere.setShadowFocus(0, 0, 10.2);
       this.requestShadowRefresh();
       this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.45);
@@ -2997,6 +3033,41 @@ class DioramaApp {
     el.style.top = `${Math.max(44, Math.min(window.innerHeight - 44, sy)).toFixed(1)}px`;
     container.appendChild(el);
     setTimeout(() => el.remove(), 1650);
+  }
+
+  showVillagerEmote(wx, wy, wz, emoji) {
+    if (!emoji || isIntroScreenOpen() || (this.followCam && this.followCabView)) return;
+    if (document.body.classList.contains('ui-hidden')) return;
+    const container = document.getElementById('world-bubbles');
+    if (!container || !this.camera) return;
+    if (container.querySelectorAll('.villager-emote-bubble').length >= 3) return;
+
+    const v = this._emoteTmpVec || (this._emoteTmpVec = new THREE.Vector3());
+    const camDir = this._emoteTmpDir || (this._emoteTmpDir = new THREE.Vector3());
+    v.set(wx, wy + 0.08, wz);
+    this.camera.getWorldDirection(camDir);
+    if (
+      (v.x - this.camera.position.x) * camDir.x +
+      (v.y - this.camera.position.y) * camDir.y +
+      (v.z - this.camera.position.z) * camDir.z <= 0.05
+    ) {
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    v.project(this.camera);
+    if (v.z < -1 || v.z > 1) return;
+
+    const sx = (v.x * 0.5 + 0.5) * window.innerWidth;
+    const sy = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    if (sx < 28 || sx > window.innerWidth - 28 || sy < 36 || sy > window.innerHeight - 72) return;
+
+    const el = document.createElement('div');
+    el.className = 'villager-emote-bubble';
+    el.textContent = emoji;
+    el.style.left = `${sx.toFixed(1)}px`;
+    el.style.top = `${sy.toFixed(1)}px`;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), 1750);
   }
 
   recordCurrentPostcardMood() {
@@ -3972,7 +4043,7 @@ class DioramaApp {
     }
 
     const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    const baseFov = aspect < 1.25 ? Math.min(44, 32 * (1.28 / Math.max(0.75, aspect))) : 32;
+    const baseFov = aspect < 1.25 ? Math.min(40, 28 * (1.28 / Math.max(0.75, aspect))) : 28;
     const nextFov = baseFov + this.tunnelCamBlend * 8.0;
     if (Math.abs(this.camera.fov - nextFov) > 0.05) {
       this.camera.fov = nextFov;
@@ -4055,7 +4126,12 @@ class DioramaApp {
       this.baseRig.updateWater(this.elapsedTime);
     }
     this.atmosphere.update(dt, this.elapsedTime);
-    this.baseRig.updateBottleAmbient(this.elapsedTime, dt, this.atmosphere.currentNightAmt);
+    this.baseRig.updateBottleAmbient(
+      this.elapsedTime,
+      dt,
+      this.atmosphere.currentNightAmt,
+      this.atmosphere.currentSunsetAmt
+    );
     this.updatePopAnimations(dt);
 
     this.trainSys.update(
@@ -4078,6 +4154,11 @@ class DioramaApp {
         },
         onSteamPuff: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 0.85),
         onOnsenSteam: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 1.0),
+        envMood: {
+          timeMode: this.atmosphere?.timeMode || 'day',
+          weatherMode: this.atmosphere?.weatherMode || 'clear',
+        },
+        onVillagerEmote: (wx, wy, wz, emoji) => this.showVillagerEmote(wx, wy, wz, emoji),
       }
     );
 
