@@ -44,6 +44,9 @@ import { InteractiveWaterSystem } from './waterSystem.js';
 import { InkPostPipeline } from './inkRenderer.js';
 import { MOTION_EASE, AdaptiveQualityGovernor } from './motionAndQuality.js';
 import {
+  HOLD_DEMOLISH_MS,
+  canTileBeDemolished,
+  computeHoldDemolishState,
   computeHoverPreview,
   pickSampleFromTile,
   createIdlePowerLimiter,
@@ -115,11 +118,16 @@ class DioramaApp {
     this.camTween = null;
     this._shadowFrame = 0;
     this._pendingHoverEvent = null;
-    this._seaOrbitActive = false;
     this._skipNextPointerDown = false;
     this._pendingTrainClick = null;
     this._openedTrainFromCanvas = false;
     this._openedTrainTimer = 0;
+    this._activePointers = new Map();
+    this._multiTouchOccurred = false;
+    this._tapCandidate = null;
+    this._holdDemolish = null;
+    this._lastEraseTapHintMs = 0;
+    this._controlsCardTimer = 0;
 
     this.wishCollapsed = false;
     this.spaceInteractHeld = false;
@@ -174,11 +182,7 @@ class DioramaApp {
     // 交互指针状态
     this.raycaster = new THREE.Raycaster();
     this.pointerNDC = new THREE.Vector2();
-    this.isDrawing = false;
-    this.drawModeAction = 'apply';
     this.lastPaintCell = null;
-    this.pointerDownPos = { x: 0, y: 0 };
-    this.pointerDownBtn = -1;
     this.strokeHistoryPushed = false;
 
     this.initScene();
@@ -187,6 +191,9 @@ class DioramaApp {
     initIntroScreen(this._buildIntroOpts());
     this.bindEvents();
     this.hydrateDesktopAsync();
+    if (!isIntroScreenOpen() && !this.state.prefs.compactMode) {
+      this.showQuickControlsCard(false);
+    }
 
     this.clock = new THREE.Clock();
     this.elapsedTime = 0;
@@ -233,6 +240,7 @@ class DioramaApp {
     this.controls.maxPolarAngle = Math.PI * 0.64;
     this.controls.minPolarAngle = 0.2;
     this.controls.target.set(0, -0.7, 0);
+    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
     this.assets = new SceneAssets();
     this.baseRig = createDioramaBase(this.scene, this.assets);
@@ -386,6 +394,9 @@ class DioramaApp {
         ) {
           this.startOnboarding(false);
         }
+        if (!compact) {
+          this.showQuickControlsCard(false);
+        }
         this.scheduleAutoSave();
       },
       onResetFresh: async () => {
@@ -416,6 +427,7 @@ class DioramaApp {
         this.audio.unlock();
         this.audio.playStationChime();
         this.startOnboarding(false);
+        this.showQuickControlsCard(true);
         this.scheduleAutoSave();
         this.showToast('✨', '已清空进度，从最初的小海岛重新启程');
       },
@@ -879,7 +891,7 @@ class DioramaApp {
 
   _getDefaultToolTip(toolId) {
     if (toolId === 'interact') {
-      return '拖拽旋转 · 点岛上的东西互动 · 选工具开始建造';
+      return '拖动旋转 · 双指/Space 平移 · 点击互动 · 选工具点击建造';
     }
     if (toolId === 'nature') {
       return '选择上方款式条种植樱花、红枫、海松或野花';
@@ -909,9 +921,10 @@ class DioramaApp {
 
   dropTool() {
     const wasHoldingTool = this.currentTool !== 'interact';
-    this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
+    this._tapCandidate = null;
+    this._cancelHoldDemolish();
     this.clearGuideHints?.();
     if (wasHoldingTool) {
       this.selectTool('interact');
@@ -945,6 +958,8 @@ class DioramaApp {
     if (!opts?.keepHints) {
       this.clearGuideHints?.();
     }
+    this._tapCandidate = null;
+    this._cancelHoldDemolish();
     if (toolId === 'nature' && opts?.variant && NATURE_VARIANTS.some(v => v.id === opts.variant)) {
       this.currentNatureVariant = opts.variant;
     }
@@ -1018,19 +1033,20 @@ class DioramaApp {
   }
 
   refreshInteractControls() {
-    // 按住 Space 进入视野平移模式时禁用 Orbit 左键防止冲突；
-    // 观赏模式下左/右键均可旋转视角；建造模式下右键旋转（短按快拆）、中键平移
+    // 统一视角策略：单指/左键与右键拖动始终旋转视角（Space 按住时禁用左键防平移冲突），
+    // 双指捏合/拖动平移缩放；中键平移
     if (this.spaceInteractHeld) {
       this.controls.mouseButtons.LEFT = null;
       this._hideHoverUi();
-    } else if (this.isInteractEffective()) {
-      this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
-      this._hideHoverUi();
     } else {
-      this.controls.mouseButtons.LEFT = null;
+      this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
+      if (this.isInteractEffective()) {
+        this._hideHoverUi();
+      }
     }
     this.controls.mouseButtons.MIDDLE = THREE.MOUSE.PAN;
     this.controls.mouseButtons.RIGHT = THREE.MOUSE.ROTATE;
+    this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
   }
 
   enterSpaceInteract() {
@@ -1038,9 +1054,10 @@ class DioramaApp {
     this.spaceInteractHeld = true;
     this._spacePanLast = null;
     document.body.classList.add('space-held');
-    this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
+    this._tapCandidate = null;
+    this._cancelHoldDemolish();
     if (this.renderer?.domElement) {
       this.renderer.domElement.style.cursor = 'grab';
     }
@@ -1053,7 +1070,6 @@ class DioramaApp {
     this.spaceInteractHeld = false;
     this._spacePanLast = null;
     document.body.classList.remove('space-held');
-    this.isDrawing = false;
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
     if (this.renderer?.domElement) {
@@ -1162,9 +1178,11 @@ class DioramaApp {
       ro.observe(document.getElementById('canvas-wrap'));
     }
     window.addEventListener('blur', () => {
-      this._seaOrbitActive = false;
       this._pendingTrainClick = null;
-      this.isDrawing = false;
+      this._activePointers.clear();
+      this._multiTouchOccurred = false;
+      this._tapCandidate = null;
+      this._cancelHoldDemolish();
       this.refreshInteractControls();
       this.releaseSpaceInteract();
       this.roamKeys.clear();
@@ -1176,6 +1194,10 @@ class DioramaApp {
     });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) {
+        this._activePointers.clear();
+        this._multiTouchOccurred = false;
+        this._tapCandidate = null;
+        this._cancelHoldDemolish();
         this.releaseSpaceInteract();
         this.roamKeys.clear();
         this.powerLimiter.setBlurred(true);
@@ -1222,6 +1244,7 @@ class DioramaApp {
     }, { passive: true });
     dom.addEventListener('dblclick', e => this._onCanvasDoubleClick(e));
     window.addEventListener('pointerup', e => this.onPointerUp(e));
+    window.addEventListener('pointercancel', e => this.onPointerCancel(e));
 
     // 撤销 / 重做
     document.getElementById('btn-undo').addEventListener('click', () => this.performUndo());
@@ -1351,6 +1374,9 @@ class DioramaApp {
     });
     document.getElementById('btn-onboarding-skip')?.addEventListener('click', () => {
       this.finishOnboarding();
+    });
+    document.getElementById('btn-dismiss-controls-card')?.addEventListener('click', () => {
+      this.dismissQuickControlsCard(true);
     });
     document.getElementById('btn-replay-onboarding')?.addEventListener('click', () => {
       this.closeAllPopovers();
@@ -1874,16 +1900,6 @@ class DioramaApp {
       e.stopPropagation();
       return;
     }
-
-    if (this.raycastTrainOnly(e)) {
-      return;
-    }
-
-    // 「拖海转球，拖岛建造」：建造模式下点在玻璃球外海域/天空，直接交由 OrbitControls 旋转视角
-    if (!hit || !isInsideBottle(hit.gx, hit.gz)) {
-      this._seaOrbitActive = true;
-      this.controls.mouseButtons.LEFT = THREE.MOUSE.ROTATE;
-    }
   }
 
   _onCanvasDoubleClick(e) {
@@ -1918,7 +1934,7 @@ class DioramaApp {
   }
 
   _updateHoverPreview(e) {
-    if (this.followCam || this.isInteractEffective() || this._seaOrbitActive) {
+    if (this.followCam || this.isInteractEffective() || this._holdDemolish) {
       this._hideHoverUi();
       return;
     }
@@ -1953,33 +1969,148 @@ class DioramaApp {
     }
   }
 
+  _startHoldDemolish(e, gx, gz, tile) {
+    const preview = computeHoverPreview(
+      this.state,
+      gx,
+      gz,
+      'erase',
+      this.currentColor,
+      this.currentNatureVariant
+    );
+    const rawBadge = preview?.badgeText || '🧹 长按拆除';
+    const cleanLabel = rawBadge.replace(/^🧹\s*长按/, '拆除 · ');
+    this._holdDemolish = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType || 'mouse',
+      gx,
+      gz,
+      clientX: e.clientX,
+      clientY: e.clientY,
+      startAt: performance.now(),
+      durationMs: HOLD_DEMOLISH_MS,
+      label: cleanLabel,
+      topY: preview?.topY ?? (tile.level === 0 ? WATER_Y : tile.level * LEVEL_H),
+    };
+  }
+
+  _cancelHoldDemolish() {
+    const hadHold = Boolean(this._holdDemolish);
+    this._holdDemolish = null;
+    document.getElementById('hold-demolish-ring')?.classList.add('hidden');
+    if (hadHold) {
+      this.hoverBox.visible = false;
+    }
+  }
+
+  _updateHoldDemolish(nowMs) {
+    const hold = this._holdDemolish;
+    if (!hold) return;
+    this.powerLimiter.markActive();
+
+    const st = computeHoldDemolishState(nowMs - hold.startAt, hold.durationMs);
+    if (st.completed) {
+      if (this._tapCandidate && this._tapCandidate.pointerId === hold.pointerId) {
+        this._tapCandidate.holdTriggered = true;
+      }
+      const { gx, gz } = hold;
+      this._cancelHoldDemolish();
+      this.strokeHistoryPushed = false;
+      this.lastPaintCell = null;
+      this.applyToolAtCell(gx, gz, 'erase', true);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try {
+          navigator.vibrate(25);
+        } catch {}
+      }
+      return;
+    }
+
+    const ringEl = document.getElementById('hold-demolish-ring');
+    if (!st.visible) {
+      ringEl?.classList.add('hidden');
+      return;
+    }
+
+    if (ringEl) {
+      const yOffset = hold.pointerType === 'touch' ? 48 : 0;
+      const clampedX = Math.max(46, Math.min(window.innerWidth - 46, hold.clientX));
+      const clampedY = Math.max(52, Math.min(window.innerHeight - 66, hold.clientY - yOffset));
+      ringEl.style.left = `${clampedX}px`;
+      ringEl.style.top = `${clampedY}px`;
+      ringEl.classList.remove('hidden');
+
+      const progEl = document.getElementById('hold-ring-progress');
+      if (progEl) {
+        progEl.style.strokeDashoffset = (175.93 * (1 - st.progress)).toFixed(2);
+      }
+      const timeEl = document.getElementById('hold-ring-time');
+      if (timeEl) {
+        timeEl.textContent = `${st.remainingSec.toFixed(1)}s`;
+      }
+      const lblEl = document.getElementById('hold-ring-label');
+      if (lblEl) {
+        lblEl.textContent = hold.label;
+      }
+    }
+
+    // 同步高亮即将拆除的格框
+    const { wx, wz } = gridToWorld(hold.gx, hold.gz);
+    this.hoverBox.position.set(wx, hold.topY + 0.03, wz);
+    this.hoverBox.material.color.set('#e0584c');
+    this.hoverFill.material.color.set('#e0584c');
+    this.hoverBox.visible = true;
+  }
+
   onPointerDown(e) {
     this.audio.unlock();
     this.powerLimiter.markActive();
     this.camTween = null;
-    this.pointerDownPos = { x: e.clientX, y: e.clientY };
-    this.pointerDownBtn = e.button;
     this._pendingTrainClick = null;
+
+    this._activePointers.set(e.pointerId, {
+      x: e.clientX,
+      y: e.clientY,
+      pointerType: e.pointerType || 'mouse',
+      button: e.button,
+    });
+
+    if (this._activePointers.size > 1) {
+      this._multiTouchOccurred = true;
+      this._tapCandidate = null;
+      this._cancelHoldDemolish();
+      return;
+    }
+    this._multiTouchOccurred = false;
 
     if (this._skipNextPointerDown) {
       this._skipNextPointerDown = false;
       return;
     }
-    if (this.followCam || this._seaOrbitActive) return;
+    if (this.followCam || this.spaceInteractHeld) return;
 
-    if (!this.isInteractEffective() && e.button === 0) {
-      const trainHit = this.raycastTrainOnly(e);
-      if (trainHit) {
-        this._pendingTrainClick = trainHit;
-        return;
-      }
+    const isPrimary = e.pointerType === 'touch' || e.button === 0;
+    if (!isPrimary) return;
+
+    const trainHit = !this.isInteractEffective() ? this.raycastTrainOnly(e) : null;
+    this._tapCandidate = {
+      pointerId: e.pointerId,
+      pointerType: e.pointerType || 'mouse',
+      button: e.button,
+      startX: e.clientX,
+      startY: e.clientY,
+      dragged: false,
+      holdTriggered: false,
+      trainHit,
+    };
+
+    if (!this.isInteractEffective() && !trainHit) {
       const hit = this.raycastGrid(e);
       if (hit && isInsideBottle(hit.gx, hit.gz)) {
-        this.isDrawing = true;
-        this.drawModeAction = 'apply';
-        this.strokeHistoryPushed = false;
-        this.lastPaintCell = null;
-        this.applyToolAtCell(hit.gx, hit.gz, 'apply', true);
+        const tile = this.state.getTile(hit.gx, hit.gz);
+        if (canTileBeDemolished(tile, hit.gx, hit.gz)) {
+          this._startHoldDemolish(e, hit.gx, hit.gz, tile);
+        }
       }
     }
   }
@@ -2007,55 +2138,98 @@ class DioramaApp {
   }
 
   onPointerMove(e) {
+    if (this._activePointers.has(e.pointerId)) {
+      const rec = this._activePointers.get(e.pointerId);
+      rec.x = e.clientX;
+      rec.y = e.clientY;
+    }
+
+    if (this._tapCandidate && e.pointerId === this._tapCandidate.pointerId) {
+      const threshold = this._tapCandidate.pointerType === 'touch' ? 12 : 6;
+      const moved = Math.hypot(
+        e.clientX - this._tapCandidate.startX,
+        e.clientY - this._tapCandidate.startY
+      );
+      if (moved > threshold) {
+        this._tapCandidate.dragged = true;
+        this._cancelHoldDemolish();
+      }
+    }
+
+    if (this._activePointers.size > 1) {
+      this._pendingHoverEvent = null;
+      this._hideHoverUi();
+      return;
+    }
+
     if (
       this.isInteractEffective() &&
       !this.spaceInteractHeld &&
       !this.followCam &&
-      !this._seaOrbitActive &&
+      e.pointerType !== 'touch' &&
       (e.buttons & 1) === 0 &&
       (e.buttons & 2) === 0
     ) {
       this._tryEmitWaterTrail(e);
     }
-    if (this.followCam || this.isInteractEffective() || this._seaOrbitActive) {
+    if (
+      this.followCam ||
+      this.isInteractEffective() ||
+      this._holdDemolish ||
+      e.pointerType === 'touch' ||
+      (e.buttons & 1) !== 0 ||
+      (e.buttons & 2) !== 0
+    ) {
       this._pendingHoverEvent = null;
-      this._hideHoverUi();
+      if (!this._holdDemolish) this._hideHoverUi();
       return;
     }
     this._pendingHoverEvent = { clientX: e.clientX, clientY: e.clientY };
+  }
 
-    if (this.isDrawing) {
-      const hit = this.raycastGrid(e);
-      if (hit) this.applyToolStrokeTo(hit.gx, hit.gz);
+  onPointerCancel(e) {
+    this._activePointers.delete(e.pointerId);
+    if (this._holdDemolish?.pointerId === e.pointerId) {
+      this._cancelHoldDemolish();
+    }
+    if (this._tapCandidate?.pointerId === e.pointerId) {
+      this._tapCandidate = null;
+    }
+    if (this._activePointers.size === 0) {
+      this._multiTouchOccurred = false;
     }
   }
 
   onPointerUp(e) {
-    if (this._seaOrbitActive) {
-      this._seaOrbitActive = false;
-      this.refreshInteractControls();
-      return;
-    }
-    const moved = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
-
-    if (this._pendingTrainClick) {
-      const trainHit = this._pendingTrainClick;
-      this._pendingTrainClick = null;
-      if (this.pointerDownBtn === 0 && moved < 5) {
-        this.handleToyInteraction(trainHit.userData, trainHit.point);
-      }
-      return;
+    this._activePointers.delete(e.pointerId);
+    const wasMulti = this._multiTouchOccurred;
+    if (this._activePointers.size === 0) {
+      this._multiTouchOccurred = false;
     }
 
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this.lastPaintCell = null;
-      this.strokeHistoryPushed = false;
+    if (this._holdDemolish?.pointerId === e.pointerId) {
+      this._cancelHoldDemolish();
+    }
+
+    const cand = this._tapCandidate;
+    if (!cand || cand.pointerId !== e.pointerId) return;
+    this._tapCandidate = null;
+
+    if (wasMulti || cand.dragged || cand.holdTriggered) {
       return;
     }
 
-    // 互动模式下（含按住空格键时）左键短按触发彩蛋互动或海面涟漪
-    if (this.isInteractEffective() && this.pointerDownBtn === 0 && moved < 5) {
+    const moved = Math.hypot(e.clientX - cand.startX, e.clientY - cand.startY);
+    const threshold = cand.pointerType === 'touch' ? 12 : 6;
+    if (moved > threshold) return;
+
+    if (cand.trainHit) {
+      this.handleToyInteraction(cand.trainHit.userData, cand.trainHit.point);
+      return;
+    }
+
+    // 互动模式下短按触发彩蛋互动或海面涟漪
+    if (this.isInteractEffective()) {
       const inter = this.raycastInteractable(e);
       if (inter) {
         this.handleToyInteraction(inter.userData, inter.point);
@@ -2072,15 +2246,24 @@ class DioramaApp {
       return;
     }
 
-    // 建造模式下右键短按 -> 快速拆/降地形（长按右键留给了旋转视角）
-    if (!this.isInteractEffective() && this.pointerDownBtn === 2 && moved < 5) {
-      const hit = this.raycastGrid(e);
-      if (hit) {
-        this.strokeHistoryPushed = false;
-        this.lastPaintCell = null;
-        this.applyToolAtCell(hit.gx, hit.gz, 'erase', true);
+    // 建造/拆除模式下：单击仅建造；拆除工具误短按给轻提示（需长按 1.5 秒）
+    const hit = this.raycastGrid(e);
+    if (!hit || !isInsideBottle(hit.gx, hit.gz)) return;
+    if (this.currentTool === 'erase') {
+      const t = this.state.getTile(hit.gx, hit.gz);
+      if (canTileBeDemolished(t, hit.gx, hit.gz)) {
+        const nowMs = performance.now();
+        if (nowMs - this._lastEraseTapHintMs >= 1800) {
+          this._lastEraseTapHintMs = nowMs;
+          this.showToast('🧹', '长按地块 1.5 秒即可逐层拆除');
+        }
       }
+      return;
     }
+
+    this.strokeHistoryPushed = false;
+    this.lastPaintCell = null;
+    this.applyToolAtCell(hit.gx, hit.gz, 'apply', true);
   }
 
   handleToyInteraction(ud, point) {
@@ -2207,7 +2390,7 @@ class DioramaApp {
         if (gx === PORTAL_WEST.gx && gz === PORTAL_WEST.gz) tile.trackMask |= DIR_W;
         if (gx === PORTAL_EAST.gx && gz === PORTAL_EAST.gz) tile.trackMask |= DIR_E;
         changed = true;
-      } else if (tile.level > 0 && (this.currentTool === 'terrain' || this.currentTool === 'erase')) {
+      } else if (tile.level > 0 && (mode === 'erase' || this.currentTool === 'terrain' || this.currentTool === 'erase')) {
         this.ensureStrokeHistory();
         tile.level--;
         if (tile.level === 0) {
@@ -2386,6 +2569,7 @@ class DioramaApp {
 
   toggleFollowCam(forceState) {
     const next = typeof forceState === 'boolean' ? forceState : !this.followCam;
+    if (next) this.dismissQuickControlsCard(false);
     if (next && !this.trainSys.getActiveTrain()?.active) {
       this.showToast('🛤️', '先铺一段铁轨放上小电车再跟车巡游吧！');
       return;
@@ -2473,6 +2657,7 @@ class DioramaApp {
     const next = typeof forceState === 'boolean' ? forceState : !this.roamMode;
     if (next === this.roamMode) return;
     if (next) {
+      this.dismissQuickControlsCard(false);
       if (this.followCam) this.toggleFollowCam(false);
       this.savedCameraPos.copy(this.camera.position);
       this.savedCameraTarget.copy(this.controls.target);
@@ -3034,6 +3219,7 @@ class DioramaApp {
 
   openTravelerModal(wishId) {
     if (!wishId) return;
+    this.dismissQuickControlsCard(false);
     if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
     const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
     if (!wish) return;
@@ -3126,7 +3312,8 @@ class DioramaApp {
         pendingNagiPrompt: false,
       };
       this.selectTool('track', { toggleSame: false });
-      this._setOnboardingToast('🛤️ 拖动就能铺铁轨，拖进海里会变成栈桥（按 Esc 或再点工具放下）');
+      this.showQuickControlsCard(true);
+      this._setOnboardingToast('🛤️ 逐格单击就能铺铁轨，点在海里变成栈桥（长按 1.5 秒可拆除）');
       return;
     }
 
@@ -3241,7 +3428,7 @@ class DioramaApp {
         }
       }
       if (this.onboarding.buildCount === 0) {
-        this._setOnboardingToast('🛤️ 拖动就能铺铁轨，跟着亮起的光圈试试吧');
+        this._setOnboardingToast('🛤️ 单击亮起的光圈铺铁轨，拖动只转视角不会误建');
       }
     }
   }
@@ -3254,15 +3441,15 @@ class DioramaApp {
     const stackIdx = this._lastSyncWorldBubbles || 0;
 
     if (count === 1) {
-      this.showWorldBubble(gx, gz, '拖动就能铺铁轨', stackIdx);
-      this._setOnboardingToast('🌊 试着把铁轨拖进海里，会变成栈桥');
+      this.showWorldBubble(gx, gz, '单击铺轨 · 拖动转视角', stackIdx);
+      this._setOnboardingToast('🌊 再点一下海面光圈，就能架出海上栈桥');
     } else if (count === 2) {
-      this.showWorldBubble(gx, gz, '试着把铁轨拖进海里，会变成栈桥', stackIdx);
-      this._setOnboardingToast('🖐️ 按 Esc 或再点一次工具就能放下，放下后可以点电车');
+      this.showWorldBubble(gx, gz, '点海面就能长出栈桥', stackIdx);
+      this._setOnboardingToast('⏱️ 误建可长按 1.5 秒拆除；再点工具图标或按 Esc 放下');
     } else if (count === 3) {
-      this.showWorldBubble(gx, gz, '按 Esc 或再点一次工具就能放下，放下后可以点电车', stackIdx);
+      this.showWorldBubble(gx, gz, '再点工具或按 Esc 放下', stackIdx);
       if (!this.onboarding.droppedOnce) {
-        this._setOnboardingToast('🖐️ 按 Esc 或再点一次工具就能放下，放下后可以点电车');
+        this._setOnboardingToast('🖐️ 按 Esc 或再点工具图标放下，放下后可以点电车');
       }
     }
 
@@ -3548,7 +3735,40 @@ class DioramaApp {
     document.getElementById('modal-album').classList.remove('hidden');
   }
 
+  showQuickControlsCard(force = false) {
+    const card = document.getElementById('quick-controls-card');
+    if (!card || this.state?.prefs?.compactMode) return;
+    if (!force) {
+      try {
+        if (localStorage.getItem('shiooto_controls_tip_seen_v1') === '1') return;
+      } catch {}
+    }
+    if (this._controlsCardTimer) {
+      clearTimeout(this._controlsCardTimer);
+      this._controlsCardTimer = 0;
+    }
+    card.classList.remove('hidden');
+    this._controlsCardTimer = setTimeout(() => {
+      this._controlsCardTimer = 0;
+      this.dismissQuickControlsCard(true);
+    }, 12000);
+  }
+
+  dismissQuickControlsCard(persist = true) {
+    if (this._controlsCardTimer) {
+      clearTimeout(this._controlsCardTimer);
+      this._controlsCardTimer = 0;
+    }
+    document.getElementById('quick-controls-card')?.classList.add('hidden');
+    if (persist) {
+      try {
+        localStorage.setItem('shiooto_controls_tip_seen_v1', '1');
+      } catch {}
+    }
+  }
+
   openPostcardPreview(defaultTitle, defaultCaption) {
+    this.dismissQuickControlsCard(false);
     this.closeAllPopovers();
     if (defaultTitle) document.getElementById('postcard-title-input').value = defaultTitle;
     if (defaultCaption) document.getElementById('postcard-caption-input').value = defaultCaption;
@@ -3786,6 +4006,7 @@ class DioramaApp {
       return;
     }
     const nowMs = performance.now();
+    this._updateHoldDemolish(nowMs);
     if (this.powerLimiter.shouldSkipFrame(nowMs)) {
       return;
     }

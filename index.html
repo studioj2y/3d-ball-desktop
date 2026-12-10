@@ -27,6 +27,15 @@
   <!-- 按住空格视野平移提示胶囊 -->
   <div id="space-mode-pill" class="space-mode-pill hidden">✋ 视野平移中 · 移动鼠标拖移，松开恢复</div>
   <div id="hover-badge" class="hover-badge hidden"></div>
+  <div id="hold-demolish-ring" class="hold-demolish-ring hidden" aria-hidden="true">
+    <svg class="hold-ring-svg" viewBox="0 0 68 68">
+      <circle class="hold-ring-bg" cx="34" cy="34" r="28"></circle>
+      <circle class="hold-ring-track" cx="34" cy="34" r="28"></circle>
+      <circle id="hold-ring-progress" class="hold-ring-progress" cx="34" cy="34" r="28"></circle>
+    </svg>
+    <span id="hold-ring-time" class="hold-ring-time">1.5s</span>
+    <span id="hold-ring-label" class="hold-ring-label">长按拆除</span>
+  </div>
 
   <!-- 极简沉浸 / 陪伴控制条（沉浸或陪伴模式下展示） -->
   <div id="compact-bar" class="compact-bar washi-card">
@@ -222,6 +231,17 @@
   <div id="onboarding-toast" class="onboarding-toast washi-card hidden">
     <span id="onboarding-toast-text" class="onboarding-toast-text">🚃 小凪坐电车来啦，点一下她吧</span>
     <button id="btn-onboarding-skip" class="mini-pill onboarding-skip-btn">跳过</button>
+  </div>
+  <div id="quick-controls-card" class="quick-controls-card washi-card hidden" role="status" aria-live="polite">
+    <div class="qcc-head">
+      <span>🧭 操作速览</span>
+      <button id="btn-dismiss-controls-card" class="mini-pill qcc-close" type="button">知道了</button>
+    </div>
+    <div class="qcc-grid">
+      <div class="qcc-item"><b>🌀 拖动</b><span>单指/鼠标转视角 · 双指/Space 平移</span></div>
+      <div class="qcc-item"><b>👆 单击</b><span>选工具后单击建造（拖动不误建）</span></div>
+      <div class="qcc-item"><b>⏱️ 长按 1.5s</b><span>待倒计时环走满逐层拆除</span></div>
+    </div>
   </div>
 
   <!-- 中央轻量 Toast 气泡 -->
@@ -429,8 +449,8 @@
         </div>
         <div class="help-notes">
           <strong>快捷操作：</strong><br />
-          • <b>视角与互动</b>：<code>Space</code> + 鼠标平移视野，右键拖动旋转视角；未拿工具时点击电车、道岔、樱花树、小猫、温泉或旅人互动。<br />
-          • <b>建造与叠建</b>：左键放置/拖拽，短按右键逐层拆除；Lv.2+ 山体支持隧道与山顶神社、温泉、町屋、树木叠建；<code>Alt</code>+左键吸取样式。<br />
+          • <b>视角与互动</b>：单指/左键或右键拖动旋转视角，双指拖动或 <code>Space</code> + 鼠标平移；未拿工具时点击电车、道岔、樱花树、小猫、温泉、旅人或海面互动。<br />
+          • <b>建造与拆除</b>：选工具后<b>单击</b>地块建造（拖动只转视角不误建）；<b>长按地块 1.5 秒</b>待倒计时环走满逐层拆除；Lv.2+ 山体支持隧道与山顶叠建；<code>Alt</code>+左键吸取样式。<br />
           • <b>快捷键</b>：<code>2~0 / X</code> 选工具，<code>1 / Esc</code> 放下，<code>Ctrl+Z/Y</code> 撤销/重做，<code>Q</code> 鸣笛，<code>F</code> 跟车，<code>V</code> 漫游，<code>I</code> 墨线，<code>C</code> <span id="txt-compact-shortcut">沉浸模式</span>，<code>P</code> 拍照，<code>H</code> 隐藏界面。
         </div>
       </div>

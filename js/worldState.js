@@ -209,13 +209,14 @@ export class WorldState {
   }
 
   /**
-   * 单点击铺轨：智能接入周围已有的轨格（优先接上 1~2 条相邻轨道）
+   * 单点击铺轨：智能接入周围已有的轨格（优先接上未连通邻居，支持拐弯与三向道岔）
    */
   placeTrackAuto(x, z) {
     if (!this.inBounds(x, z)) return [];
     const tile = this.getTile(x, z);
     const touched = [];
-    let connectedCount = 0;
+    const hadTrack = tile.trackMask > 0;
+    let newlyConnected = 0;
 
     // 清理格上障碍（Lv.2+ 山体隧道保留山顶建筑与植被，仅移除不可建于隧道的车站）
     if (tile.level >= 2) {
@@ -229,22 +230,22 @@ export class WorldState {
       touched.push([x, z]);
     }
 
-    // 先检查四周本身就有铁轨的格子，自动顺滑连起来
+    // 检查四周已有铁轨的格子：若尚未与本格接通则连起来（若已有轨格则优先补接第3个分支形成道岔）
     for (const dir of DIRS) {
       const info = DIR_INFO[dir];
       const nx = x + info.dx;
       const nz = z + info.dz;
       const nb = this.getTile(nx, nz);
-      if (nb && nb.trackMask > 0) {
+      if (nb && nb.trackMask > 0 && !(tile.trackMask & dir)) {
         if (this.connectTrack(x, z, nx, nz)) {
           touched.push([x, z], [nx, nz]);
+          newlyConnected++;
+          if (hadTrack || newlyConnected >= 3) break;
         }
-        connectedCount++;
-        if (connectedCount >= 2 && (tile.trackMask & (tile.trackMask - 1)) !== 0) break;
       }
     }
 
-    // 如果孤立一格还没方向，默认沿东西向起一段标准铁轨（接通任意一侧邻居只给起点段或直线）
+    // 如果孤立一格还没方向，默认沿东西向起一段标准铁轨
     if (tile.trackMask === 0) {
       tile.trackMask = DIR_E | DIR_W;
       touched.push([x, z]);

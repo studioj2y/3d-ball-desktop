@@ -6,8 +6,37 @@
  * - 顶部横幅与 Toast 防遮挡联动状态
  */
 
-import { LEVEL_H, WATER_Y } from './constants.js';
-import { isInsideBottle } from './railGraph.js';
+import { DIR_E, DIR_W, LEVEL_H, WATER_Y } from './constants.js';
+import { isInsideBottle, PORTAL_EAST, PORTAL_WEST } from './railGraph.js';
+
+export const HOLD_DEMOLISH_MS = 1500;
+export const HOLD_RING_DELAY_MS = 220;
+
+export function canTileBeDemolished(tile, gx, gz) {
+  if (!tile || !isInsideBottle(gx, gz)) return false;
+  if (tile.building || tile.nature || tile.road || tile.level > 0) return true;
+  if (tile.trackMask > 0) {
+    if (gx === PORTAL_WEST.gx && gz === PORTAL_WEST.gz && tile.trackMask === DIR_W) return false;
+    if (gx === PORTAL_EAST.gx && gz === PORTAL_EAST.gz && tile.trackMask === DIR_E) return false;
+    return true;
+  }
+  return false;
+}
+
+export function computeHoldDemolishState(
+  elapsedMs,
+  durationMs = HOLD_DEMOLISH_MS,
+  showDelayMs = HOLD_RING_DELAY_MS
+) {
+  const dur = Math.max(100, Number(durationMs) || HOLD_DEMOLISH_MS);
+  const delay = Math.max(0, Number(showDelayMs) || 0);
+  const elapsed = Math.max(0, Number(elapsedMs) || 0);
+  const completed = elapsed >= dur;
+  const visible = elapsed >= delay && !completed;
+  const progress = Math.max(0, Math.min(1, elapsed / dur));
+  const remainingSec = Math.max(0, (dur - elapsed) / 1000);
+  return { visible, completed, progress, remainingSec };
+}
 
 const _UX_DIRS = [
   [0, -1],
@@ -51,11 +80,17 @@ export function computeHoverPreview(state, gx, gz, currentTool, currentColor, na
   if (currentTool === 'erase') {
     let badgeText = '× 无可拆除';
     const hasTopOverlay = Boolean(tile.building || tile.nature || tile.road);
-    if (tile.building) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 拆山顶建筑' : '× 拆建筑';
-    else if (tile.nature) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 移山顶植被' : '× 移植物';
-    else if (tile.road) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 拆山顶小路' : '× 拆小路';
-    else if (tile.trackMask > 0) badgeText = '× 拆铁轨';
-    else if (tile.level > 0 && !hasTopOverlay) badgeText = '× 降地形';
+    if (tile.building) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 长按拆山顶建筑' : '🧹 长按拆建筑';
+    else if (tile.nature) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 长按移山顶植被' : '🧹 长按移植物';
+    else if (tile.road) badgeText = (tile.level >= 2 && tile.trackMask > 0) ? '🧹 长按拆山顶小路' : '🧹 长按拆小路';
+    else if (tile.trackMask > 0) {
+      const protectedPortal =
+        (gx === PORTAL_WEST.gx && gz === PORTAL_WEST.gz && tile.trackMask === DIR_W) ||
+        (gx === PORTAL_EAST.gx && gz === PORTAL_EAST.gz && tile.trackMask === DIR_E);
+      badgeText = protectedPortal ? '× 门环入口保留' : '🧹 长按拆铁轨';
+    } else if (tile.level > 0 && !hasTopOverlay) {
+      badgeText = '🧹 长按降地形';
+    }
     return {
       colorHex: '#e0584c',
       fillRgba: 'rgba(224, 88, 76, 0.22)',

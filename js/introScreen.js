@@ -166,6 +166,12 @@ function _introEnsureDom() {
           </div>
         </div>
 
+        <div class="intro-controls-strip" aria-label="基础操作">
+          <div class="ics-item"><b>🌀 拖动</b><span>转视角 · 双指/Space 平移</span></div>
+          <div class="ics-item"><b>👆 单击</b><span>建造地块 / 点岛上互动</span></div>
+          <div class="ics-item"><b>⏱️ 长按 1.5s</b><span>倒计时环逐层拆除</span></div>
+        </div>
+
         <div class="intro-style-section ${dual ? '' : 'hidden'}">
           <div class="intro-sec-label">选择启程画风 <span class="intro-sec-sub">进入后可随时切换</span></div>
           <div class="intro-style-picker">
@@ -194,7 +200,7 @@ function _introEnsureDom() {
             <span>下次跳过开场</span>
           </label>
           <button type="button" id="btn-intro-reset-fresh" class="intro-reset-btn" title="清空所有进度与缓存，从头开始">🧹 清除缓存重开</button>
-          <span class="intro-hint">${dual ? 'Enter 启程 · 拖动右侧对比双画风' : 'Enter 启程 · Space+鼠标平移 · 右键旋转'}</span>
+          <span class="intro-hint">${dual ? 'Enter 启程 · 拖动右侧对比双画风' : 'Enter 启程 · 拖动转视角 · 单击建造 · 长按 1.5s 拆'}</span>
         </div>
       </section>
 

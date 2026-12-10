@@ -28,8 +28,8 @@ export const DIR_INFO = {
 // 建造与互动工具清单
 export const TOOLS = [
   { id: 'interact', name: '互动观赏', icon: '🖐️', key: '1', tip: '点击电车、道岔、樱花树、小猫或温泉互动' },
-  { id: 'terrain', name: '地形/海面', icon: '⛰️', key: '2', tip: '左键抬升海岛山坡，短按右键挖低' },
-  { id: 'track', name: '铁轨', icon: '🛤️', key: '3', tip: '拖拽铺轨：入海成栈桥，穿 Lv.2+ 山坡成隧道（山顶可叠建）' },
+  { id: 'terrain', name: '地形/海面', icon: '⛰️', key: '2', tip: '点击抬升海岛山坡，长按 1.5 秒挖低' },
+  { id: 'track', name: '铁轨', icon: '🛤️', key: '3', tip: '点击铺轨并自动衔接：入海成栈桥，穿 Lv.2+ 山坡成隧道（山顶可叠建）' },
   { id: 'road', name: '石板小路', icon: '🧱', key: '4', tip: '铺出步道：跨海长太鼓桥，爬坡出石阶，交轨成道口' },
   { id: 'station', name: '小车站', icon: '🚉', key: '5', tip: '放在铁轨旁自动面向轨道，解锁列车停站与旅人下车', hasColor: true },
   { id: 'house', name: '町屋/小店', icon: '🏮', key: '6', tip: '再点一次叠建二层！邻路长出暖帘、灯笼或屋顶小猫', hasColor: true, unlock: { wishes: 1 } },
@@ -37,7 +37,7 @@ export const TOOLS = [
   { id: 'shrine', name: '神社鸟居', icon: '⛩️', key: '8', tip: '朱红鸟居与石灯笼，放高坡或隧道山顶格外醒目', hasColor: true, unlock: { wishes: 3 } },
   { id: 'lighthouse', name: '海边灯塔', icon: '🗼', key: '9', tip: '海角灯塔，黄昏与夜晚自动旋转金色光束', unlock: { wishes: 3 } },
   { id: 'nature', name: '樱花自然', icon: '🌸', key: '0', tip: '种樱花、红枫、海松或野花；再点工具图标切换种类' },
-  { id: 'erase', name: '拆除', icon: '🧹', key: 'X', tip: '自上而下逐层拆除（建筑 → 植物 → 小路 → 铁轨 → 地形）' },
+  { id: 'erase', name: '拆除', icon: '🧹', key: 'X', tip: '长按地块 1.5 秒逐层拆除（建筑 → 植物 → 小路 → 铁轨 → 地形）' },
 ];
 
 // 低饱和复古和风莫兰迪配色板（SS 与 3D 共用）
@@ -191,7 +191,7 @@ export const WISHES = [
     avatar: '🎒',
     title: '坐着电车听海浪',
     introGreeting: '你好呀，我是背着旧帆布包四处听海的小凪！好想坐一趟贯通天际（或绕岛一圈）的海滨电车，一路跨过海上栈桥听浪声。',
-    guideTip: '用下方「🛤️ 铁轨」拖拽铺线，连进左右穿球门（或绕成闭合环线），拖过海面就会长出海上栈桥。按住 Space 移动鼠标可平移视野，右键拖动旋转视角。',
+    guideTip: '用下方「🛤️ 铁轨」逐格点击铺线，连进左右穿球门（或绕成闭合环线），点海面就能接出海上栈桥。单指/左键拖动旋转视角，双指或按住 Space 移动鼠标平移视野。',
     outroReflection: '听着车轮咔哒滚过海面木栈桥，连海风都温柔起来！我把这一刻夹进日记本啦，收下这张明信片吧！',
     desc: '我想坐一趟贯通天际（或绕岛一圈）的海滨电车，途中还要经过海上栈桥看碧海波光。',
     hint: '贯通天际/闭合环线 · 海上栈桥 ≥1',
