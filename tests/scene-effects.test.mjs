@@ -1,0 +1,476 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import * as THREE from '../vendor/three.module.min.js';
+import { DIR_E, DIR_W, LEVEL_H } from '../js/constants.js';
+import { WorldState } from '../js/worldState.js';
+import { gridToWorld } from '../js/railGraph.js';
+import { evaluateScenes, buildSceneContext } from '../js/sceneRules.js';
+import { AudioEngine } from '../js/audioEngine.js';
+import {
+  computeFireworkInterval,
+  findNearestSeaWorldPos,
+  canLaunchManualFirework,
+  SceneEffectsSystem,
+} from '../js/sceneEffects.js';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'three') {
+      return {
+        url: new URL('../vendor/three.module.min.js', import.meta.url).href,
+        shortCircuit: true,
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { buildTileGroup, buildStaticWorldBatch, disposeStaticWorldBatch } = await import('../js/meshBuilder.js');
+const { TrainAndLifeSystem, _TS_VILLAGER_THEMES } = await import('../js/trainSystem.js');
+
+function makeBlankWorld() {
+  const st = new WorldState('test_scene_effects');
+  st.initBlank();
+  return st;
+}
+
+function makeTestAssets() {
+  const mats = new Map();
+  const geos = new Map();
+  return {
+    mat(key) {
+      if (!mats.has(key)) {
+        if (key === 'lanternWarm') {
+          mats.set(key, new THREE.MeshLambertMaterial({ color: '#ff9c5e', emissive: '#ff7b3b', emissiveIntensity: 0.55 }));
+        } else if (key === 'lampWarm') {
+          mats.set(key, new THREE.MeshLambertMaterial({ color: '#fff1c4', emissive: '#ffd573', emissiveIntensity: 0.65 }));
+        } else if (key === 'contactShadow' || key === 'edgeAo') {
+          mats.set(key, new THREE.MeshBasicMaterial({ color: '#241a14', transparent: true, opacity: 0.25, depthWrite: false }));
+        } else if (key === 'foam') {
+          mats.set(key, new THREE.MeshLambertMaterial({ color: '#f2fafc', transparent: true, opacity: 0.78 }));
+        } else {
+          mats.set(key, new THREE.MeshLambertMaterial({ color: '#ccbba8' }));
+        }
+      }
+      return mats.get(key);
+    },
+    geo(key, factory) {
+      if (!geos.has(key)) {
+        const g = factory();
+        g.userData = { ...(g.userData || {}), shared: true };
+        geos.set(key, g);
+      }
+      return geos.get(key);
+    },
+    getPaletteRoofMat(colorId) {
+      return this.mat(`roof_${colorId || 'slate'}`);
+    },
+  };
+}
+
+function makeMockAudioContext() {
+  const createdOscs = [];
+  const createdFilters = [];
+  const createdSources = [];
+  const createdGains = [];
+
+  const makeParam = (initVal = 0) => {
+    const events = [];
+    return {
+      value: initVal,
+      events,
+      setValueAtTime(v, t) {
+        this.value = v;
+        events.push({ op: 'set', v, t });
+      },
+      linearRampToValueAtTime(v, t) {
+        events.push({ op: 'linear', v, t });
+      },
+      exponentialRampToValueAtTime(v, t) {
+        events.push({ op: 'exp', v, t });
+      },
+      setTargetAtTime(v, t, tc) {
+        events.push({ op: 'target', v, t, tc });
+      },
+    };
+  };
+
+  const ctx = {
+    state: 'running',
+    currentTime: 10.0,
+    sampleRate: 44100,
+    destination: { kind: 'dest' },
+    createGain() {
+      const g = { gain: makeParam(1), connect() {}, disconnect() {} };
+      createdGains.push(g);
+      return g;
+    },
+    createOscillator() {
+      const o = {
+        type: 'sine',
+        frequency: makeParam(440),
+        startedAt: null,
+        stoppedAt: null,
+        connect() {},
+        start(t = 0) { this.startedAt = t; },
+        stop(t = 0) { this.stoppedAt = t; },
+      };
+      createdOscs.push(o);
+      return o;
+    },
+    createBiquadFilter() {
+      const f = {
+        type: 'lowpass',
+        frequency: makeParam(1000),
+        Q: makeParam(1),
+        connect() {},
+      };
+      createdFilters.push(f);
+      return f;
+    },
+    createBufferSource() {
+      const s = {
+        buffer: null,
+        startedAt: null,
+        stoppedAt: null,
+        connect() {},
+        start(t = 0) { this.startedAt = t; },
+        stop(t = 0) { this.stoppedAt = t; },
+      };
+      createdSources.push(s);
+      return s;
+    },
+  };
+  return { ctx, createdOscs, createdFilters, createdSources, createdGains };
+}
+
+test('computeFireworkInterval returns null in day, 8..12s in sunset, 2..4s in night', () => {
+  assert.equal(computeFireworkInterval('day'), null);
+  assert.equal(computeFireworkInterval('day', () => 0.5), null);
+
+  assert.equal(computeFireworkInterval('sunset', () => 0), 8);
+  assert.equal(computeFireworkInterval('sunset', () => 0.5), 10);
+  const sunsetHi = computeFireworkInterval('sunset', () => 0.9999);
+  assert.ok(sunsetHi >= 8 && sunsetHi <= 12, `sunset interval ${sunsetHi} out of [8,12]`);
+
+  assert.equal(computeFireworkInterval('night', () => 0), 2);
+  assert.equal(computeFireworkInterval('night', () => 0.5), 3);
+  const nightHi = computeFireworkInterval('night', () => 0.9999);
+  assert.ok(nightHi >= 2 && nightHi <= 4, `night interval ${nightHi} out of [2,4]`);
+});
+
+test('findNearestSeaWorldPos picks closest level-0 water tile to festival road cells and handles empty/landfall fallback', () => {
+  const st = makeBlankWorld();
+  // Create a 4-cell land street at z=6, x=4..7, with land also at z=5 so z=7 is nearest sea
+  const roadCells = [];
+  for (let x = 4; x <= 7; x++) {
+    st.getTile(x, 6).level = 1;
+    st.getTile(x, 6).road = true;
+    st.getTile(x, 5).level = 1;
+    roadCells.push({ x, z: 6, level: 1 });
+  }
+  const nearest = findNearestSeaWorldPos(st, roadCells);
+  // Nearest water tiles are at z=7 (adjacent to z=6 road)
+  const expectedZ = gridToWorld(5, 7).wz;
+  assert.ok(Math.abs(nearest.wz - expectedZ) < 1e-6, `expected wz=${expectedZ}, got ${nearest.wz}`);
+  assert.ok(nearest.wx >= gridToWorld(4, 7).wx - 1e-6 && nearest.wx <= gridToWorld(7, 7).wx + 1e-6);
+
+  // Fallback when there are zero water tiles inside bottle
+  for (let z = 0; z < st.size; z++) {
+    for (let x = 0; x < st.size; x++) {
+      st.getTile(x, z).level = 1;
+    }
+  }
+  const fb = findNearestSeaWorldPos(st, [], { wx: 1.5, wz: -2.0 });
+  assert.ok(Number.isFinite(fb.wx) && Number.isFinite(fb.wz));
+
+  const zeroFb = findNearestSeaWorldPos(null, []);
+  assert.deepEqual(zeroFb, { wx: 0, wz: 0 });
+});
+
+test('canLaunchManualFirework respects 1.5s cooldown and blocks daytime launches', () => {
+  assert.equal(canLaunchManualFirework('day', -Infinity, 10), false);
+  assert.equal(canLaunchManualFirework('day', 0, 100), false);
+
+  assert.equal(canLaunchManualFirework('sunset', -Infinity, 0), true);
+  assert.equal(canLaunchManualFirework('sunset', 10.0, 11.49), false);
+  assert.equal(canLaunchManualFirework('sunset', 10.0, 11.5), true);
+
+  assert.equal(canLaunchManualFirework('night', 5.0, 5.5), false);
+  assert.equal(canLaunchManualFirework('night', 5.0, 6.5), true);
+  assert.equal(canLaunchManualFirework('night', 5.0, 7.0, 2.5), false);
+  assert.equal(canLaunchManualFirework('night', 5.0, 7.5, 2.5), true);
+});
+
+test('SceneEffectsSystem obeys render invariants, pools particles/petals, and drives fireworks & sakura stream', () => {
+  const scene = new THREE.Scene();
+  const sys = new SceneEffectsSystem(scene);
+
+  // Check group attached to scene and render invariants on every mesh/points
+  assert.ok(scene.children.includes(sys.group));
+  assert.ok(sys.fireworkPoints && sys.fireworkPoints.isPoints);
+  assert.equal(sys.fireworkPoints.castShadow, false);
+  assert.equal(sys.fireworkPoints.receiveShadow, false);
+  assert.equal(sys.fireworkPoints.frustumCulled, false);
+  assert.equal(sys.fireworkPoints.material.depthWrite, false);
+  assert.equal(sys.fireworkPoints.material.transparent, true);
+  assert.equal(sys.fireworkPoints.material.blending, THREE.AdditiveBlending);
+  assert.equal(sys.fireworkPoints.material.vertexColors, true);
+  assert.ok(sys.fireworkGeo.attributes.position.count <= 260);
+
+  assert.ok(sys.petalInst && sys.petalInst.isInstancedMesh);
+  assert.equal(sys.petalInst.castShadow, false);
+  assert.equal(sys.petalInst.receiveShadow, false);
+  assert.equal(sys.petalInst.frustumCulled, false);
+  assert.equal(sys.petalInst.material.depthWrite, false);
+  assert.equal(sys.petalInst.material.transparent, true);
+  assert.ok(sys.petalInst.instanceMatrix.count <= 120);
+
+  // Manual firework blocked during day, allowed at night with cooldown
+  const audioCalls = [];
+  const mockAudio = { playFirework: s => audioCalls.push(s) };
+
+  assert.equal(sys.launchManualFirework(2, -2, 'day', mockAudio, 10), false);
+  assert.equal(audioCalls.length, 0);
+
+  assert.equal(sys.launchManualFirework(2, -2, 'night', mockAudio, 10), true);
+  assert.deepEqual(audioCalls, [1.0]);
+  assert.equal(sys.launchManualFirework(2, -2, 'night', mockAudio, 10.6), false);
+  assert.equal(sys.launchManualFirework(2, -2, 'night', mockAudio, 11.6), true);
+  assert.deepEqual(audioCalls, [1.0, 1.0]);
+
+  sys.update(0.05, 'night', new Map(), null, mockAudio);
+  assert.ok(sys.fireworkPoints.visible, 'fireworkPoints should be visible while particles active');
+
+  // Step until rocket bursts (0.25s) and verify active drawRange > 10
+  for (let i = 0; i < 6; i++) sys.update(0.05, 'day', new Map(), null, mockAudio);
+  assert.ok(sys.fireworkGeo.drawRange.count > 10, `expected burst particles > 10, got ${sys.fireworkGeo.drawRange.count}`);
+
+  // Burst approach petals emits ~24 petals
+  sys.burstApproachPetals(1, 1.2, 1);
+  sys.update(0.016, 'day', new Map(), null, null);
+  assert.ok(sys.petalInst.visible);
+  assert.ok(sys.petalInst.count >= 20, `expected >= 20 burst petals, got ${sys.petalInst.count}`);
+
+  // Active sakura_approach streams downhill petals along stairEdges; active summer_festival schedules fireworks in night
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+  for (let x = 4; x <= 7; x++) {
+    st.getTile(x, 6).level = 1;
+    st.getTile(x, 6).road = true;
+    st.getTile(x, 5).level = 1;
+    st.getTile(x, 5).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  }
+  st.getTile(10, 5).level = 2;
+  st.getTile(10, 5).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+  st.getTile(10, 6).level = 2;
+  st.getTile(10, 6).road = true;
+  st.getTile(10, 7).level = 1;
+  st.getTile(10, 7).road = true;
+  for (const [sx, sz, slv] of [[9, 6, 2], [11, 6, 2], [9, 7, 1], [11, 7, 1]]) {
+    st.getTile(sx, sz).level = slv;
+    st.getTile(sx, sz).nature = { type: 'sakura', seed: sx + sz };
+  }
+  const activeScenes = evaluateScenes(st);
+  assert.equal((activeScenes.get('summer_festival') || []).length, 1);
+  assert.equal((activeScenes.get('sakura_approach') || []).length, 1);
+
+  audioCalls.length = 0;
+  for (let i = 0; i < 90; i++) {
+    sys.update(0.05, 'night', activeScenes, st, mockAudio); // 4.5s total -> >= 1 auto firework
+  }
+  assert.ok(audioCalls.length >= 1, 'expected automatic festival firework in night mode');
+  assert.ok(sys.petalInst.count > 0, 'expected continuous sakura petal stream along stairEdges');
+
+  sys.dispose();
+  assert.equal(scene.children.includes(sys.group), false);
+});
+
+test('AudioEngine.playFirework emits muted low sine thump followed ~220ms later by bandpass noise crackle', () => {
+  const audio = new AudioEngine();
+  const mock = makeMockAudioContext();
+  audio.ctx = mock.ctx;
+  audio.sfxGain = { kind: 'sfxGain', connect() {} };
+  audio.noiseBuffer = { duration: 3 };
+
+  audio.playFirework(0.8);
+  assert.equal(mock.createdOscs.length, 1);
+  const osc = mock.createdOscs[0];
+  assert.equal(osc.type, 'sine');
+  assert.equal(osc.frequency.events[0].v, 110);
+  assert.equal(osc.frequency.events[1].v, 48);
+
+  assert.equal(mock.createdSources.length, 1);
+  const src = mock.createdSources[0];
+  assert.ok(Math.abs((src.startedAt - 10.0) - 0.22) < 0.03, `expected ~220ms burst delay, got ${src.startedAt - 10.0}`);
+
+  const bp = mock.createdFilters.find(f => f.type === 'bandpass');
+  assert.ok(bp, 'expected bandpass filter for firework crackle');
+
+  for (const g of mock.createdGains) {
+    for (const ev of g.gain.events) {
+      assert.ok(ev.v <= 0.18 * 0.8 + 1e-6, `gain ${ev.v} exceeded subtle cap`);
+    }
+  }
+
+  // Disabled sfx -> silent no-op
+  audio.settings.sfxEnabled = false;
+  audio.playFirework(1.0);
+  assert.equal(mock.createdOscs.length, 1);
+});
+
+test('meshBuilder threads opts.sceneContext through normal and popHinge buildTileGroup for stalls and lanterns', () => {
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+
+  // Festival street at z=6 (x=4..7), houses at z=5 (x=4..7) covering all 4 stall goods variants (0..3)
+  for (let x = 4; x <= 7; x++) {
+    st.getTile(x, 6).level = 1;
+    st.getTile(x, 6).road = true;
+    st.getTile(x, 5).level = 1;
+    st.getTile(x, 5).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  }
+  // Sakura approach at x=10, z=5..7
+  st.getTile(10, 5).level = 2;
+  st.getTile(10, 5).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+  st.getTile(10, 6).level = 2;
+  st.getTile(10, 6).road = true;
+  st.getTile(10, 7).level = 1;
+  st.getTile(10, 7).road = true;
+  for (const [sx, sz, slv] of [[9, 6, 2], [11, 6, 2], [9, 7, 1], [11, 7, 1]]) {
+    st.getTile(sx, sz).level = slv;
+    st.getTile(sx, sz).nature = { type: 'sakura', seed: sx + sz };
+  }
+
+  const active = evaluateScenes(st);
+  const sceneContext = buildSceneContext(active);
+  const assets = makeTestAssets();
+
+  // Check normal and popHinge branches on festival stall house tiles
+  const countsNormal = [];
+  for (const x of [4, 5, 6, 7]) {
+    const dyn = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+    const grp = buildTileGroup(st, x, 5, assets, dyn, { popHinge: false, sceneContext });
+    const stallMeshes = [];
+    grp.traverse(o => {
+      if (o.isMesh && o.userData?.interactType === 'festival_stall') stallMeshes.push(o);
+    });
+    assert.ok(stallMeshes.length >= 1, `house (${x},5) should produce festival_stall meshes`);
+    for (const m of stallMeshes) {
+      assert.equal(m.castShadow, false);
+      assert.equal(m.userData.gx, x);
+      assert.equal(m.userData.gz, 5);
+    }
+    countsNormal.push(stallMeshes.length);
+
+    // PopHinge branch MUST also thread sceneContext and keep castShadow=false
+    const dynPop = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+    const popGrp = buildTileGroup(st, x, 5, assets, dynPop, { popHinge: true, sceneContext });
+    const popStalls = [];
+    popGrp.traverse(o => {
+      if (o.isMesh && o.userData?.interactType === 'festival_stall') popStalls.push(o);
+    });
+    assert.ok(popStalls.length >= 1, `popHinge house (${x},5) should also produce festival_stall meshes`);
+    for (const m of popStalls) {
+      assert.equal(m.castShadow, false, 'popHinge stall mesh must keep castShadow=false after outer addCastShadow');
+    }
+  }
+
+  // Verify festival road adds lanternWarm meshes with castShadow=false
+  const dynRoad = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+  const festRoadGrp = buildTileGroup(st, 4, 6, assets, dynRoad, { sceneContext });
+  const lanternWarmMat = assets.mat('lanternWarm');
+  const festLanterns = [];
+  festRoadGrp.traverse(o => {
+    if (o.isMesh && o.material === lanternWarmMat) festLanterns.push(o);
+  });
+  assert.ok(festLanterns.length >= 1, 'festival road tile should have lanternWarm meshes');
+  for (const m of festLanterns) assert.equal(m.castShadow, false);
+
+  // Verify sakura approach road adds lampWarm meshes tagged with sakura_approach and castShadow=false
+  const dynSakura = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+  const approachGrp = buildTileGroup(st, 10, 6, assets, dynSakura, { sceneContext });
+  const approachMeshes = [];
+  approachGrp.traverse(o => {
+    if (o.isMesh && o.userData?.interactType === 'sakura_approach') approachMeshes.push(o);
+  });
+  assert.ok(approachMeshes.length >= 1, 'sakura approach road should produce sakura_approach tagged meshes');
+  for (const m of approachMeshes) assert.equal(m.castShadow, false);
+
+  // Verify static world batch merges cleanly without errors
+  const batch = buildStaticWorldBatch([festRoadGrp, approachGrp]);
+  assert.ok(batch.children.length > 0);
+  disposeStaticWorldBatch(batch);
+});
+
+test('trainSystem adds 3 yukata themes, exposes raycastable villagerArchInsts, and summons nearest villager to stall', () => {
+  assert.equal(_TS_VILLAGER_THEMES.length, 8);
+  for (const idx of [5, 6, 7]) {
+    assert.ok(_TS_VILLAGER_THEMES[idx].obi, `yukata theme ${idx} should define obi color`);
+  }
+  assert.equal(_TS_VILLAGER_THEMES[7].hatStyle, 'hachimaki');
+
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+  for (let x = 4; x <= 8; x++) {
+    st.getTile(x, 6).level = 1;
+    st.getTile(x, 6).road = true;
+    if (x <= 7) {
+      st.getTile(x, 5).level = 1;
+      st.getTile(x, 5).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+    }
+  }
+  const active = evaluateScenes(st);
+  const sceneContext = buildSceneContext(active);
+
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.rebuildCritters(st, sceneContext);
+
+  assert.ok(trainSys.villagers.length > 0);
+  const hitMeshes = trainSys.getVillagerHitMeshes();
+  assert.ok(hitMeshes.length > 0);
+  for (const inst of hitMeshes) {
+    assert.equal(inst.raycast, THREE.InstancedMesh.prototype.raycast);
+    assert.ok(Array.isArray(inst.userData._villagerBucket));
+    assert.equal(inst.userData._villagerBucket.length, inst.count);
+  }
+  assert.ok(trainSys.villagers.some(v => v.inFestival && v.archIdx >= 5 && v.archIdx <= 7));
+
+  // Step once so collisions separate any co-located spawns, then verify Raycaster maps back via resolveVillagerFromHit
+  const dynRefs = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+  trainSys.update(0.016, 0, st, dynRefs, 0, {});
+  const targetV = trainSys.villagers[0];
+  const ray = new THREE.Raycaster(
+    new THREE.Vector3(targetV.px, targetV.py + 0.10, targetV.pz + 1.0),
+    new THREE.Vector3(0, 0, -1)
+  );
+  const hits = ray.intersectObjects(hitMeshes, false);
+  assert.ok(hits.length > 0, 'raycaster should hit villager InstancedMesh');
+  const resolved0 = trainSys.resolveVillagerFromHit(hits[0]);
+  assert.ok(resolved0 && trainSys.villagers.includes(resolved0), 'resolved hit should map to a villager');
+  assert.equal(resolved0.id, hits[0].object.userData._villagerBucket[hits[0].instanceId].id);
+  assert.ok(
+    hits.some(h => trainSys.resolveVillagerFromHit(h)?.id === targetV.id),
+    'ray aimed at targetV should include targetV in resolved hits'
+  );
+  assert.equal(trainSys.resolveVillagerFromHit(null), null);
+
+  // Summon nearest villager to stall (7, 5) and step update until arrival + emote
+  const summoned = trainSys.summonNearestFestivalVillagerToStall(7, 5, st);
+  assert.equal(summoned, true);
+  const goalV = trainSys.villagers.find(v => v.forcedGoal);
+  assert.ok(goalV, 'expected one villager to receive forcedGoal');
+
+  const emotes = [];
+  for (let step = 0; step < 120; step++) {
+    trainSys.update(0.05, step * 0.05, st, dynRefs, 0, {
+      onVillagerEmote: (_x, _y, _z, emoji) => emotes.push(emoji),
+    });
+  }
+  assert.ok(
+    emotes.some(e => e === '🍡' || e === '🏮' || e === '🍧'),
+    `expected happy stall emote in ['🍡','🏮','🍧'], got ${JSON.stringify(emotes)}`
+  );
+});

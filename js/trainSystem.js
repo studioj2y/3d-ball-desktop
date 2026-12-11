@@ -475,12 +475,16 @@ function setCarAlpha(car, alpha) {
   }
 }
 
-const _TS_VILLAGER_THEMES = [
+export const _TS_VILLAGER_THEMES = [
   { coat: '#d47c62', lower: '#3d4f68', hair: '#3b2d28', hat: null, hatStyle: null, scarf: '#efe4d0' },
   { coat: '#7fa88e', lower: '#4a4e58', hair: '#4a352a', hat: '#e3c48a', hatStyle: 'sunhat', scarf: null },
   { coat: '#d9c5a0', lower: '#4e463f', hair: '#2e2725', hat: '#4f627d', hatStyle: 'beret', scarf: '#c85a46' },
   { coat: '#c98a9a', lower: '#3c4559', hair: '#2c2524', hat: null, hatStyle: 'bun', scarf: '#f2e8d5' },
   { coat: '#74a9cf', lower: '#3a4a63', hair: '#312622', hat: '#f2c94c', hatStyle: 'kidcap', scarf: null, backpack: '#d96b59' },
+  // 夏日祭浴衣主题（5-6 成人浴衣，7 儿童浴衣）
+  { coat: '#2f4b78', lower: '#29426b', hair: '#2a2423', hat: null, hatStyle: 'bun', scarf: null, obi: '#f2c14e', isYukata: true },
+  { coat: '#e37b78', lower: '#d66b69', hair: '#332824', hat: null, hatStyle: null, scarf: null, obi: '#f7eed8', isYukata: true },
+  { coat: '#5ba8b8', lower: '#4c93a3', hair: '#2c2420', hat: '#fbf5e8', hatStyle: 'hachimaki', scarf: null, obi: '#eb5e48', isYukata: true },
 ];
 
 const _TR_VILLAGER_GEO_CACHE = new Array(_TS_VILLAGER_THEMES.length).fill(null);
@@ -613,16 +617,21 @@ function _trGetVillagerGeo(archetypeIdx) {
     return m;
   };
 
-  // 下装 + 上衣外套 + 领饰
+  // 下装 + 上衣外套 + 领饰 / 浴衣腰带与宽袖
   addPart(new THREE.CylinderGeometry(0.040, 0.046, 0.054, 8), cfg.lower, 0, 0.027, 0);
   addPart(new THREE.CylinderGeometry(0.038, 0.050, 0.090, 8), cfg.coat, 0, 0.095, 0);
+  if (cfg.obi) {
+    addPart(new THREE.CylinderGeometry(0.047, 0.049, 0.026, 8), cfg.obi, 0, 0.068, 0);
+    addPart(new THREE.BoxGeometry(0.038, 0.032, 0.018), cfg.obi, 0, 0.072, -0.046);
+  }
   if (cfg.scarf) {
     addPart(new THREE.TorusGeometry(0.033, 0.010, 5, 10), cfg.scarf, 0, 0.132, 0.002, Math.PI / 2, 0, 0);
   }
 
   // 左右垂臂
+  const sleeveR = cfg.isYukata ? 0.0145 : 0.012;
   for (const sx of [-0.049, 0.049]) {
-    addPart(new THREE.CylinderGeometry(0.012, 0.010, 0.062, 6), cfg.coat, sx, 0.104, 0.004, -0.1, 0, sx < 0 ? 0.12 : -0.12);
+    addPart(new THREE.CylinderGeometry(sleeveR, cfg.isYukata ? 0.015 : 0.010, 0.062, 6), cfg.coat, sx, 0.104, 0.004, -0.1, 0, sx < 0 ? 0.12 : -0.12);
   }
 
   // 头部、双眼与发型/帽子
@@ -654,6 +663,9 @@ function _trGetVillagerGeo(archetypeIdx) {
   } else if (cfg.hatStyle === 'kidcap' && cfg.hat) {
     addPart(new THREE.SphereGeometry(0.047, 9, 6, 0, Math.PI * 2, 0, Math.PI * 0.56), cfg.hat, 0, 0.180, 0.002, 0.08, 0, 0);
     addPart(new THREE.CylinderGeometry(0.032, 0.036, 0.006, 8, 1, false, -0.9, 1.8), cfg.hat, 0, 0.190, 0.032, 0.16, 0, 0);
+  } else if (cfg.hatStyle === 'hachimaki' && cfg.hat) {
+    addPart(new THREE.TorusGeometry(0.043, 0.006, 5, 12), cfg.hat, 0, 0.186, 0.001, Math.PI / 2 - 0.12, 0, 0);
+    addPart(new THREE.BoxGeometry(0.016, 0.014, 0.014), cfg.obi || '#e65548', -0.038, 0.186, -0.022);
   }
   if (cfg.backpack) {
     addPart(new THREE.BoxGeometry(0.054, 0.068, 0.028), cfg.backpack, 0, 0.102, -0.052);
@@ -1436,9 +1448,9 @@ export class TrainAndLifeSystem {
   }
 
   /**
-   * 重建微缩生灵：Instanced 散步小居民与海鸥 + 合并顶点色海上小船
+   * 重建微缩生灵：Instanced 散步小居民（含祭典浴衣/参道行为标记）与海鸥 + 合并顶点色海上小船
    */
-  rebuildCritters(state) {
+  rebuildCritters(state, sceneContext = null) {
     const disposedMats = new Set();
     this.crittersGroup.traverse(o => {
       if ((o.isMesh || o.isInstancedMesh) && o.geometry && !o.geometry.userData?.sharedCache) {
@@ -1510,9 +1522,17 @@ export class TrainAndLifeSystem {
         const { wx, wz } = gridToWorld(cell.x, cell.z);
         const baseY = cell.level * LEVEL_H + 0.015;
         const prof = pickVillagerProfile(i);
+        const cellKey = `${cell.x},${cell.z}`;
+        const inFestival = Boolean(sceneContext?.festivalRoads?.has(cellKey));
+        const inSakuraApproach = Boolean(sceneContext?.sakuraApproachRoads?.has(cellKey));
+        const archIdx = inFestival ? (prof.isChild ? 7 : 5 + (i % 2)) : prof.archIdx;
         const desc = {
-          archIdx: prof.archIdx,
+          id: i,
+          archIdx,
           isChild: prof.isChild,
+          inFestival,
+          inSakuraApproach,
+          forcedGoal: null,
           scaleXZ: prof.scaleXZ,
           scaleY: prof.scaleY,
           shadowIdx: i,
@@ -1565,7 +1585,8 @@ export class TrainAndLifeSystem {
         inst.castShadow = false;
         inst.receiveShadow = false;
         inst.frustumCulled = false;
-        inst.raycast = () => {};
+        // 保留默认 InstancedMesh.prototype.raycast，供互动与附身拾取游客
+        inst.userData._villagerBucket = bucket;
         this.crittersGroup.add(inst);
         this.villagerArchInsts.push(inst);
 
@@ -1702,6 +1723,168 @@ export class TrainAndLifeSystem {
     return this.trains[this.activeTrainIdx] || this.trains[0] || null;
   }
 
+  /**
+   * 返回可被射线拾取的游客 InstancedMesh 列表
+   */
+  getVillagerHitMeshes() {
+    return this.villagerArchInsts || [];
+  }
+
+  /**
+   * 根据射线命中对象与 instanceId 解析对应的游客描述对象
+   */
+  resolveVillagerFromHit(hit) {
+    return hit?.object?.userData?._villagerBucket?.[hit.instanceId] || null;
+  }
+
+  /**
+   * 召唤距离指定夏日祭摊位最近的一位游客，沿着邻接道路走向摊位前并弹出开心表情
+   */
+  summonNearestFestivalVillagerToStall(gx, gz, state) {
+    if (!state || !this.villagers || this.villagers.length === 0) return false;
+    const stallTile = state.getTile?.(gx, gz);
+    const { wx: stallWx, wz: stallWz } = gridToWorld(gx, gz);
+
+    const adjRoads = [];
+    for (const dir of DIRS) {
+      const info = DIR_INFO[dir];
+      const rx = gx + info.dx;
+      const rz = gz + info.dz;
+      const nb = state.getTile?.(rx, rz);
+      if (nb && nb.road && nb.level >= 1 && (!stallTile || nb.level === stallTile.level)) {
+        const w = gridToWorld(rx, rz);
+        adjRoads.push({
+          rx,
+          rz,
+          wx: w.wx,
+          wz: w.wz,
+          y: nb.level * LEVEL_H + 0.015,
+          hasTrack: Boolean(nb.trackMask),
+        });
+      }
+    }
+    if (adjRoads.length === 0) return false;
+
+    let bestV = null;
+    let bestScore = Infinity;
+    for (const v of this.villagers) {
+      if (!v || !v.inst || v.isPossessed) continue;
+      const vx = v.px ?? v.rawX ?? v.cx ?? 0;
+      const vz = v.pz ?? v.rawZ ?? v.cz ?? 0;
+      const vy = v.py ?? v.baseY ?? 0;
+      const targetY = adjRoads[0].y;
+      const dyPen = Math.abs(vy - targetY) * 4;
+      const dSq = (vx - stallWx) ** 2 + (vz - stallWz) ** 2 + dyPen * dyPen;
+      if (dSq < bestScore) {
+        bestScore = dSq;
+        bestV = v;
+      }
+    }
+    if (!bestV) return false;
+
+    const vx = bestV.px ?? bestV.rawX ?? bestV.cx ?? 0;
+    const vz = bestV.pz ?? bestV.rawZ ?? bestV.cz ?? 0;
+    adjRoads.sort((a, b) => ((a.hasTrack ? 1 : 0) - (b.hasTrack ? 1 : 0)) || (((a.wx - vx) ** 2 + (a.wz - vz) ** 2) - ((b.wx - vx) ** 2 + (b.wz - vz) ** 2)));
+    const roadTarget = adjRoads[0];
+
+    const toStallDx = stallWx - roadTarget.wx;
+    const toStallDz = stallWz - roadTarget.wz;
+    const toStallLen = Math.max(0.001, Math.hypot(toStallDx, toStallDz));
+    const goalWx = roadTarget.wx + (toStallDx / toStallLen) * 0.18;
+    const goalWz = roadTarget.wz + (toStallDz / toStallLen) * 0.18;
+
+    // 尝试沿可步行陆地道路规划折返点，避开直线穿过建筑
+    let waypoints = null;
+    if (typeof state.inBounds === 'function') {
+      let bestStart = null;
+      let bestStartDist = Infinity;
+      const startGx = Math.round(vx / TILE_SIZE + HALF_GRID);
+      const startGz = Math.round(vz / TILE_SIZE + HALF_GRID);
+      for (let dz = -1; dz <= 1; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const cx = startGx + dx;
+          const cz = startGz + dz;
+          if (!state.inBounds(cx, cz)) continue;
+          const t = state.getTile(cx, cz);
+          if (t && t.road && t.level >= 1) {
+            const cw = gridToWorld(cx, cz);
+            const d2 = (cw.wx - vx) ** 2 + (cw.wz - vz) ** 2;
+            if (d2 < bestStartDist) {
+              bestStartDist = d2;
+              bestStart = { x: cx, z: cz, level: t.level };
+            }
+          }
+        }
+      }
+      if (bestStart && !(bestStart.x === roadTarget.rx && bestStart.z === roadTarget.rz)) {
+        const startKey = `${bestStart.x},${bestStart.z}`;
+        const goalKey = `${roadTarget.rx},${roadTarget.rz}`;
+        const visited = new Map([[startKey, null]]);
+        const q = [bestStart];
+        let found = false;
+        let head = 0;
+        while (head < q.length && head < 64) {
+          const cur = q[head++];
+          const ck = `${cur.x},${cur.z}`;
+          if (ck === goalKey) {
+            found = true;
+            break;
+          }
+          for (const dir of DIRS) {
+            const info = DIR_INFO[dir];
+            const nx = cur.x + info.dx;
+            const nz = cur.z + info.dz;
+            if (!state.inBounds(nx, nz)) continue;
+            const nk = `${nx},${nz}`;
+            if (visited.has(nk)) continue;
+            const nb = state.getTile(nx, nz);
+            if (!nb || !nb.road || nb.level < 1 || Math.abs(nb.level - cur.level) > 1) continue;
+            visited.set(nk, ck);
+            q.push({ x: nx, z: nz, level: nb.level });
+          }
+        }
+        if (found) {
+          const rev = [];
+          let curK = goalKey;
+          while (curK && curK !== startKey) {
+            const [cx, cz] = curK.split(',').map(Number);
+            const ct = state.getTile(cx, cz);
+            const cw = gridToWorld(cx, cz);
+            rev.push({
+              wx: curK === goalKey ? goalWx : cw.wx,
+              wz: curK === goalKey ? goalWz : cw.wz,
+              y: (ct?.level || 1) * LEVEL_H + 0.015,
+            });
+            curK = visited.get(curK);
+          }
+          rev.reverse();
+          if (rev.length > 0) waypoints = rev;
+        }
+      }
+    }
+
+    bestV.forcedGoal = {
+      gx: roadTarget.rx,
+      gz: roadTarget.rz,
+      stallGx: gx,
+      stallGz: gz,
+      wx: goalWx,
+      wz: goalWz,
+      lookX: stallWx,
+      lookZ: stallWz,
+      y: roadTarget.y,
+      timer: 2.8,
+      arrived: false,
+      emoteShown: false,
+      waypoints,
+      wpIdx: 0,
+    };
+    bestV.action = 'walk';
+    bestV.actionAge = 0;
+    bestV.actionTimer = 4.5;
+    return true;
+  }
+
   update(dt, time, state, dynamicRefs, nightAmt, callbacks) {
     // 1. 更新所有电车
     for (const tr of this.trains) {
@@ -1793,76 +1976,182 @@ export class TrainAndLifeSystem {
 
       for (const v of this.villagers) {
         if (!v.inst) continue;
-        const beh = stepVillagerBehavior(v, dt, time, envMood);
 
-        let bx = v.cx;
-        let py = v.baseY;
-        let bz = v.cz;
-        let tx = Math.cos(v.phase);
-        let tz = Math.sin(v.phase);
-
-        if (v.path && v.path.length >= 2) {
-          const segMax = v.path.length - 1;
-          const totalDist = ((v.walkDist % (segMax * 2)) + segMax * 2) % (segMax * 2);
-          const forward = totalDist <= segMax;
-          const u = forward ? totalDist : segMax * 2 - totalDist;
-          const segIdx = Math.min(segMax - 1, Math.floor(u));
-          const frac = u - segIdx;
-          const pA = v.path[segIdx];
-          const pB = v.path[segIdx + 1];
-          bx = pA.wx + (pB.wx - pA.wx) * frac;
-          py = pA.y + (pB.y - pA.y) * frac;
-          bz = pA.wz + (pB.wz - pA.wz) * frac;
-          tx = forward ? (pB.wx - pA.wx) : (pA.wx - pB.wx);
-          tz = forward ? (pB.wz - pA.wz) : (pA.wz - pB.wz);
-        } else {
-          const a = v.walkDist * 2.2 + v.phase;
-          const anchorX = v.cx + v.laneSign * 0.14;
-          const anchorZ = v.cz + (v.phase % 2 > 1 ? 0.12 : -0.12);
-          bx = anchorX + Math.cos(a) * v.radius;
-          bz = anchorZ + Math.sin(a) * v.radius;
-          tx = -Math.sin(a);
-          tz = Math.cos(a);
-        }
-
-        const { ox, oz } = computeVillagerLaneOffset(tx, tz, v.laneSign, v.laneMag, time, v.phase);
         const firstFrame = v.curYaw === null;
-        if (firstFrame) {
-          v.curOffX = ox;
-          v.curOffZ = oz;
-        } else {
-          v.curOffX += (ox - v.curOffX) * laneLerp;
-          v.curOffZ += (oz - v.curOffZ) * laneLerp;
-        }
-        v.rawX = bx + v.curOffX;
-        v.rawZ = bz + v.curOffZ;
-        v.py = py;
-
-        const baseYaw = Math.atan2(tx, tz);
-        let targetYaw = baseYaw;
+        let beh = null;
+        let targetYaw = v.curYaw || 0;
         let pitchX = 0;
         let waddleZ = 0;
         let hop = 0;
         let sip = 0;
 
-        if (v.action === 'photo') {
-          targetYaw = baseYaw + v.lookSide * (Math.PI * 0.45);
-          pitchX = 0.05;
-        } else if (v.action === 'drink') {
-          targetYaw = baseYaw + v.lookSide * 0.65;
-          sip = Math.max(0, Math.sin(v.actionAge * 4.2));
-          pitchX = -0.18 * sip;
-          waddleZ = Math.sin(v.actionAge * 2.1) * 0.025;
-        } else if (v.action === 'emote') {
-          targetYaw = baseYaw + Math.sin(v.actionAge * 3.2) * 0.45;
-          hop = v.isChild
-            ? Math.abs(Math.sin(v.actionAge * 9.0)) * 0.024
-            : Math.abs(Math.sin(v.actionAge * 5.0)) * 0.008;
-          waddleZ = Math.sin(v.actionAge * 5.0) * 0.04;
+        if (v.forcedGoal) {
+          const fg = v.forcedGoal;
+          const curX = v.rawX ?? v.cx ?? 0;
+          const curZ = v.rawZ ?? v.cz ?? 0;
+          const curY = v.py ?? v.baseY ?? fg.y;
+
+          if (!fg.arrived) {
+            const hasWp = Array.isArray(fg.waypoints) && fg.wpIdx < fg.waypoints.length;
+            const wp = hasWp ? fg.waypoints[fg.wpIdx] : null;
+            const tgtX = wp ? wp.wx : fg.wx;
+            const tgtZ = wp ? wp.wz : fg.wz;
+            const tgtY = wp ? wp.y : fg.y;
+            const dx = tgtX - curX;
+            const dz = tgtZ - curZ;
+            const dist = Math.hypot(dx, dz);
+            const spd = Math.max(0.55, (v.speed || 0.36) * 1.65);
+
+            if (dist <= spd * stepDt + 0.04) {
+              if (hasWp && fg.wpIdx < fg.waypoints.length - 1) {
+                fg.wpIdx++;
+                v.rawX = tgtX;
+                v.rawZ = tgtZ;
+                v.py = tgtY;
+                targetYaw = Math.atan2(dx || 0.001, dz || 0.001);
+              } else {
+                v.rawX = fg.wx;
+                v.rawZ = fg.wz;
+                v.py = fg.y;
+                fg.arrived = true;
+                v.action = 'emote';
+                v.actionAge = 0;
+                v.actionDur = fg.timer;
+                v.actionTimer = fg.timer;
+                v.emoteSent = true;
+                targetYaw = Math.atan2(fg.lookX - v.rawX, fg.lookZ - v.rawZ);
+              }
+            } else {
+              const frac = (spd * stepDt) / dist;
+              v.rawX = curX + dx * frac;
+              v.rawZ = curZ + dz * frac;
+              v.py = curY + (tgtY - curY) * Math.min(1, stepDt * 8);
+              targetYaw = Math.atan2(dx, dz);
+              const walkPhase = time * v.hopFreq + v.phase;
+              hop = Math.abs(Math.sin(walkPhase)) * v.hopAmp;
+              waddleZ = Math.sin(walkPhase) * 0.055;
+            }
+          } else {
+            v.rawX = fg.wx;
+            v.rawZ = fg.wz;
+            v.py = fg.y;
+            v.action = 'emote';
+            v.actionAge += stepDt;
+            fg.timer -= stepDt;
+            targetYaw = Math.atan2(fg.lookX - v.rawX, fg.lookZ - v.rawZ) + Math.sin(v.actionAge * 3.2) * 0.25;
+            hop = v.isChild
+              ? Math.abs(Math.sin(v.actionAge * 9.0)) * 0.024
+              : Math.abs(Math.sin(v.actionAge * 5.0)) * 0.010;
+            waddleZ = Math.sin(v.actionAge * 5.0) * 0.045;
+
+            if (!fg.emoteShown) {
+              fg.emoteShown = true;
+              const stallEmojis = ['🍡', '🏮', '🍧'];
+              const pickEmoji = stallEmojis[((fg.stallGx * 37 + fg.stallGz * 73) % 3 + 3) % 3];
+              beh = { flashTriggered: false, emoteEmoji: pickEmoji };
+              if (callbacks?.onVillagerEmote) {
+                this._lastGlobalEmoteTime = time;
+                callbacks.onVillagerEmote(v.rawX, v.py + 0.24 * v.scaleY, v.rawZ, pickEmoji);
+                beh = null;
+              }
+            }
+
+            if (fg.timer <= 0) {
+              v.path = buildVillagerWalkPath(state, fg.gx, fg.gz, 4);
+              if (v.path && v.path.length >= 2) {
+                v.cx = v.path[0].wx;
+                v.cz = v.path[0].wz;
+                v.curOffX = fg.wx - v.cx;
+                v.curOffZ = fg.wz - v.cz;
+              } else {
+                v.cx = fg.wx;
+                v.cz = fg.wz;
+              }
+              v.baseY = fg.y;
+              v.walkDist = 0;
+              v.forcedGoal = null;
+              v.action = 'walk';
+              v.actionAge = 0;
+              v.actionTimer = 3.5;
+            }
+          }
         } else {
-          const walkPhase = time * v.hopFreq + v.phase;
-          hop = Math.abs(Math.sin(walkPhase)) * v.hopAmp;
-          waddleZ = Math.sin(walkPhase) * 0.055;
+          const prevAction = v.action;
+          beh = stepVillagerBehavior(v, dt, time, envMood);
+          if (v.inSakuraApproach && prevAction === 'walk' && v.action === 'drink' && Math.random() < 0.65) {
+            v.action = Math.random() < 0.68 ? 'photo' : 'emote';
+          } else if (v.inFestival && prevAction === 'walk' && v.action === 'drink' && Math.random() < 0.45) {
+            v.action = 'emote';
+          }
+          if (v.inFestival && beh?.emoteEmoji && (v.action === 'emote' || v.action === 'drink') && Math.random() < 0.5) {
+            const stallEmojis = ['🍡', '🏮', '🍧'];
+            beh.emoteEmoji = stallEmojis[Math.floor(Math.random() * stallEmojis.length)];
+          }
+
+          let bx = v.cx;
+          let py = v.baseY;
+          let bz = v.cz;
+          let tx = Math.cos(v.phase);
+          let tz = Math.sin(v.phase);
+
+          if (v.path && v.path.length >= 2) {
+            const segMax = v.path.length - 1;
+            const totalDist = ((v.walkDist % (segMax * 2)) + segMax * 2) % (segMax * 2);
+            const forward = totalDist <= segMax;
+            const u = forward ? totalDist : segMax * 2 - totalDist;
+            const segIdx = Math.min(segMax - 1, Math.floor(u));
+            const frac = u - segIdx;
+            const pA = v.path[segIdx];
+            const pB = v.path[segIdx + 1];
+            bx = pA.wx + (pB.wx - pA.wx) * frac;
+            py = pA.y + (pB.y - pA.y) * frac;
+            bz = pA.wz + (pB.wz - pA.wz) * frac;
+            tx = forward ? (pB.wx - pA.wx) : (pA.wx - pB.wx);
+            tz = forward ? (pB.wz - pA.wz) : (pA.wz - pB.wz);
+          } else {
+            const a = v.walkDist * 2.2 + v.phase;
+            const anchorX = v.cx + v.laneSign * 0.14;
+            const anchorZ = v.cz + (v.phase % 2 > 1 ? 0.12 : -0.12);
+            bx = anchorX + Math.cos(a) * v.radius;
+            bz = anchorZ + Math.sin(a) * v.radius;
+            tx = -Math.sin(a);
+            tz = Math.cos(a);
+          }
+
+          const { ox, oz } = computeVillagerLaneOffset(tx, tz, v.laneSign, v.laneMag, time, v.phase);
+          if (firstFrame) {
+            v.curOffX = ox;
+            v.curOffZ = oz;
+          } else {
+            v.curOffX += (ox - v.curOffX) * laneLerp;
+            v.curOffZ += (oz - v.curOffZ) * laneLerp;
+          }
+          v.rawX = bx + v.curOffX;
+          v.rawZ = bz + v.curOffZ;
+          v.py = py;
+
+          const baseYaw = Math.atan2(tx, tz);
+          targetYaw = baseYaw;
+
+          if (v.action === 'photo') {
+            targetYaw = baseYaw + v.lookSide * (Math.PI * 0.45);
+            pitchX = 0.05;
+          } else if (v.action === 'drink') {
+            targetYaw = baseYaw + v.lookSide * 0.65;
+            sip = Math.max(0, Math.sin(v.actionAge * 4.2));
+            pitchX = -0.18 * sip;
+            waddleZ = Math.sin(v.actionAge * 2.1) * 0.025;
+          } else if (v.action === 'emote') {
+            targetYaw = baseYaw + Math.sin(v.actionAge * 3.2) * 0.45;
+            hop = v.isChild
+              ? Math.abs(Math.sin(v.actionAge * 9.0)) * 0.024
+              : Math.abs(Math.sin(v.actionAge * 5.0)) * 0.008;
+            waddleZ = Math.sin(v.actionAge * 5.0) * 0.04;
+          } else {
+            const walkPhase = time * v.hopFreq + v.phase;
+            hop = Math.abs(Math.sin(walkPhase)) * v.hopAmp;
+            waddleZ = Math.sin(walkPhase) * 0.055;
+          }
         }
 
         if (firstFrame) {

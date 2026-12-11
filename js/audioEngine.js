@@ -692,4 +692,48 @@ export class AudioEngine {
       src.stop(now + 0.08);
     }
   }
+
+  /**
+   * 轻柔夏日祭烟花音效：低沉「咚」正弦下潜（110Hz->48Hz），约 220ms 后接带通滤波细碎爆裂噪音
+   */
+  playFirework(scale = 1.0) {
+    if (this._disposed || !this.ctx || !this.settings.sfxEnabled) return;
+    if (this.ctx.state && this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const s = Math.max(0.15, Math.min(1.5, Number(scale) || 1.0));
+
+    // 1. 低频闷响升空（110Hz -> 48Hz）
+    const osc = this.ctx.createOscillator();
+    const thumpGain = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.16);
+    thumpGain.gain.setValueAtTime(0.001, now);
+    thumpGain.gain.linearRampToValueAtTime(Math.min(0.18 * s, 0.14 * s), now + 0.015);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.20);
+    osc.connect(thumpGain);
+    thumpGain.connect(this.sfxGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+
+    // 2. ~220ms 后带通滤波噪音烟花绽放散裂声
+    if (this.noiseBuffer) {
+      const tBurst = now + 0.22;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1850, tBurst);
+      bp.Q.setValueAtTime(1.4, tBurst);
+      const crackleGain = this.ctx.createGain();
+      crackleGain.gain.setValueAtTime(0.001, tBurst);
+      crackleGain.gain.linearRampToValueAtTime(Math.min(0.18 * s, 0.16 * s), tBurst + 0.018);
+      crackleGain.gain.exponentialRampToValueAtTime(0.001, tBurst + 0.36);
+      src.connect(bp);
+      bp.connect(crackleGain);
+      crackleGain.connect(this.sfxGain);
+      src.start(tBurst);
+      src.stop(tBurst + 0.38);
+    }
+  }
 }

@@ -60,6 +60,7 @@ JS_ORDER_3D = [
     "js/waterSystem.js",
     "js/meshBuilder.js",
     "js/atmosphere.js",
+    "js/sceneEffects.js",
     "js/inkRenderer.js",
     "js/trainSystem.js",
     "js/main.js",
