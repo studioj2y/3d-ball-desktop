@@ -457,6 +457,23 @@ test('trainSystem adds 3 yukata themes, exposes raycastable villagerArchInsts, a
   );
   assert.equal(trainSys.resolveVillagerFromHit(null), null);
 
+  // Trigger boundingSphere caching on every hitMesh, then move villagers 100 frames (5.0s)
+  // and verify raycasting STILL hits every moved villager (no stale boundingSphere early-out)
+  ray.set(new THREE.Vector3(0, 0.7, 5), new THREE.Vector3(0, 0, -1));
+  ray.intersectObjects(hitMeshes, false);
+
+  for (let step = 1; step <= 100; step++) {
+    trainSys.update(0.05, step * 0.05, st, dynRefs, 0, {});
+  }
+  for (const v of trainSys.villagers) {
+    ray.set(new THREE.Vector3(v.px, v.py + 0.10, v.pz + 1.0), new THREE.Vector3(0, 0, -1));
+    const movedHits = ray.intersectObjects([v.inst], false);
+    assert.ok(
+      movedHits.some(h => trainSys.resolveVillagerFromHit(h)?.id === v.id),
+      `moved villager id=${v.id} (archIdx=${v.archIdx}) at (${v.px.toFixed(2)},${v.pz.toFixed(2)}) must remain raycastable`
+    );
+  }
+
   // Summon nearest villager to stall (7, 5) and step update until arrival + emote
   const summoned = trainSys.summonNearestFestivalVillagerToStall(7, 5, st);
   assert.equal(summoned, true);
@@ -464,7 +481,7 @@ test('trainSystem adds 3 yukata themes, exposes raycastable villagerArchInsts, a
   assert.ok(goalV, 'expected one villager to receive forcedGoal');
 
   const emotes = [];
-  for (let step = 0; step < 120; step++) {
+  for (let step = 101; step < 220; step++) {
     trainSys.update(0.05, step * 0.05, st, dynRefs, 0, {
       onVillagerEmote: (_x, _y, _z, emoji) => emotes.push(emoji),
     });

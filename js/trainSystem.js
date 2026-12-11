@@ -1586,6 +1586,8 @@ export class TrainAndLifeSystem {
         inst.receiveShadow = false;
         inst.frustumCulled = false;
         // 保留默认 InstancedMesh.prototype.raycast，供互动与附身拾取游客
+        // 预设覆盖全岛的包围球，避免首次射线检测缓存出生点小包围球导致游客走动后无法命中
+        inst.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1, 0), BOTTLE_RADIUS + 4);
         inst.userData._villagerBucket = bucket;
         this.crittersGroup.add(inst);
         this.villagerArchInsts.push(inst);
