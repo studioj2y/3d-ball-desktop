@@ -1126,6 +1126,50 @@ export function clampPossessLookOffsets(yaw, pitch) {
 }
 
 /**
+ * 推进附身态拖拽环视状态，并在激活或实际旋转镜头时通知上层抑制抬手误触
+ */
+export function advancePossessLookDrag(drag, clientX, clientY, yaw, pitch) {
+  if (!drag) {
+    return { active: false, rotated: false, suppressTap: false, yaw, pitch };
+  }
+  if (!drag.active && Math.hypot(clientX - drag.startX, clientY - drag.startY) > 5) {
+    drag.active = true;
+    drag.activated = true;
+    drag.lastX = clientX;
+    drag.lastY = clientY;
+  }
+  if (!drag.active) {
+    return {
+      active: false,
+      rotated: Boolean(drag.rotated),
+      suppressTap: Boolean(drag.rotated || drag.activated),
+      yaw,
+      pitch,
+    };
+  }
+  const dx = clientX - drag.lastX;
+  const dy = clientY - drag.lastY;
+  drag.lastX = clientX;
+  drag.lastY = clientY;
+  let nextYaw = yaw;
+  let nextPitch = pitch;
+  if (dx !== 0 || dy !== 0) {
+    drag.rotated = true;
+    const sens = drag.pointerType === 'touch' ? 0.0055 : 0.0045;
+    const clamped = clampPossessLookOffsets(yaw + dx * sens, pitch + dy * sens);
+    nextYaw = clamped.yaw;
+    nextPitch = clamped.pitch;
+  }
+  return {
+    active: true,
+    rotated: Boolean(drag.rotated),
+    suppressTap: Boolean(drag.rotated || drag.activated),
+    yaw: nextYaw,
+    pitch: nextPitch,
+  };
+}
+
+/**
  * 松手无拖拽超过 2.0 秒后，将第一人称环顾偏角平滑指数回正至行进方向
  */
 export function stepPossessLookReturn(yaw, pitch, idleSec, dt) {

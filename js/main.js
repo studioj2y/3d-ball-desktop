@@ -53,6 +53,7 @@ import {
   createIdlePowerLimiter,
   syncTopBannerBodyClass,
   clampPossessLookOffsets,
+  advancePossessLookDrag,
   stepPossessLookReturn,
   clampPossessFov,
   pickNextPossessionVillager,
@@ -127,7 +128,6 @@ class DioramaApp {
     this._possessLookDrag = null;
     this._possessPinchDist = null;
     this._savedPossessNear = null;
-    this._savedPossessFov = null;
     this._possessBannerPhotoPrompt = null;
     this._possessBannerTextCache = '';
     this.activeScenes = new Map();
@@ -2326,6 +2326,8 @@ class DioramaApp {
         lastX: e.clientX,
         lastY: e.clientY,
         active: e.pointerType === 'touch' || e.button === 2,
+        activated: false,
+        rotated: false,
       };
     }
 
@@ -2415,26 +2417,21 @@ class DioramaApp {
     }
 
     if (this.possessedVillager && this._possessLookDrag && e.pointerId === this._possessLookDrag.pointerId) {
-      const d = this._possessLookDrag;
-      if (!d.active && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 5) {
-        d.active = true;
-        d.lastX = e.clientX;
-        d.lastY = e.clientY;
-      }
-      if (d.active) {
+      const lookRes = advancePossessLookDrag(
+        this._possessLookDrag,
+        e.clientX,
+        e.clientY,
+        this._possessLookYaw,
+        this._possessLookPitch
+      );
+      if (lookRes.active) {
         this._possessLookDragging = true;
-        const dx = e.clientX - d.lastX;
-        const dy = e.clientY - d.lastY;
-        d.lastX = e.clientX;
-        d.lastY = e.clientY;
-        const sens = d.pointerType === 'touch' ? 0.0055 : 0.0045;
-        const clamped = clampPossessLookOffsets(
-          this._possessLookYaw + dx * sens,
-          this._possessLookPitch + dy * sens
-        );
-        this._possessLookYaw = clamped.yaw;
-        this._possessLookPitch = clamped.pitch;
+        this._possessLookYaw = lookRes.yaw;
+        this._possessLookPitch = lookRes.pitch;
         this._possessLookIdleSec = 0;
+        if (lookRes.suppressTap && this._tapCandidate?.pointerId === e.pointerId) {
+          this._tapCandidate = null;
+        }
       }
     }
 
@@ -2489,7 +2486,8 @@ class DioramaApp {
     if (this._activePointers.size < 2) {
       this._possessPinchDist = null;
     }
-    if (this._possessLookDrag?.pointerId === e.pointerId) {
+    const lookDrag = this._possessLookDrag?.pointerId === e.pointerId ? this._possessLookDrag : null;
+    if (lookDrag) {
       this._possessLookDrag = null;
       this._possessLookDragging = false;
     }
@@ -2505,7 +2503,7 @@ class DioramaApp {
     if (!cand || cand.pointerId !== e.pointerId) return;
     this._tapCandidate = null;
 
-    if (wasMulti || cand.dragged || cand.holdTriggered) {
+    if (wasMulti || cand.dragged || cand.holdTriggered || lookDrag?.rotated || lookDrag?.activated) {
       return;
     }
 
@@ -2885,8 +2883,11 @@ class DioramaApp {
         this.waterSys?.addDropWorld(wx, wz, 0.036, 0.22);
       }
       this.audio.playBuildPop(soundKind);
-      this.refreshActiveScenes(false, true);
-      this.rebuildAffectedRegion(touched, animCells);
+      const sceneDiff = this.refreshActiveScenes(false, true, true);
+      const mergedCoords = sceneDiff?.dirtyCells?.length
+        ? [...touched, ...sceneDiff.dirtyCells]
+        : touched;
+      this.rebuildAffectedRegion(mergedCoords, animCells);
       this.trainSys.revalidateAllTrains(this.state);
       this._rebuildCrittersSafely();
       this.syncDiscoveryAndWishes(false);
@@ -3227,7 +3228,6 @@ class DioramaApp {
     }
     if (!wasAlreadyPossessing) {
       this._savedPossessNear = this.camera.near;
-      this._savedPossessFov = this.camera.fov;
     }
 
     const ok = this.trainSys.setPossessedVillager(villager, this.state, this.activeScenes || null);
@@ -3283,11 +3283,8 @@ class DioramaApp {
     this._possessBannerTextCache = '';
 
     this.camera.near = this._savedPossessNear ?? 0.1;
-    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
-    this.camera.fov = this._savedPossessFov ?? this.getOverviewBaseFov(aspect);
     this._savedPossessNear = null;
-    this._savedPossessFov = null;
-    this.camera.updateProjectionMatrix();
+    this.onWindowResize();
 
     document.body.classList.remove('possessing-mode');
     document.getElementById('possess-banner')?.classList.add('hidden');

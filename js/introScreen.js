@@ -1,7 +1,7 @@
 /**
  * 双画风互动开场画面（Title Screen）
  * - 展示浮空玻璃瓶海岛、复古海岸电车、吉卜力水彩 3D ↔ 16-bit 像素切片可拖拽光幕对比
- * - 展示 9 位旅人双画风明信片手账扇面、桌面陪伴小窗入口与「下次启动跳过」记忆开关
+ * - 展示多位旅人双画风明信片手账扇面、桌面陪伴小窗入口与「下次启动跳过」记忆开关
  */
 
 import { ENABLE_SPRITE_STACK, WISHES } from './constants.js';
@@ -153,7 +153,7 @@ function _introEnsureDom() {
           <div class="intro-feat-card">
             <span class="feat-ico">📮</span>
             <div>
-              <strong>九位旅人明信片</strong>
+              <strong>${WISHES.length} 位旅人明信片</strong>
               <span>实现心愿，收藏水彩手账与纪念邮戳</span>
             </div>
           </div>

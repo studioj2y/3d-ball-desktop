@@ -2522,25 +2522,28 @@ function _mbAttachFestivalRoadLanterns(group, y, isNS, gx, gz, hasTrack, assets)
   group.add(fest);
 }
 
-function _mbAttachApproachLanterns(group, y, isNS, gx, gz, assets) {
+function _mbAttachApproachLanterns(group, y, isNS, gx, gz, assets, offsetForFestivalPole = false) {
   const appGroup = new THREE.Group();
   if (isNS) appGroup.rotation.y = Math.PI / 2;
 
-  for (const lz of [-0.35, 0.35]) {
+  const coords = offsetForFestivalPole
+    ? [[-0.24, 0.35], [0.24, -0.35]]
+    : [[0, -0.35], [0, 0.35]];
+  for (const [lx, lz] of coords) {
     const base = new THREE.Mesh(new THREE.BoxGeometry(0.084, 0.036, 0.084), assets.mat('stone'));
-    base.position.set(0, y + 0.018, lz);
+    base.position.set(lx, y + 0.018, lz);
     appGroup.add(base);
 
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.024, 0.105, 6), assets.mat('stoneDark'));
-    post.position.set(0, y + 0.088, lz);
+    post.position.set(lx, y + 0.088, lz);
     appGroup.add(post);
 
     const firebox = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.070, 0.062), assets.mat('lampWarm'));
-    firebox.position.set(0, y + 0.174, lz);
+    firebox.position.set(lx, y + 0.174, lz);
     appGroup.add(firebox);
 
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.074, 0.045, 4), assets.mat('stoneDark'));
-    cap.position.set(0, y + 0.232, lz);
+    cap.position.set(lx, y + 0.232, lz);
     cap.rotation.y = Math.PI / 4;
     appGroup.add(cap);
   }
@@ -2603,9 +2606,6 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
       }
     }
     group.add(bridge);
-    if (sceneContext?.sakuraApproachRoads?.has(cellKey)) {
-      _mbAttachApproachLanterns(group, deckY + 0.05, ns, gx, gz, assets);
-    }
     return;
   }
 
@@ -2652,11 +2652,13 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
   const wConn = Boolean(state.getTile(gx - 1, gz)?.road);
   const isNS = (nConn || sConn) && !(eConn || wConn);
 
-  if (sceneContext?.festivalRoads?.has(cellKey)) {
+  const hasFestival = Boolean(sceneContext?.festivalRoads?.has(cellKey));
+  if (hasFestival) {
     _mbAttachFestivalRoadLanterns(group, y, isNS, gx, gz, tile.trackMask > 0, assets);
   }
   if (sceneContext?.sakuraApproachRoads?.has(cellKey)) {
-    _mbAttachApproachLanterns(group, y, isNS, gx, gz, assets);
+    const offsetForFestivalPole = hasFestival && (gx + gz) % 2 === 0;
+    _mbAttachApproachLanterns(group, y, isNS, gx, gz, assets, offsetForFestivalPole);
   }
 }
 

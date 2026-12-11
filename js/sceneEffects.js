@@ -1,4 +1,4 @@
-import * as THREE from '../vendor/three.module.min.js';
+import * as THREE from 'three';
 import { LEVEL_H, WATER_Y } from './constants.js';
 import { gridToWorld, isInsideBottle, BOTTLE_RADIUS } from './railGraph.js';
 import { sampleRoadSurfaceY } from './sceneRules.js';
@@ -654,6 +654,7 @@ export class SceneEffectsSystem {
     this._glowTex?.dispose?.();
     this.petalGeo?.dispose?.();
     this.petalMat?.dispose?.();
+    this.petalInst?.dispose?.();
     if (this.group?.parent) {
       this.group.parent.remove(this.group);
     }

@@ -10,6 +10,7 @@ JS_ORDER_SS = [
     "js/desktopBridge.js",
     "js/worldState.js",
     "js/railGraph.js",
+    "js/sceneRules.js",
     "js/motionAndQuality.js",
     "js/uxHelpers.js",
     "js/shareCodec.js",

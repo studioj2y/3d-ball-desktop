@@ -7,12 +7,6 @@ import { WorldState } from '../js/worldState.js';
 import { gridToWorld } from '../js/railGraph.js';
 import { evaluateScenes, buildSceneContext } from '../js/sceneRules.js';
 import { AudioEngine } from '../js/audioEngine.js';
-import {
-  computeFireworkInterval,
-  findNearestSeaWorldPos,
-  canLaunchManualFirework,
-  SceneEffectsSystem,
-} from '../js/sceneEffects.js';
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -26,6 +20,12 @@ registerHooks({
   },
 });
 
+const {
+  computeFireworkInterval,
+  findNearestSeaWorldPos,
+  canLaunchManualFirework,
+  SceneEffectsSystem,
+} = await import('../js/sceneEffects.js');
 const { buildTileGroup, buildStaticWorldBatch, disposeStaticWorldBatch } = await import('../js/meshBuilder.js');
 const { TrainAndLifeSystem, _TS_VILLAGER_THEMES } = await import('../js/trainSystem.js');
 
@@ -283,8 +283,16 @@ test('SceneEffectsSystem obeys render invariants, pools particles/petals, and dr
   assert.ok(audioCalls.length >= 1, 'expected automatic festival firework in night mode');
   assert.ok(sys.petalInst.count > 0, 'expected continuous sakura petal stream along stairEdges');
 
+  let petalInstDisposed = 0;
+  const origPetalDispose = sys.petalInst.dispose.bind(sys.petalInst);
+  sys.petalInst.dispose = () => {
+    petalInstDisposed++;
+    origPetalDispose();
+  };
+
   sys.dispose();
   assert.equal(scene.children.includes(sys.group), false);
+  assert.equal(petalInstDisposed, 1, 'SceneEffectsSystem.dispose should dispose petalInst');
 });
 
 test('AudioEngine.playFirework emits muted low sine thump followed ~220ms later by bandpass noise crackle', () => {
@@ -402,6 +410,98 @@ test('meshBuilder threads opts.sceneContext through normal and popHinge buildTil
   const batch = buildStaticWorldBatch([festRoadGrp, approachGrp]);
   assert.ok(batch.children.length > 0);
   disposeStaticWorldBatch(batch);
+});
+
+test('meshBuilder omits stone lanterns on Taiko bridges and offsets approach lanterns away from festival poles on overlapping roads', () => {
+  const assets = makeTestAssets();
+
+  // 1. Level-0 Taiko bridge in sakuraApproachRoads must NOT attach floating sakura_approach stone lanterns
+  const stBridge = makeBlankWorld();
+  stBridge.getTile(8, 7).level = 1;
+  stBridge.getTile(8, 7).road = true;
+  stBridge.getTile(8, 8).level = 0;
+  stBridge.getTile(8, 8).road = true;
+  stBridge.getTile(8, 9).level = 1;
+  stBridge.getTile(8, 9).road = true;
+
+  const bridgeSceneCtx = {
+    festivalStalls: new Set(),
+    festivalRoads: new Set(),
+    sakuraApproachRoads: new Set(['8,7', '8,8', '8,9']),
+    sakuraApproachTrees: new Set(),
+  };
+  const dynBridge = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+  const bridgeGrp = buildTileGroup(stBridge, 8, 8, assets, dynBridge, { sceneContext: bridgeSceneCtx });
+  const bridgeApproachMeshes = [];
+  bridgeGrp.traverse(o => {
+    if (o.isMesh && o.userData?.interactType === 'sakura_approach') bridgeApproachMeshes.push(o);
+  });
+  assert.equal(bridgeApproachMeshes.length, 0, 'level-0 Taiko bridge must not attach floating sakura_approach lanterns');
+
+  // 2. Overlapping festival + sakura_approach land road on even parity (gx + gz) % 2 === 0 (both E-W and N-S)
+  for (const isNsCase of [false, true]) {
+    const stOverlap = makeBlankWorld();
+    const cx = 6;
+    const cz = 6; // 6 + 6 = 12 (even parity -> festival road builds poles at (0, ..., ±0.35))
+    stOverlap.getTile(cx, cz).level = 1;
+    stOverlap.getTile(cx, cz).road = true;
+    if (isNsCase) {
+      stOverlap.getTile(cx, cz - 1).level = 1;
+      stOverlap.getTile(cx, cz - 1).road = true;
+      stOverlap.getTile(cx, cz + 1).level = 1;
+      stOverlap.getTile(cx, cz + 1).road = true;
+    } else {
+      stOverlap.getTile(cx - 1, cz).level = 1;
+      stOverlap.getTile(cx - 1, cz).road = true;
+      stOverlap.getTile(cx + 1, cz).level = 1;
+      stOverlap.getTile(cx + 1, cz).road = true;
+    }
+    const overlapCtx = {
+      festivalStalls: new Set(),
+      festivalRoads: new Set([`${cx},${cz}`]),
+      sakuraApproachRoads: new Set([`${cx},${cz}`]),
+      sakuraApproachTrees: new Set(),
+    };
+    const dynOverlap = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+    const overlapGrp = buildTileGroup(stOverlap, cx, cz, assets, dynOverlap, { sceneContext: overlapCtx });
+    overlapGrp.updateMatrixWorld(true);
+
+    const woodDarkMat = assets.mat('woodDark');
+    const tileY = LEVEL_H + 0.015;
+    const poleVerts = [];
+    const approachVerts = [];
+    const tmp = new THREE.Vector3();
+    const invGroup = new THREE.Matrix4().copy(overlapGrp.matrixWorld).invert();
+    const toLocal = new THREE.Matrix4();
+    overlapGrp.traverse(o => {
+      if (!o.isMesh || !o.geometry?.attributes?.position) return;
+      toLocal.multiplyMatrices(invGroup, o.matrixWorld);
+      const pos = o.geometry.attributes.position;
+      if (o.material === woodDarkMat) {
+        for (let i = 0; i < pos.count; i++) {
+          tmp.fromBufferAttribute(pos, i).applyMatrix4(toLocal);
+          if (tmp.y < tileY + 0.30) {
+            poleVerts.push({ x: tmp.x, z: tmp.z });
+          }
+        }
+      }
+      if (o.userData?.interactType === 'sakura_approach') {
+        for (let i = 0; i < pos.count; i++) {
+          tmp.fromBufferAttribute(pos, i).applyMatrix4(toLocal);
+          approachVerts.push({ x: tmp.x, z: tmp.z });
+        }
+      }
+    });
+
+    assert.ok(poleVerts.length >= 12, 'expected festival pole vertices on even-parity overlapping road');
+    assert.ok(approachVerts.length >= 16, 'expected sakura_approach stone lantern vertices');
+    for (const p of poleVerts) {
+      for (const a of approachVerts) {
+        const dist = Math.hypot(p.x - a.x, p.z - a.z);
+        assert.ok(dist >= 0.12, `approach lantern vertex (${a.x.toFixed(3)},${a.z.toFixed(3)}) overlaps festival pole vertex (${p.x.toFixed(3)},${p.z.toFixed(3)}), dist=${dist.toFixed(3)}`);
+      }
+    }
+  }
 });
 
 test('trainSystem adds 3 yukata themes, exposes raycastable villagerArchInsts, and summons nearest villager to stall', () => {

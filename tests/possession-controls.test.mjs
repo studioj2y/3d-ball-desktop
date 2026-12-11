@@ -6,6 +6,7 @@ import {
   clampPossessFov,
   pickNextPossessionVillager,
   computeMiniatureDofParams,
+  advancePossessLookDrag,
 } from '../js/uxHelpers.js';
 
 test('clampPossessLookOffsets clamps yaw to [-2.0, 2.0] and pitch to [-0.44, 0.78]', () => {
@@ -79,4 +80,55 @@ test('computeMiniatureDofParams treats isMacro flag identically to macro close-u
   const macro = computeMiniatureDofParams(4.0, { isMacro: true, tier: 3 });
   const follow = computeMiniatureDofParams(4.0, { followCam: true, tier: 3 });
   assert.deepEqual(macro, follow);
+});
+
+test('advancePossessLookDrag suppresses tap when touch <=12px or mouse 5-6px look-drag engages/rotates', () => {
+  // Touch drag <= 12px (e.g. 8px): rotates camera and marks rotated=true so tap does not fire
+  const touchDrag = {
+    pointerType: 'touch',
+    button: 0,
+    startX: 100,
+    startY: 100,
+    lastX: 100,
+    lastY: 100,
+    active: true,
+    activated: false,
+    rotated: false,
+  };
+  // Zero-delta pointermove must not mark rotated
+  const touchNoMove = advancePossessLookDrag(touchDrag, 100, 100, 0, 0);
+  assert.equal(touchNoMove.rotated, false);
+  assert.equal(touchDrag.rotated, false);
+
+  const touchStep = advancePossessLookDrag(touchDrag, 108, 102, 0, 0);
+  assert.equal(touchStep.rotated, true);
+  assert.equal(touchDrag.rotated, true);
+  assert.ok(touchStep.yaw > 0 && touchStep.pitch > 0);
+
+  // Mouse drag in 5-6px window: <=5px stays inactive, >5px engages & rotates without allowing tap
+  const mouseDrag = {
+    pointerType: 'mouse',
+    button: 0,
+    startX: 200,
+    startY: 200,
+    lastX: 200,
+    lastY: 200,
+    active: false,
+    activated: false,
+    rotated: false,
+  };
+  const sub5 = advancePossessLookDrag(mouseDrag, 204, 200, 0, 0);
+  assert.equal(sub5.active, false);
+  assert.equal(sub5.rotated, false);
+  assert.equal(sub5.suppressTap, false);
+
+  const at55 = advancePossessLookDrag(mouseDrag, 205.5, 200, sub5.yaw, sub5.pitch);
+  assert.equal(at55.active, true);
+  assert.equal(at55.suppressTap, true);
+  assert.equal(mouseDrag.activated, true);
+
+  const at58 = advancePossessLookDrag(mouseDrag, 205.8, 200, at55.yaw, at55.pitch);
+  assert.equal(at58.rotated, true);
+  assert.equal(at58.suppressTap, true);
+  assert.ok(at58.yaw > 0);
 });
