@@ -10,6 +10,7 @@ import { getTravelerAvatarUrl } from './travelerArt.js';
 import {
   TRAVELER_VISUALS,
   TRAVELER_BUBBLE_ICONS,
+  CLUE_TRAVELER_VISUAL,
   TravelerStateMachine,
 } from './travelerLogic.js';
 
@@ -257,6 +258,30 @@ function _tsAttachHumanProp(cfg, bodyPivot, headGroup, rightHandPivot, materials
       rightHandPivot.add(bouquet);
       break;
     }
+    case 'fan': {
+      const bambooMat = _tsMakeMat(materials, '#c69d63', 0.78, 0.02);
+      const paperMat = _tsMakeMat(materials, '#fbf4e6', 0.82, 0.02);
+      const redMat = _tsMakeMat(materials, '#e35d49', 0.72, 0.03);
+      const fan = new THREE.Group();
+      const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.0024, 0.0028, 0.046, 6), bambooMat);
+      handle.position.set(0, 0.012, 0);
+      fan.add(handle);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.0042, 14), paperMat);
+      disc.rotation.x = Math.PI / 2;
+      disc.position.set(0, 0.044, 0);
+      fan.add(disc);
+      const crest = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 0.0052, 12), redMat);
+      crest.rotation.x = Math.PI / 2;
+      crest.position.set(0, 0.048, 0);
+      fan.add(crest);
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.0032, 0.022, 0.0056), bambooMat);
+      rib.position.set(0, 0.032, 0);
+      fan.add(rib);
+      fan.position.set(0.010, -0.046, 0.030);
+      fan.rotation.set(0.55, -0.25, -0.10);
+      rightHandPivot.add(fan);
+      break;
+    }
     default:
       break;
   }
@@ -477,8 +502,8 @@ function _tsBuildCatMesh(wishId, cfg, hitGeo, hitMat, shadowGeo, shadowMat) {
   };
 }
 
-function _tsBuildTravelerMesh(wishId, hitGeo, hitMat, shadowGeo, shadowMat) {
-  const cfg = TRAVELER_VISUALS[wishId] || TRAVELER_VISUALS.wish_loop_bridge;
+function _tsBuildTravelerMesh(wishId, hitGeo, hitMat, shadowGeo, shadowMat, visualOverride = null) {
+  const cfg = visualOverride || TRAVELER_VISUALS[wishId] || TRAVELER_VISUALS.wish_loop_bridge;
   if (cfg.isCat) {
     return _tsBuildCatMesh(wishId, cfg, hitGeo, hitMat, shadowGeo, shadowMat);
   }
@@ -574,16 +599,19 @@ export class TravelerSystem {
   }
 
   _ensureDomElements(entry, vis) {
-    const wishMeta = WISHES.find(w => w.id === entry.wishId);
-    const travelerName = wishMeta?.traveler || '旅人';
-    const avatarUrl = getTravelerAvatarUrl(entry.wishId, '3d');
+    const isClue = entry.kind === 'clue';
+    const wishMeta = isClue ? null : WISHES.find(w => w.id === entry.wishId);
+    const travelerName = isClue ? '过路旅人' : (wishMeta?.traveler || '旅人');
+    const avatarUrl = isClue ? '' : getTravelerAvatarUrl(entry.wishId, '3d');
 
     if (this.bubblesEl && !vis.bubbleEl && typeof document !== 'undefined') {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'traveler-bubble hidden';
       btn.dataset.wishId = entry.wishId;
-      btn.title = `${travelerName} · 点击查看心愿`;
+      btn.title = isClue
+        ? `${travelerName} · ${entry.title || '听听小镇传闻'}`
+        : `${travelerName} · 点击查看心愿`;
       btn.addEventListener('pointerdown', e => e.stopPropagation());
       btn.addEventListener('click', e => {
         e.stopPropagation();
@@ -591,6 +619,7 @@ export class TravelerSystem {
       });
       this.bubblesEl.appendChild(btn);
       vis.bubbleEl = btn;
+      vis.isClue = isClue;
       vis.avatarUrl = avatarUrl;
       vis.travelerName = travelerName;
     }
@@ -598,10 +627,12 @@ export class TravelerSystem {
     if (this.arrowsEl && !vis.arrowEl && typeof document !== 'undefined') {
       const arr = document.createElement('button');
       arr.type = 'button';
-      arr.className = 'traveler-arrow hidden';
+      arr.className = isClue ? 'traveler-arrow clue hidden' : 'traveler-arrow hidden';
       arr.dataset.wishId = entry.wishId;
       arr.title = `定位 ${travelerName}`;
-      arr.innerHTML = `<img class="ta-avatar" src="${avatarUrl}" alt="${travelerName}" /><span class="ta-dir">→</span>`;
+      arr.innerHTML = isClue
+        ? '<span class="ta-clue-badge" aria-hidden="true">🔮</span><span class="ta-dir">→</span>'
+        : `<img class="ta-avatar" src="${avatarUrl}" alt="${travelerName}" /><span class="ta-dir">→</span>`;
       arr.addEventListener('pointerdown', e => e.stopPropagation());
       arr.addEventListener('click', e => {
         e.stopPropagation();
@@ -615,13 +646,20 @@ export class TravelerSystem {
 
   _updateBubbleContent(entry, vis) {
     if (!vis?.bubbleEl) return;
+    const isClue = entry.kind === 'clue';
     const dotsSig = (entry.checklist || []).map(c => (c.ok ? '1' : '0')).join('');
-    const renderKey = `${entry.phase}|${dotsSig}`;
+    const renderKey = `${entry.kind || 'wish'}|${entry.phase}|${dotsSig}`;
     if (vis.bubbleRenderKey === renderKey) return;
     vis.bubbleRenderKey = renderKey;
 
     const btn = vis.bubbleEl;
-    btn.classList.remove('waiting', 'heard', 'ready');
+    btn.classList.remove('waiting', 'heard', 'ready', 'clue');
+    if (isClue) {
+      btn.classList.add('clue', 'waiting');
+      btn.innerHTML = '<span class="tb-clue-badge" aria-hidden="true">🔮</span><span class="tb-text">💬</span>';
+      return;
+    }
+
     const avatarHtml = `<img class="tb-avatar" src="${vis.avatarUrl || ''}" alt="${vis.travelerName || '旅人'}" />`;
 
     if (entry.phase === 'ready') {
@@ -652,12 +690,14 @@ export class TravelerSystem {
     for (const entry of this.logic.entries) {
       let vis = this.visuals.get(entry.wishId);
       if (!vis) {
+        const visualCfg = entry.visual || (entry.kind === 'clue' ? CLUE_TRAVELER_VISUAL : null);
         vis = _tsBuildTravelerMesh(
           entry.wishId,
           this.hitGeo,
           this.hitMat,
           this.shadowGeo,
-          this.shadowMat
+          this.shadowMat,
+          visualCfg
         );
         vis.lastAlpha = 1;
         vis.bubbleEl = null;
@@ -713,6 +753,25 @@ export class TravelerSystem {
   startLeaving(wishId, state) {
     const ok = this.logic.startLeaving(wishId, state);
     this._syncVisuals();
+    return ok;
+  }
+
+  updateClueTravelers(state, dt, opts = {}) {
+    const prevLen = this.logic.entries.length;
+    const prevClue = this.logic.getActiveClueEntry();
+    const spawned = this.logic.syncClueTravelers(state, dt, opts);
+    const nextClue = this.logic.getActiveClueEntry();
+    if (spawned || prevLen !== this.logic.entries.length || prevClue !== nextClue) {
+      this._syncVisuals();
+    }
+    return spawned;
+  }
+
+  dismissClueTraveler(sceneId, state) {
+    const ok = this.logic.dismissClueTraveler(sceneId, state);
+    if (ok) {
+      this._syncVisuals();
+    }
     return ok;
   }
 

@@ -967,10 +967,19 @@ body.has-top-banner .toast-container {
 
 .modal-tabs {
   display: flex;
-  gap: 8px;
+  gap: 6px;
+  overflow-x: auto;
+  min-width: 0;
+  scrollbar-width: none;
+}
+
+.modal-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .tab-btn {
+  flex: none;
+  white-space: nowrap;
   padding: 6px 12px;
   border: none;
   border-radius: 999px;
@@ -3353,4 +3362,227 @@ body.onboarding #tool-list .tool-btn[data-tool="track"] {
     width: 52px;
     height: 52px;
   }
+}
+
+/* === 线索库（三阶段卡片、锁定态）与线索旅人 === */
+#tab-clues.grid-cards {
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 13px;
+}
+
+.clue-locked-panel {
+  margin: 10px auto;
+  padding: 32px 20px;
+  border-radius: 16px;
+  border: 1.5px dashed rgba(143, 114, 84, 0.42);
+  background: rgba(255, 252, 245, 0.72);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.clue-locked-icon {
+  font-size: 30px;
+  line-height: 1;
+}
+
+.clue-locked-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.clue-locked-desc {
+  font-size: 12.5px;
+  color: var(--ink-soft);
+}
+
+.clue-card {
+  border-radius: 14px;
+  padding: 13px 14px;
+  border: 1.5px solid var(--washi-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.clue-card.vague {
+  background: linear-gradient(155deg, rgba(58, 50, 44, 0.88), rgba(38, 33, 30, 0.92));
+  border-color: rgba(130, 112, 96, 0.48);
+  color: #efe5d8;
+}
+
+.clue-card.vague .clue-card-desc {
+  color: #cfc2b0;
+}
+
+.clue-card.heard {
+  background: linear-gradient(155deg, rgba(247, 224, 198, 0.86), rgba(235, 202, 178, 0.80));
+  border-color: rgba(208, 134, 88, 0.56);
+  color: var(--ink);
+}
+
+.clue-card.heard .clue-card-desc {
+  color: #5b4536;
+}
+
+.clue-card.realized {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: linear-gradient(155deg, rgba(255, 253, 246, 0.96), rgba(248, 239, 222, 0.94));
+  border-color: rgba(201, 143, 58, 0.58);
+  box-shadow: 0 4px 14px rgba(102, 74, 42, 0.11);
+  cursor: pointer;
+}
+
+.clue-card.realized:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 8px 20px rgba(102, 74, 42, 0.18);
+}
+
+.clue-card-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clue-card-icon {
+  font-size: 20px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.clue-card-title {
+  font-size: 13.5px;
+  font-weight: 800;
+  min-width: 0;
+  flex: 1;
+}
+
+.clue-stage-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.clue-stage-badge.vague {
+  background: rgba(255, 255, 255, 0.14);
+  color: #d6c8b5;
+}
+
+.clue-stage-badge.heard {
+  background: rgba(212, 112, 68, 0.18);
+  color: #9c4322;
+}
+
+.clue-stage-badge.realized {
+  background: rgba(90, 163, 82, 0.16);
+  color: #366c30;
+}
+
+.clue-card-desc {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink-soft);
+}
+
+.clue-card-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  object-fit: cover;
+  border-radius: 9px;
+  display: block;
+  border: 1px solid rgba(154, 120, 82, 0.24);
+}
+
+.clue-card-action {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.tc-scene-badge {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+  background: linear-gradient(155deg, rgba(255, 246, 224, 0.96), rgba(242, 224, 194, 0.92));
+  border: 2px solid rgba(201, 143, 58, 0.42);
+  display: grid;
+  place-items: center;
+  font-size: 30px;
+  flex-shrink: 0;
+}
+
+.traveler-clue-portrait {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(155deg, #564f70 0%, #7d6d8e 56%, #d6b68d 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: #fff8ed;
+}
+
+.tcp-glyph {
+  font-size: 56px;
+  line-height: 1;
+  filter: drop-shadow(0 4px 10px rgba(24, 16, 36, 0.35));
+}
+
+.tcp-tag {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(255, 250, 238, 0.18);
+  border: 1px solid rgba(255, 244, 220, 0.36);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.traveler-pill-btn.clue {
+  background: linear-gradient(150deg, #f3edf8, #e6ddf2);
+  border-color: rgba(124, 102, 152, 0.55);
+  display: grid;
+  place-items: center;
+}
+
+.traveler-pill-clue-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.traveler-pill-badge.clue {
+  background: #6d658a;
+}
+
+.traveler-bubble.clue {
+  border-color: rgba(109, 101, 138, 0.56);
+  background: rgba(248, 244, 253, 0.96);
+}
+
+.tb-clue-badge {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.traveler-arrow.clue {
+  border-color: rgba(109, 101, 138, 0.6);
+  background: rgba(248, 244, 253, 0.96);
+  padding-left: 9px;
+}
+
+.ta-clue-badge {
+  font-size: 16px;
+  line-height: 1;
 }

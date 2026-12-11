@@ -4,7 +4,9 @@ import {
   getTravelerAvatarUrl,
   getTravelerPostcardUrl,
   renderTravelerPostcardAsync,
+  getScenePostcardUrl,
 } from './travelerArt.js';
+import { getClueStage } from './sceneRules.js';
 import { downloadDataUrl } from './postcard.js';
 
 export const TIME_CYCLE_SEQ = ['day', 'sunset', 'night'];
@@ -270,8 +272,11 @@ export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
 
   const imgEl = document.getElementById('tc-card-img');
   const avEl = document.getElementById('tc-avatar-img');
+  const sceneBadgeEl = document.getElementById('tc-scene-badge');
   const titleEl = document.getElementById('tc-title');
   const quoteEl = document.getElementById('tc-quote');
+  if (avEl) avEl.classList.remove('hidden');
+  if (sceneBadgeEl) sceneBadgeEl.classList.add('hidden');
   const btn3d = document.getElementById('tc-btn-3d');
   const btnSs = document.getElementById('tc-btn-ss');
   const btnDl = document.getElementById('tc-btn-download');
@@ -304,6 +309,7 @@ export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
   if (btn3d) btn3d.onclick = () => { activeStyle = '3d'; refreshView(); };
   if (btnSs) btnSs.onclick = () => { activeStyle = 'ss'; refreshView(); };
   if (btnDl) {
+    btnDl.textContent = '💾 下载 PNG';
     btnDl.onclick = async () => {
       const url = await renderTravelerPostcardAsync(wishId, activeStyle);
       downloadDataUrl(url, `shiooto-${wishId}-${activeStyle}.png`);
@@ -324,6 +330,107 @@ export function showTravelerCardModal(wishId, initialStyle = '3d', opts = {}) {
 
   refreshView();
   modal.classList.remove('hidden');
+}
+
+export function showScenePostcardModal(rule) {
+  const modal = document.getElementById('modal-traveler-card');
+  if (!modal || !rule) return;
+  _uiOnTravelerCardClose = null;
+  modal.querySelector('.tc-style-bar')?.classList.add('hidden');
+
+  const imgEl = document.getElementById('tc-card-img');
+  const avEl = document.getElementById('tc-avatar-img');
+  const sceneBadgeEl = document.getElementById('tc-scene-badge');
+  const titleEl = document.getElementById('tc-title');
+  const quoteEl = document.getElementById('tc-quote');
+  const btnDl = document.getElementById('tc-btn-download');
+  const btnSnap = document.getElementById('tc-btn-snapshot');
+
+  const url = getScenePostcardUrl(rule.postcardId || rule.id);
+  if (avEl) {
+    avEl.classList.add('hidden');
+    avEl.removeAttribute('src');
+  }
+  if (sceneBadgeEl) {
+    sceneBadgeEl.textContent = rule.icon || '🔮';
+    sceneBadgeEl.classList.remove('hidden');
+  }
+  if (titleEl) titleEl.textContent = rule.title || '场景明信片';
+  if (quoteEl) quoteEl.textContent = rule.desc || '';
+  if (imgEl) {
+    imgEl.src = url;
+    imgEl.alt = rule.title || '场景明信片';
+    imgEl.classList.remove('pixel-art');
+  }
+  if (btnSnap) {
+    btnSnap.classList.add('hidden');
+    btnSnap.onclick = null;
+  }
+  if (btnDl) {
+    btnDl.textContent = url.startsWith('data:image/webp') ? '💾 下载图片' : '💾 下载 PNG';
+    btnDl.onclick = () => {
+      if (!url) return;
+      const ext = url.startsWith('data:image/webp') ? 'webp' : 'png';
+      downloadDataUrl(url, `shiooto-scene-${rule.id}.${ext}`);
+    };
+  }
+  modal.classList.remove('hidden');
+}
+
+export function renderClueLibrary(wrap, opts = {}) {
+  if (!wrap) return;
+  const { state, rules = [], onOpenScenePostcard } = opts;
+  const unlocked = Boolean(state?.scenesUnlocked || state?.prefs?.freeBuild || state?.finaleShown);
+  wrap.innerHTML = '';
+
+  if (!unlocked) {
+    wrap.classList.remove('grid-cards');
+    wrap.innerHTML = `
+      <div class="clue-locked-panel">
+        <div class="clue-locked-icon">🔒</div>
+        <div class="clue-locked-title">「线索库」暂未开启</div>
+        <div class="clue-locked-desc">完成第三章特别心愿后解锁「线索库」</div>
+      </div>
+    `;
+    return;
+  }
+
+  wrap.classList.add('grid-cards');
+  for (const rule of rules) {
+    if (!rule) continue;
+    const stage = getClueStage(state, rule.id);
+    const isRealized = stage === 'realized';
+    const isHeard = stage === 'heard';
+
+    const card = document.createElement(isRealized ? 'button' : 'article');
+    if (isRealized) card.type = 'button';
+    card.className = `clue-card ${stage}`;
+
+    const stageLabel = isRealized ? '已实现' : (isHeard ? '已听闻线索' : '传闻');
+    const iconText = (isRealized || isHeard) ? (rule.icon || '🔮') : '🌫️';
+    const titleText = isRealized
+      ? rule.title
+      : (isHeard ? `将明的光景 · ${rule.title}` : '？？？');
+    const bodyText = isRealized
+      ? rule.desc
+      : (isHeard ? rule.clearHint : rule.vagueHint);
+    const thumbUrl = isRealized ? getScenePostcardUrl(rule.postcardId || rule.id) : '';
+
+    card.innerHTML = `
+      <div class="clue-card-top">
+        <span class="clue-card-icon">${iconText}</span>
+        <strong class="clue-card-title">${titleText}</strong>
+        <span class="clue-stage-badge ${stage}">${stageLabel}</span>
+      </div>
+      <div class="clue-card-desc">${bodyText || ''}</div>
+      ${thumbUrl ? `<img class="clue-card-thumb" src="${thumbUrl}" alt="${rule.title}" />` : ''}
+      ${isRealized ? '<div class="clue-card-action">🖼️ 点击查看大图与下载场景明信片</div>' : ''}
+    `;
+    if (isRealized) {
+      card.addEventListener('click', () => onOpenScenePostcard?.(rule));
+    }
+    wrap.appendChild(card);
+  }
 }
 
 export function syncCycleControlsUi(prefs) {

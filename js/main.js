@@ -82,6 +82,8 @@ import {
   refreshIntroSummary,
   isIntroScreenOpen,
 } from './introScreen.js';
+import { evaluateScenes, diffActiveScenes, buildSceneContext, SCENE_RULES } from './sceneRules.js';
+import { SceneEffectsSystem, findNearestSeaWorldPos } from './sceneEffects.js';
 import {
   TIME_LABELS,
   WEATHER_LABELS,
@@ -89,7 +91,9 @@ import {
   renderTravelerAvatar,
   renderWishListContent,
   renderPostcardsCollection,
+  renderClueLibrary,
   showTravelerCardModal,
+  showScenePostcardModal,
   notifyTravelerCardClosed,
   syncCycleControlsUi,
   updateSpacePillUi,
@@ -126,8 +130,9 @@ class DioramaApp {
     this._savedPossessFov = null;
     this._possessBannerPhotoPrompt = null;
     this._possessBannerTextCache = '';
-    this.sceneContext = null;
-    this.activeScenes = null;
+    this.activeScenes = new Map();
+    this.sceneContext = buildSceneContext(this.activeScenes);
+    this.activeClueSceneId = null;
     this.growJob = null;
     this.growStepTimer = 0;
     this.staticBatchGroup = null;
@@ -283,6 +288,7 @@ class DioramaApp {
       arrowsEl: document.getElementById('traveler-arrows'),
       onSelectTraveler: id => this.focusAndOpenTraveler(id),
     });
+    this.sceneEffects = new SceneEffectsSystem(this.scene);
 
     // 推荐建造格发光引导环（最多 10 个共享几何体，不加入 raycastGrid）
     this.guideHintsGroup = new THREE.Group();
@@ -543,6 +549,7 @@ class DioramaApp {
       this.dropTool();
     }
 
+    this.refreshActiveScenes(true, true, true);
     this.rebuildAllTiles();
     this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
     this.trainSys.revalidateAllTrains(this.state);
@@ -798,7 +805,10 @@ class DioramaApp {
     const tile = this.state.getTile(gx, gz);
     const useHinge = Boolean(withPopAnim && tile && (tile.building || tile.nature));
     const localDyn = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
-    const grp = buildTileGroup(this.state, gx, gz, this.assets, localDyn, { popHinge: useHinge });
+    const grp = buildTileGroup(this.state, gx, gz, this.assets, localDyn, {
+      popHinge: useHinge,
+      sceneContext: this.sceneContext,
+    });
     grp.userData.dyn = localDyn;
     this.tileGroups[idx] = grp;
     this.worldRoot.add(grp);
@@ -811,7 +821,72 @@ class DioramaApp {
         grp.scale.set(0.2, 0.2, 0.2);
         this.animatingTiles.set(idx, { age: 0, mode: 'scale' });
       }
+    } else {
+      this.animatingTiles.delete(idx);
     }
+  }
+
+  /**
+   * 评估场景涌现规则、局部刷新受影响格子与生灵，并在首次实现/开关时反馈提示
+   */
+  refreshActiveScenes(silent = false, skipCritters = false, skipTiles = false) {
+    const nextMap = evaluateScenes(this.state);
+    const diff = diffActiveScenes(this.activeScenes, nextMap);
+    this.activeScenes = nextMap;
+    this.sceneContext = buildSceneContext(nextMap);
+
+    let discoveredAny = false;
+    for (const id of diff.started) {
+      const isNew = !this.state.discoveredScenes.has(id);
+      if (isNew) {
+        this.state.discoveredScenes.add(id);
+        discoveredAny = true;
+      }
+      if (!silent) {
+        if (id === 'summer_festival') {
+          this.showToast('🏮', '夏日祭开始了');
+        } else if (id === 'sakura_approach') {
+          this.showToast('🌸', '落樱参道悄然盛开');
+        } else {
+          const rule = SCENE_RULES.find(r => r.id === id);
+          if (rule) this.showToast(rule.icon, `${rule.title}开始了`);
+        }
+        if (isNew) {
+          this.audio.playDiscoveryChime();
+        }
+      }
+    }
+
+    for (const id of diff.ended) {
+      if (!silent) {
+        if (id === 'summer_festival') {
+          this.showToast('🏮', '祭典散场了');
+        } else if (id === 'sakura_approach') {
+          this.showToast('🌸', '樱花参道归于宁静');
+        } else {
+          const rule = SCENE_RULES.find(r => r.id === id);
+          if (rule) this.showToast(rule.icon, `${rule.title}散场了`);
+        }
+      }
+    }
+
+    if (!skipTiles && diff.dirtyCells.length > 0) {
+      this.rebuildAffectedRegion(diff.dirtyCells);
+      if (!skipCritters) {
+        this._rebuildCrittersSafely();
+      }
+    }
+    if (discoveredAny && !silent) {
+      this.scheduleAutoSave();
+    }
+    return diff;
+  }
+
+  dispose() {
+    this._stopped = true;
+    this.sceneEffects?.dispose?.();
+    this.travelerSys?.dispose?.();
+    this.audio?.dispose?.();
   }
 
   initUI() {
@@ -1434,6 +1509,7 @@ class DioramaApp {
       if (!this.state.prefs.freeBuild && this.currentTool !== 'interact' && !isToolUnlocked(this.currentTool, this.state)) {
         this.dropTool();
       }
+      this.refreshActiveScenes(false);
       this.scheduleAutoSave();
       this.showToast('🧩', this.state.prefs.freeBuild ? '自由建造已开启：工具全解锁' : '已恢复心愿解锁节奏');
     });
@@ -1670,6 +1746,7 @@ class DioramaApp {
         this.state.loadPreset(card.dataset.preset);
         this._lastBuildCell = null;
         this.trainCount = Math.max(1, Math.min(this.trainCount, this.state.maxTrainSlots || 1));
+        this.refreshActiveScenes(true, true, true);
         this.rebuildAllTiles();
         this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
         const cntLbl = document.getElementById('train-count-label');
@@ -1954,13 +2031,22 @@ class DioramaApp {
         continue;
       }
       if (h.object?.userData?.interactType) {
-        return { userData: h.object.userData, point: h.point };
+        const ud = h.object.userData;
+        const cellKey = Number.isFinite(ud.gx) && Number.isFinite(ud.gz) ? `${ud.gx},${ud.gz}` : '';
+        if (ud.interactType === 'building' && cellKey && this.sceneContext?.festivalStalls?.has(cellKey)) {
+          return { userData: { interactType: 'festival_stall', gx: ud.gx, gz: ud.gz }, point: h.point };
+        }
+        if (ud.interactType === 'sakura' && cellKey && this.sceneContext?.sakuraApproachTrees?.has(cellKey)) {
+          return { userData: { interactType: 'sakura_approach', gx: ud.gx, gz: ud.gz }, point: h.point };
+        }
+        return { userData: ud, point: h.point };
       }
       if (h.object?.userData?.isStaticWorldBatch) {
         const { gx, gz } = worldToGrid(h.point.x, h.point.z);
         if (!this.state.inBounds(gx, gz)) continue;
         const tile = this.state.getTile(gx, gz);
         if (!tile) continue;
+        const cellKey = `${gx},${gz}`;
         if (tile.building?.type === 'onsen') {
           return { userData: { interactType: 'onsen', gx, gz }, point: h.point };
         }
@@ -1969,6 +2055,12 @@ class DioramaApp {
         }
         if (isCrossingTile(tile)) {
           return { userData: { interactType: 'crossing', gx, gz }, point: h.point };
+        }
+        if (this.sceneContext?.festivalStalls?.has(cellKey)) {
+          return { userData: { interactType: 'festival_stall', gx, gz }, point: h.point };
+        }
+        if (this.sceneContext?.sakuraApproachRoads?.has(cellKey) || this.sceneContext?.sakuraApproachTrees?.has(cellKey)) {
+          return { userData: { interactType: 'sakura_approach', gx, gz }, point: h.point };
         }
         if (tile.nature?.type === 'pine') {
           return { userData: { interactType: 'sakura', gx, gz }, point: h.point };
@@ -2427,7 +2519,7 @@ class DioramaApp {
       return;
     }
 
-    // 互动模式下短按触发彩蛋互动或海面涟漪
+    // 互动模式下短按触发彩蛋互动、海面涟漪或夏夜手动烟花
     if (this.isInteractEffective()) {
       const inter = this.raycastInteractable(e);
       if (inter) {
@@ -2435,6 +2527,9 @@ class DioramaApp {
           this.hideVillagerPossessBubble();
         }
         this.handleToyInteraction(inter.userData, inter.point);
+        if (inter.userData?.interactType === 'terrain') {
+          this._launchManualFireworkAtPointer(e, inter.point);
+        }
       } else {
         this.hideVillagerPossessBubble();
         const hit = this.raycastGrid(e);
@@ -2444,6 +2539,9 @@ class DioramaApp {
             this.waterSys?.addDropWorld(hit.point.x, hit.point.z, 0.034, 0.28);
             this.audio.playWaterDrop(1.0);
           }
+          this._launchManualFireworkAtPointer(e, hit.point);
+        } else {
+          this._launchManualFireworkAtPointer(e, null);
         }
       }
       return;
@@ -2518,11 +2616,69 @@ class DioramaApp {
       if (ud.wishId) {
         this.openTravelerModal(ud.wishId);
       }
+    } else if (t === 'festival_stall') {
+      this.trainSys?.summonNearestFestivalVillagerToStall?.(ud.gx, ud.gz, this.state);
+      this.audio.playBuildPop('build');
+      this.showToast('🏮', '摊位飘香，游客凑过来逛啦！');
+    } else if (t === 'sakura_approach') {
+      this.sceneEffects?.burstApproachPetals?.(point.x, point.y + 0.3, point.z);
+      this.audio.playBuildPop('build');
+      this.showToast('🌸', '一阵微风拂过落樱参道～');
     } else if (t === 'villager') {
       if (ud.villager && !this.possessedVillager) {
         this.showVillagerPossessBubble(ud.villager);
       }
     }
+  }
+
+  _launchManualFireworkAtPointer(e, hitPoint = null) {
+    const timeMode = this.atmosphere?.timeMode || 'day';
+    if ((this.activeScenes?.get('summer_festival')?.length || 0) === 0) return false;
+    if (timeMode !== 'sunset' && timeMode !== 'night') return false;
+
+    let wx = null;
+    let wz = null;
+    if (hitPoint) {
+      const { gx, gz } = worldToGrid(hitPoint.x, hitPoint.z);
+      const tile = isInsideBottle(gx, gz) ? this.state.getTile(gx, gz) : null;
+      if (tile && tile.level === 0) {
+        wx = hitPoint.x;
+        wz = hitPoint.z;
+      } else {
+        const sea = findNearestSeaWorldPos(this.state, null, { wx: hitPoint.x, wz: hitPoint.z });
+        wx = sea.wx;
+        wz = sea.wz;
+      }
+    } else {
+      this.updatePointerNDC(e);
+      this.raycaster.setFromCamera(this.pointerNDC, this.camera);
+      const ray = this.raycaster.ray;
+      let tx = 0;
+      let tz = 0;
+      if (ray.direction.y < -0.02) {
+        const t = (WATER_Y - ray.origin.y) / ray.direction.y;
+        tx = ray.origin.x + ray.direction.x * t;
+        tz = ray.origin.z + ray.direction.z * t;
+      } else {
+        const hLen = Math.hypot(ray.direction.x, ray.direction.z);
+        if (hLen > 1e-4) {
+          tx = ray.origin.x + (ray.direction.x / hLen) * 6.0;
+          tz = ray.origin.z + (ray.direction.z / hLen) * 6.0;
+        }
+      }
+      const r = Math.hypot(tx, tz);
+      const maxR = Math.max(1, BOTTLE_RADIUS - 0.7);
+      if (r > maxR) {
+        tx = (tx / r) * maxR;
+        tz = (tz / r) * maxR;
+      }
+      const sea = findNearestSeaWorldPos(this.state, null, { wx: tx, wz: tz });
+      wx = sea.wx;
+      wz = sea.wz;
+    }
+    return Boolean(
+      this.sceneEffects?.launchManualFirework?.(wx, wz, timeMode, this.audio, performance.now() / 1000)
+    );
   }
 
   /**
@@ -2729,6 +2885,7 @@ class DioramaApp {
         this.waterSys?.addDropWorld(wx, wz, 0.036, 0.22);
       }
       this.audio.playBuildPop(soundKind);
+      this.refreshActiveScenes(false, true);
       this.rebuildAffectedRegion(touched, animCells);
       this.trainSys.revalidateAllTrains(this.state);
       this._rebuildCrittersSafely();
@@ -2744,6 +2901,7 @@ class DioramaApp {
     if (this.possessedVillager) return;
     if (this.state.undo()) {
       this._lastBuildCell = null;
+      this.refreshActiveScenes(false, true, true);
       this.rebuildAllTiles();
       this.trainSys.revalidateAllTrains(this.state);
       this._rebuildCrittersSafely();
@@ -2758,6 +2916,7 @@ class DioramaApp {
     if (this.possessedVillager) return;
     if (this.state.redo()) {
       this._lastBuildCell = null;
+      this.refreshActiveScenes(false, true, true);
       this.rebuildAllTiles();
       this.trainSys.revalidateAllTrains(this.state);
       this._rebuildCrittersSafely();
@@ -3280,6 +3439,7 @@ class DioramaApp {
     this.state.presetName = plan.character.id;
     this.setTimeMode(plan.character.timeMode || 'day', false);
     this.setWeatherMode(plan.character.weatherMode || 'sakura', false);
+    this.refreshActiveScenes(true, true, true);
     this.rebuildAllTiles();
 
     this.growJob = { plan, cursor: 0, total: plan.steps.length, batchTick: 0 };
@@ -3357,6 +3517,7 @@ class DioramaApp {
     this.growJob = null;
     document.getElementById('grow-banner')?.classList.add('hidden');
     syncTopBannerBodyClass();
+    this.refreshActiveScenes(!showToast, true, true);
     this.rebuildAllTiles();
     this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
     this.trainSys.revalidateAllTrains(this.state);
@@ -3541,6 +3702,9 @@ class DioramaApp {
     this.state.capturedMoods.add(`skin_${skin}`);
     this.state.capturedMoods.add(`photo_combo_${tMode}_${wMode}`);
     this.state.capturedMoods.add(`photo_skin_${tMode}_${skin}`);
+    if ((this.activeScenes?.get('summer_festival')?.length || 0) > 0 && (tMode === 'sunset' || tMode === 'night')) {
+      this.state.capturedMoods.add('festival_night_photo');
+    }
     this.syncDiscoveryAndWishes(false);
     this.scheduleAutoSave();
   }
@@ -3621,7 +3785,52 @@ class DioramaApp {
     this.openTravelerModal(wishId);
   }
 
+  _renderClueTravelerModalContent(clueEntry) {
+    if (!clueEntry) return;
+    const avEl = document.getElementById('trv-avatar-img');
+    const cluePortrait = document.getElementById('trv-clue-portrait');
+    avEl?.classList.add('hidden');
+    cluePortrait?.classList.remove('hidden');
+
+    const chEl = document.getElementById('trv-chapter');
+    if (chEl) chEl.textContent = '✨ 小镇传闻';
+    const nameEl = document.getElementById('trv-name');
+    if (nameEl) nameEl.textContent = '过路旅人';
+    const titleEl = document.getElementById('trv-title');
+    if (titleEl) {
+      titleEl.textContent = clueEntry.title
+        ? `听说过「${clueEntry.title}」吗？`
+        : '听说小镇的传闻…';
+    }
+    const greetEl = document.getElementById('trv-greeting');
+    if (greetEl) greetEl.textContent = clueEntry.hintLine || '';
+
+    document.getElementById('trv-page-tabs')?.classList.add('hidden');
+    document.getElementById('trv-page-greeting')?.classList.remove('hidden');
+    document.getElementById('trv-page-guide')?.classList.add('hidden');
+    document.getElementById('trv-page-task')?.classList.add('hidden');
+    document.getElementById('trv-reward-row')?.classList.add('hidden');
+    document.getElementById('trv-reflection')?.classList.add('hidden');
+
+    document.getElementById('btn-traveler-prev')?.classList.add('hidden');
+    document.getElementById('btn-traveler-next')?.classList.add('hidden');
+    document.getElementById('btn-traveler-claim')?.classList.add('hidden');
+    document.getElementById('btn-traveler-open-card')?.classList.add('hidden');
+    const closeBtn = document.getElementById('btn-traveler-close');
+    if (closeBtn) {
+      closeBtn.textContent = '记下了';
+      closeBtn.classList.remove('hidden');
+    }
+  }
+
   _renderTravelerModalContent(wishId) {
+    if (this.activeClueSceneId) {
+      const clueEntry = this.travelerSys?.logic?.getEntry?.(wishId);
+      if (clueEntry?.kind === 'clue') {
+        this._renderClueTravelerModalContent(clueEntry);
+        return;
+      }
+    }
     const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
     if (!wish) return;
     const isClaimedView = this._claimedModalWishId === wishId;
@@ -3630,6 +3839,9 @@ class DioramaApp {
       : 'task';
 
     const avEl = document.getElementById('trv-avatar-img');
+    const cluePortrait = document.getElementById('trv-clue-portrait');
+    avEl?.classList.remove('hidden');
+    cluePortrait?.classList.add('hidden');
     if (avEl) {
       if (avEl.tagName === 'IMG') {
         avEl.src = getTravelerAvatarUrl(wish.id, '3d');
@@ -3755,9 +3967,22 @@ class DioramaApp {
     if (!wishId) return;
     this.dismissQuickControlsCard(false);
     if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
+
+    const clueEntry = this.travelerSys?.logic?.getEntry?.(wishId);
+    if (clueEntry?.kind === 'clue') {
+      this.activeClueSceneId = clueEntry.sceneId;
+      this.activeTravelerWishId = wishId;
+      this._claimedModalWishId = null;
+      this.closeAllPopovers();
+      this._renderClueTravelerModalContent(clueEntry);
+      document.getElementById('modal-traveler')?.classList.remove('hidden');
+      return;
+    }
+
     const wish = this.lastScanResult?.wishStatuses?.find(w => w.id === wishId);
     if (!wish) return;
 
+    this.activeClueSceneId = null;
     const wasAlreadyHeard = this.state.heardWishes.has(wishId) || this.state.completedWishes.includes(wishId);
     this.travelerModalPage = (!wasAlreadyHeard && !wish.ready) ? 'greeting' : 'task';
     this._claimedModalWishId = null;
@@ -3772,6 +3997,10 @@ class DioramaApp {
     }
     if (marked) {
       this.scheduleAutoSave();
+    }
+    if (wishId === 'wish_summer_festival') {
+      this.refreshActiveScenes(false);
+      this.syncDiscoveryAndWishes(true);
     }
     this.renderTravelerPill();
     this._renderTravelerModalContent(wishId);
@@ -3821,6 +4050,7 @@ class DioramaApp {
     this.closeAllPopovers();
     document.getElementById('modal-traveler')?.classList.add('hidden');
     this.activeTravelerWishId = null;
+    this.activeClueSceneId = null;
     if (!this.lastScanResult) {
       this.syncDiscoveryAndWishes(true);
     }
@@ -3942,9 +4172,19 @@ class DioramaApp {
     const wasOpen = Boolean(modal && !modal.classList.contains('hidden'));
     modal?.classList.add('hidden');
     const wishId = this.activeTravelerWishId;
+    const clueSceneId = this.activeClueSceneId;
     this._claimedModalWishId = null;
     this.activeTravelerWishId = null;
+    this.activeClueSceneId = null;
     if (!wasOpen) return;
+
+    if (clueSceneId) {
+      this.travelerSys?.dismissClueTraveler?.(clueSceneId, this.state);
+      this.renderTravelerPill();
+      this.scheduleAutoSave();
+      this.showToast('🔮', '新线索已记入「线索库」');
+      return;
+    }
 
     if (this.onboarding?.active && wishId === 'wish_loop_bridge') {
       if (!this.lastScanResult) this.syncDiscoveryAndWishes(true);
@@ -4026,6 +4266,27 @@ class DioramaApp {
     pill.innerHTML = '';
     pill.classList.remove('hidden');
     for (const entry of entries) {
+      if (entry.kind === 'clue') {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'traveler-pill-btn clue';
+        btn.dataset.wishId = entry.wishId;
+        btn.title = `过路旅人：${entry.title || '小镇传闻'}`;
+
+        const ico = document.createElement('span');
+        ico.className = 'traveler-pill-clue-icon';
+        ico.textContent = '🔮';
+        ico.setAttribute('aria-hidden', 'true');
+        btn.appendChild(ico);
+
+        const badge = document.createElement('span');
+        badge.className = 'traveler-pill-badge clue';
+        badge.textContent = '💬';
+        btn.appendChild(badge);
+        btn.addEventListener('click', () => this.focusAndOpenTraveler(entry.wishId));
+        pill.appendChild(btn);
+        continue;
+      }
       const wish = WISHES.find(w => w.id === entry.wishId);
       const name = wish?.traveler || '旅人';
       const avUrl = getTravelerAvatarUrl(entry.wishId, '3d');
@@ -4063,6 +4324,7 @@ class DioramaApp {
   _maybeShowFinaleAfterCard(wishId) {
     if (wishId === 'wish_grand_town' && !this.state.finaleShown) {
       this.state.finaleShown = true;
+      this.refreshActiveScenes(false);
       this.scheduleAutoSave();
       document.getElementById('modal-finale')?.classList.remove('hidden');
       this.audio.playDiscoveryChime();
@@ -4092,6 +4354,11 @@ class DioramaApp {
 
     this.state.completedWishes.push(cur.id);
     this.state.unlockedTravelerCards.add(cur.id);
+    const unlockedScenesNow = Boolean(cur.unlocksScenes || cur.id === 'wish_summer_festival');
+    if (unlockedScenesNow) {
+      this.state.scenesUnlocked = true;
+      this.state.discoveredScenes.add('summer_festival');
+    }
     if (cur.rewardSkin) {
       this.state.unlockedSkins.add(cur.rewardSkin);
       this.currentSkin = cur.rewardSkin;
@@ -4111,6 +4378,9 @@ class DioramaApp {
         ? `已收到${cur.traveler}的纪念明信片（3D & 像素切片双画风已同步解锁）！`
         : `已收到${cur.traveler}的纪念明信片！`;
       this.showToast('📮', cardMsg);
+    }
+    if (unlockedScenesNow) {
+      this.showToast('🔮', '已解锁「场景涌现」与图鉴「线索库」！');
     }
 
     // 保留旅人弹窗进入第 2 步感想与明信片领取仪式，暂不直接关闭 #modal-traveler
@@ -4132,6 +4402,9 @@ class DioramaApp {
     }
 
     this.audio.playDiscoveryChime();
+    if (unlockedScenesNow) {
+      this.refreshActiveScenes(false);
+    }
     this.syncDiscoveryAndWishes(true);
     this.scheduleAutoSave();
 
@@ -4147,10 +4420,19 @@ class DioramaApp {
   }
 
   switchAlbumTab(tabId) {
-    document.querySelectorAll('#modal-album .tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
-    for (const id of ['overview', 'wishes', 'discoveries', 'postcards']) {
-      document.getElementById(`tab-${id}`).classList.toggle('hidden', id !== tabId);
+    document.querySelectorAll('#modal-album .tab-btn').forEach(b => {
+      const active = b.dataset.tab === tabId;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    for (const id of ['overview', 'wishes', 'discoveries', 'clues', 'postcards']) {
+      document.getElementById(`tab-${id}`)?.classList.toggle('hidden', id !== tabId);
     }
+  }
+
+  _openScenePostcardModal(rule) {
+    if (!rule) return;
+    showScenePostcardModal(rule);
   }
 
   openAlbumModal(defaultTab = 'discoveries') {
@@ -4159,8 +4441,12 @@ class DioramaApp {
 
     document.getElementById('tab-wish-cnt').textContent = `${this.state.completedWishes.length}/${WISHES.length}`;
     document.getElementById('tab-disc-count').textContent = `${this.state.discovered.size}/${DISCOVERIES.length}`;
+    const clueCountEl = document.getElementById('tab-clue-count');
+    if (clueCountEl) {
+      clueCountEl.textContent = `${this.state.discoveredScenes.size}/${SCENE_RULES.length}`;
+    }
     const unlockedCardCount = new Set([...this.state.completedWishes, ...this.state.unlockedTravelerCards]).size;
-    document.getElementById('tab-card-count').textContent = `${unlockedCardCount}/9+${this.state.postcards.length}`;
+    document.getElementById('tab-card-count').textContent = `${unlockedCardCount}/${WISHES.length}+${this.state.postcards.length}`;
 
     const ov = document.getElementById('tab-overview');
     const r = progression.curRank;
@@ -4252,7 +4538,14 @@ class DioramaApp {
       discWrap.appendChild(card);
     }
 
-    // Tab 4: 双画风旅人收藏册 + 实景拍照留影
+    // Tab 4: 线索库
+    renderClueLibrary(document.getElementById('tab-clues'), {
+      state: this.state,
+      rules: SCENE_RULES,
+      onOpenScenePostcard: rule => this._openScenePostcardModal(rule),
+    });
+
+    // Tab 5: 双画风旅人收藏册 + 实景拍照留影
     const renderCards = () => {
       renderPostcardsCollection(document.getElementById('tab-postcards'), {
         state: this.state,
@@ -4598,6 +4891,13 @@ class DioramaApp {
       this.baseRig.updateWater(this.elapsedTime);
     }
     this.atmosphere.update(dt, this.elapsedTime);
+    this.sceneEffects?.update?.(
+      dt,
+      this.atmosphere?.timeMode || 'day',
+      this.activeScenes,
+      this.state,
+      this.audio
+    );
     this.baseRig.updateBottleAmbient(
       this.elapsedTime,
       dt,
@@ -4674,6 +4974,7 @@ class DioramaApp {
     if (this.travelerSys) {
       this.camera.updateMatrixWorld();
       const introOpen = isIntroScreenOpen();
+      this.travelerSys.updateClueTravelers?.(this.state, introOpen ? 0 : dt);
       this.travelerSys.update(introOpen ? 0 : dt, this.elapsedTime, this.camera, this.state, {
         hideBubbles: (this.followCam && this.followCabView) || Boolean(this.possessedVillager) || introOpen,
       });
