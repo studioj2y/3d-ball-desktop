@@ -69,6 +69,14 @@
     <button id="btn-exit-roam" class="mini-pill primary">退出 (ESC / V)</button>
   </div>
 
+  <!-- 顶部第一人称附身游客提示条 -->
+  <div id="possess-banner" class="follow-banner possess-banner hidden">
+    <span id="possess-banner-text">🚶 正在跟随 · 一位游客</span>
+    <button id="btn-possess-photo" type="button" class="mini-pill">📷 拍照</button>
+    <button id="btn-possess-switch" type="button" class="mini-pill">🔄 换一个人</button>
+    <button id="btn-possess-exit" type="button" class="mini-pill primary">退出 (ESC)</button>
+  </div>
+
   <!-- 左上角：城镇等级 + 图鉴入口 + 岛上旅人头像栏 -->
   <div id="ui-top-left" class="hud-corner top-left">
     <div class="top-left-pills">
@@ -229,6 +237,9 @@
   <div id="traveler-bubbles" class="traveler-bubbles"></div>
   <div id="traveler-arrows" class="traveler-arrows"></div>
   <div id="world-bubbles" class="world-bubbles"></div>
+  <div id="villager-possess-bubble" class="villager-possess-bubble hidden">
+    <button id="btn-possess-confirm" type="button" class="villager-possess-confirm">👀 跟着 TA 逛逛</button>
+  </div>
   <div id="onboarding-toast" class="onboarding-toast washi-card hidden">
     <span id="onboarding-toast-text" class="onboarding-toast-text">🚃 小凪坐电车来啦，点一下她吧</span>
     <button id="btn-onboarding-skip" class="mini-pill onboarding-skip-btn">跳过</button>

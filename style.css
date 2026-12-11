@@ -770,6 +770,50 @@ body.ui-hidden .hidden-ui-restore {
   background: var(--accent);
 }
 
+#possess-banner {
+  background: rgba(38, 28, 22, 0.92);
+  border: 1px solid rgba(255, 232, 198, 0.28);
+  box-shadow: 0 8px 24px rgba(18, 12, 8, 0.32);
+}
+
+#btn-possess-photo.photo-prompt {
+  background: linear-gradient(135deg, #f39042, #e05a47);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 0 2px rgba(255, 240, 210, 0.78), 0 4px 14px rgba(224, 90, 71, 0.45);
+  animation: possessPhotoPulse 1.15s ease-in-out infinite;
+}
+
+@keyframes possessPhotoPulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 2px rgba(255, 240, 210, 0.7), 0 4px 12px rgba(224, 90, 71, 0.4);
+  }
+  50% {
+    transform: scale(1.06);
+    box-shadow: 0 0 0 4px rgba(255, 240, 210, 0.96), 0 6px 18px rgba(224, 90, 71, 0.65);
+  }
+}
+
+body.possessing-mode #tool-list .tool-btn:not(#tool-interact),
+body.possessing-mode .dock .tool-btn:not(#tool-interact),
+body.possessing-mode .history-btns .tool-btn,
+body.possessing-mode #palette-bar,
+body.possessing-mode #btn-drop-tool {
+  opacity: 0.36;
+  pointer-events: none;
+  filter: grayscale(0.45);
+}
+
+body.possessing-mode .toolbar-wrap {
+  opacity: 0.74;
+}
+
+body.possessing-mode #traveler-bubbles,
+body.possessing-mode #traveler-arrows {
+  display: none !important;
+}
+
 /* Toast 提示 */
 .toast-container {
   position: fixed;
@@ -2754,6 +2798,45 @@ body.compact-mode .toast {
   26% { opacity: 1; transform: translate(-50%, -112%) scale(1); }
   78% { opacity: 1; transform: translate(-50%, -138%) scale(1); }
   100% { opacity: 0; transform: translate(-50%, -162%) scale(0.92); }
+}
+
+.villager-possess-bubble {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 18;
+  transform: translate(-50%, -100%);
+  pointer-events: auto;
+  border-radius: 999px;
+  border: 1.5px solid rgba(143, 114, 84, 0.48);
+  background: rgba(252, 248, 240, 0.96);
+  box-shadow: 0 6px 18px rgba(38, 25, 14, 0.24);
+  transition: transform 0.12s ease, box-shadow 0.14s ease;
+}
+
+.villager-possess-bubble:hover {
+  transform: translate(-50%, -104%) scale(1.05);
+  box-shadow: 0 8px 22px rgba(38, 25, 14, 0.3);
+}
+
+.villager-possess-confirm {
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+body.ui-hidden .villager-possess-bubble,
+body.compact-mode .villager-possess-bubble {
+  display: none !important;
 }
 
 /* 旅人对话框（绘本立绘卡片布局） */

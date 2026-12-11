@@ -52,6 +52,10 @@ import {
   pickSampleFromTile,
   createIdlePowerLimiter,
   syncTopBannerBodyClass,
+  clampPossessLookOffsets,
+  stepPossessLookReturn,
+  clampPossessFov,
+  pickNextPossessionVillager,
 } from './uxHelpers.js';
 import { encodeShareCode, decodeShareCode } from './shareCodec.js';
 import { planThemedTown } from './townGrower.js';
@@ -110,6 +114,20 @@ class DioramaApp {
     this.roamKeys = new Set();
     this.roamSpots = [];
     this.roamSpotIdx = 0;
+    this.possessedVillager = null;
+    this._pendingPossessVillager = null;
+    this._possessLookYaw = 0;
+    this._possessLookPitch = 0;
+    this._possessLookIdleSec = 0;
+    this._possessLookDragging = false;
+    this._possessLookDrag = null;
+    this._possessPinchDist = null;
+    this._savedPossessNear = null;
+    this._savedPossessFov = null;
+    this._possessBannerPhotoPrompt = null;
+    this._possessBannerTextCache = '';
+    this.sceneContext = null;
+    this.activeScenes = null;
     this.growJob = null;
     this.growStepTimer = 0;
     this.staticBatchGroup = null;
@@ -328,8 +346,10 @@ class DioramaApp {
     const camDist = this.camera.position.distanceTo(this.controls.target);
     const tier = this.qualityGov?.getProfile?.()?.tier || 3;
     const dof = computeMiniatureDofParams(camDist, {
+      isMacro: this.followCam || this.roamMode || Boolean(this.possessedVillager),
       followCam: this.followCam,
       roamMode: this.roamMode,
+      possessing: Boolean(this.possessedVillager),
       tier,
     });
     this.inkPipeline.render(this.scene, this.camera, {
@@ -526,7 +546,7 @@ class DioramaApp {
     this.rebuildAllTiles();
     this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
     this.trainSys.revalidateAllTrains(this.state);
-    this.trainSys.rebuildCritters(this.state);
+    this._rebuildCrittersSafely();
 
     this.setTimeMode(p.timeMode || 'day', false);
     this.setWeatherMode(p.weatherMode || 'sakura', false);
@@ -645,8 +665,10 @@ class DioramaApp {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const aspect = w / Math.max(1, h);
-    // 长焦微缩等距视角：窄窗/正方形窗口自动温和放宽视野角防裁切
-    this.camera.fov = this.getOverviewBaseFov(aspect);
+    // 长焦微缩等距视角：窄窗/正方形窗口自动温和放宽视野角防裁切（附身态保留当前第一人称焦距）
+    if (!this.possessedVillager) {
+      this.camera.fov = this.getOverviewBaseFov(aspect);
+    }
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     const prof = this.qualityGov?.getProfile();
@@ -972,6 +994,12 @@ class DioramaApp {
   }
 
   selectTool(toolId, opts = {}) {
+    if (this.possessedVillager && toolId !== 'interact') {
+      return false;
+    }
+    if (toolId !== 'interact') {
+      this.hideVillagerPossessBubble();
+    }
     if (toolId !== 'interact' && !isToolUnlocked(toolId, this.state)) {
       this.showToast('🔒', getUnlockHintText(toolId) || '暂未解锁该工具');
       return false;
@@ -1050,7 +1078,7 @@ class DioramaApp {
   }
 
   isInteractEffective() {
-    return this.currentTool === 'interact' || this.spaceInteractHeld || this.roamMode;
+    return this.currentTool === 'interact' || this.spaceInteractHeld || this.roamMode || Boolean(this.possessedVillager);
   }
 
   _hideHoverUi() {
@@ -1114,7 +1142,7 @@ class DioramaApp {
   }
 
   _handleSpacePanMove(e) {
-    if (!this.spaceInteractHeld || this.followCam || this.roamMode || isIntroScreenOpen() || this._hasOpenModal()) {
+    if (!this.spaceInteractHeld || this.followCam || this.roamMode || this.possessedVillager || isIntroScreenOpen() || this._hasOpenModal()) {
       this._spacePanLast = null;
       return;
     }
@@ -1208,6 +1236,9 @@ class DioramaApp {
       this._activePointers.clear();
       this._multiTouchOccurred = false;
       this._tapCandidate = null;
+      this._possessLookDrag = null;
+      this._possessLookDragging = false;
+      this._possessPinchDist = null;
       this._cancelHoldDemolish();
       this.refreshInteractControls();
       this.releaseSpaceInteract();
@@ -1223,6 +1254,9 @@ class DioramaApp {
         this._activePointers.clear();
         this._multiTouchOccurred = false;
         this._tapCandidate = null;
+        this._possessLookDrag = null;
+        this._possessLookDragging = false;
+        this._possessPinchDist = null;
         this._cancelHoldDemolish();
         this.releaseSpaceInteract();
         this.roamKeys.clear();
@@ -1264,10 +1298,15 @@ class DioramaApp {
       this._pendingHoverEvent = null;
       this._hideHoverUi();
     });
-    dom.addEventListener('wheel', () => {
+    dom.addEventListener('wheel', e => {
       this.powerLimiter.markActive();
       this.camTween = null;
-    }, { passive: true });
+      if (this.possessedVillager) {
+        e.preventDefault();
+        this.camera.fov = clampPossessFov((this.camera.fov || 50) + e.deltaY * 0.03);
+        this.camera.updateProjectionMatrix();
+      }
+    }, { passive: false });
     dom.addEventListener('dblclick', e => this._onCanvasDoubleClick(e));
     window.addEventListener('pointerup', e => this.onPointerUp(e));
     window.addEventListener('pointercancel', e => this.onPointerCancel(e));
@@ -1454,6 +1493,34 @@ class DioramaApp {
     document.getElementById('btn-roam-spot')?.addEventListener('click', () => this.jumpToNextRoamSpot());
     document.getElementById('btn-grow-finish')?.addEventListener('click', () => this.finishGrowThemedTown(true));
 
+    // 第一人称附身游客控制条与确认气泡
+    document.getElementById('btn-possess-confirm')?.addEventListener('click', e => {
+      e.stopPropagation();
+      const target = this._pendingPossessVillager;
+      this.hideVillagerPossessBubble();
+      if (target) {
+        this.enterPossessionMode(target);
+      }
+    });
+    document.getElementById('btn-possess-exit')?.addEventListener('click', () => this.exitPossessionMode());
+    document.getElementById('btn-possess-switch')?.addEventListener('click', () => this.switchPossessedVillager());
+    document.getElementById('btn-possess-photo')?.addEventListener('click', () => {
+      const banner = document.getElementById('possess-banner');
+      banner?.classList.add('hidden');
+      try {
+        this.openPostcardPreview();
+      } finally {
+        if (this.possessedVillager && banner) {
+          banner.classList.remove('hidden');
+        }
+      }
+    });
+    window.addEventListener('pointerdown', e => {
+      if (!this._pendingPossessVillager) return;
+      if (e.target === dom || e.target?.closest?.('#villager-possess-bubble')) return;
+      this.hideVillagerPossessBubble();
+    });
+
     // 手绘墨线与纸纹质感开关
     document.getElementById('btn-ink-toggle')?.addEventListener('click', () => {
       const next = !(this.inkPipeline ? this.inkPipeline.inkEnabled : true);
@@ -1607,7 +1674,7 @@ class DioramaApp {
         this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
         const cntLbl = document.getElementById('train-count-label');
         if (cntLbl) cntLbl.textContent = `${this.trainCount}/${this.state.maxTrainSlots}列`;
-        this.trainSys.rebuildCritters(this.state);
+        this._rebuildCrittersSafely();
         const newly = syncUnlockedTools(this.state, { includeTiles: false });
         this.refreshToolLockUi(newly);
         this.syncDiscoveryAndWishes(true, { instantTravelers: true, resetTravelers: true });
@@ -1733,6 +1800,7 @@ class DioramaApp {
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
       if (e.code === 'Space' || e.key === ' ') {
         e.preventDefault();
+        if (this.possessedVillager) return;
         if (!e.repeat) this.enterSpaceInteract();
         return;
       }
@@ -1744,12 +1812,14 @@ class DioramaApp {
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === 'z') {
         e.preventDefault();
+        if (this.possessedVillager) return;
         if (e.shiftKey) this.performRedo();
         else this.performUndo();
         return;
       }
       if ((e.ctrlKey || e.metaKey) && k === 'y') {
         e.preventDefault();
+        if (this.possessedVillager) return;
         this.performRedo();
         return;
       }
@@ -1779,11 +1849,6 @@ class DioramaApp {
         return;
       }
       if (k === 'escape') {
-        if (this.followCam || this.roamMode) {
-          if (this.followCam) this.toggleFollowCam(false);
-          if (this.roamMode) this.toggleRoamMode(false);
-          return;
-        }
         const trvModal = document.getElementById('modal-traveler');
         if (trvModal && !trvModal.classList.contains('hidden')) {
           this.closeTravelerModal();
@@ -1800,13 +1865,26 @@ class DioramaApp {
           this.closeAllPopovers();
           return;
         }
+        if (this.possessedVillager) {
+          this.exitPossessionMode();
+          return;
+        }
+        if (this._pendingPossessVillager) {
+          this.hideVillagerPossessBubble();
+          return;
+        }
+        if (this.followCam || this.roamMode) {
+          if (this.followCam) this.toggleFollowCam(false);
+          if (this.roamMode) this.toggleRoamMode(false);
+          return;
+        }
         this.closeAllPopovers();
         if (this.currentTool !== 'interact') {
           this.dropTool();
         }
         return;
       }
-      if (k === '1' && !this.followCam && !this.roamMode) {
+      if (k === '1' && !this.followCam && !this.roamMode && !this.possessedVillager) {
         this.dropTool();
         return;
       }
@@ -1819,6 +1897,7 @@ class DioramaApp {
         document.body.classList.toggle('ui-hidden');
         return;
       }
+      if (this.possessedVillager) return;
       const matched = TOOLS.find(t => t.key.toLowerCase() === k);
       if (matched && matched.id !== 'interact') this.selectTool(matched.id);
     });
@@ -1861,9 +1940,19 @@ class DioramaApp {
     const travelerHits = (this.isInteractEffective() && this.travelerSys)
       ? this.travelerSys.getHitMeshes()
       : [];
-    const targets = [...travelerHits, ...trainRoots, this.worldRoot, this.staticBatchGroup].filter(Boolean);
+    const villagerHits = (!this.possessedVillager && this.isInteractEffective() && this.trainSys?.getVillagerHitMeshes)
+      ? this.trainSys.getVillagerHitMeshes()
+      : [];
+    const targets = [...travelerHits, ...villagerHits, ...trainRoots, this.worldRoot, this.staticBatchGroup].filter(Boolean);
     const hits = this.raycaster.intersectObjects(targets, true);
     for (const h of hits) {
+      if (!this.possessedVillager && h.object?.userData?._villagerBucket) {
+        const villager = this.trainSys?.resolveVillagerFromHit?.(h);
+        if (villager) {
+          return { userData: { interactType: 'villager', villager }, point: h.point };
+        }
+        continue;
+      }
       if (h.object?.userData?.interactType) {
         return { userData: h.object.userData, point: h.point };
       }
@@ -1944,7 +2033,7 @@ class DioramaApp {
       this.scheduleAutoSave();
       return;
     }
-    if (this.followCam || this.roamMode) return;
+    if (this.followCam || this.roamMode || this.possessedVillager) return;
     const hit = this.raycastGrid(e);
     if (!hit || !isInsideBottle(hit.gx, hit.gz)) {
       this.resetDefaultCamera();
@@ -1963,6 +2052,7 @@ class DioramaApp {
   }
 
   resetDefaultCamera() {
+    if (this.possessedVillager) this.exitPossessionMode(null, { skipTween: true });
     if (this.followCam) this.toggleFollowCam(false);
     if (this.roamMode) this.toggleRoamMode(false);
     this.startCameraTween(new THREE.Vector3(-23.8, 13.0, 33.0), new THREE.Vector3(0, -0.7, 0), 0.48);
@@ -2114,16 +2204,38 @@ class DioramaApp {
     if (this._activePointers.size > 1) {
       this._multiTouchOccurred = true;
       this._tapCandidate = null;
+      this._possessLookDrag = null;
+      this._possessLookDragging = false;
+      if (this.possessedVillager && this._activePointers.size === 2) {
+        const pts = [...this._activePointers.values()];
+        this._possessPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      } else {
+        this._possessPinchDist = null;
+      }
       this._cancelHoldDemolish();
       return;
     }
     this._multiTouchOccurred = false;
+    this._possessPinchDist = null;
 
     if (this._skipNextPointerDown) {
       this._skipNextPointerDown = false;
       return;
     }
     if (this.followCam || this.spaceInteractHeld) return;
+
+    if (this.possessedVillager) {
+      this._possessLookDrag = {
+        pointerId: e.pointerId,
+        pointerType: e.pointerType || 'mouse',
+        button: e.button,
+        startX: e.clientX,
+        startY: e.clientY,
+        lastX: e.clientX,
+        lastY: e.clientY,
+        active: e.pointerType === 'touch' || e.button === 2,
+      };
+    }
 
     const isPrimary = e.pointerType === 'touch' || e.button === 0;
     if (!isPrimary) return;
@@ -2193,9 +2305,45 @@ class DioramaApp {
     }
 
     if (this._activePointers.size > 1) {
+      if (this.possessedVillager) {
+        this._possessLookDrag = null;
+        this._possessLookDragging = false;
+        const pts = [...this._activePointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (this._possessPinchDist !== null && dist > 10) {
+          const delta = dist - this._possessPinchDist;
+          this.camera.fov = clampPossessFov((this.camera.fov || 50) - delta * 0.12);
+          this.camera.updateProjectionMatrix();
+        }
+        this._possessPinchDist = dist;
+      }
       this._pendingHoverEvent = null;
       this._hideHoverUi();
       return;
+    }
+
+    if (this.possessedVillager && this._possessLookDrag && e.pointerId === this._possessLookDrag.pointerId) {
+      const d = this._possessLookDrag;
+      if (!d.active && Math.hypot(e.clientX - d.startX, e.clientY - d.startY) > 5) {
+        d.active = true;
+        d.lastX = e.clientX;
+        d.lastY = e.clientY;
+      }
+      if (d.active) {
+        this._possessLookDragging = true;
+        const dx = e.clientX - d.lastX;
+        const dy = e.clientY - d.lastY;
+        d.lastX = e.clientX;
+        d.lastY = e.clientY;
+        const sens = d.pointerType === 'touch' ? 0.0055 : 0.0045;
+        const clamped = clampPossessLookOffsets(
+          this._possessLookYaw + dx * sens,
+          this._possessLookPitch + dy * sens
+        );
+        this._possessLookYaw = clamped.yaw;
+        this._possessLookPitch = clamped.pitch;
+        this._possessLookIdleSec = 0;
+      }
     }
 
     if (
@@ -2231,6 +2379,13 @@ class DioramaApp {
     if (this._tapCandidate?.pointerId === e.pointerId) {
       this._tapCandidate = null;
     }
+    if (this._possessLookDrag?.pointerId === e.pointerId) {
+      this._possessLookDrag = null;
+      this._possessLookDragging = false;
+    }
+    if (this._activePointers.size < 2) {
+      this._possessPinchDist = null;
+    }
     if (this._activePointers.size === 0) {
       this._multiTouchOccurred = false;
     }
@@ -2239,6 +2394,13 @@ class DioramaApp {
   onPointerUp(e) {
     this._activePointers.delete(e.pointerId);
     const wasMulti = this._multiTouchOccurred;
+    if (this._activePointers.size < 2) {
+      this._possessPinchDist = null;
+    }
+    if (this._possessLookDrag?.pointerId === e.pointerId) {
+      this._possessLookDrag = null;
+      this._possessLookDragging = false;
+    }
     if (this._activePointers.size === 0) {
       this._multiTouchOccurred = false;
     }
@@ -2260,6 +2422,7 @@ class DioramaApp {
     if (moved > threshold) return;
 
     if (cand.trainHit) {
+      this.hideVillagerPossessBubble();
       this.handleToyInteraction(cand.trainHit.userData, cand.trainHit.point);
       return;
     }
@@ -2268,8 +2431,12 @@ class DioramaApp {
     if (this.isInteractEffective()) {
       const inter = this.raycastInteractable(e);
       if (inter) {
+        if (inter.userData?.interactType !== 'villager') {
+          this.hideVillagerPossessBubble();
+        }
         this.handleToyInteraction(inter.userData, inter.point);
       } else {
+        this.hideVillagerPossessBubble();
         const hit = this.raycastGrid(e);
         if (hit && isInsideBottle(hit.gx, hit.gz)) {
           const waterTile = this.state.getTile(hit.gx, hit.gz);
@@ -2281,6 +2448,8 @@ class DioramaApp {
       }
       return;
     }
+
+    this.hideVillagerPossessBubble();
 
     // 建造/拆除模式下：单击仅建造；拆除工具误短按给轻提示（需长按 1.5 秒）
     const hit = this.raycastGrid(e);
@@ -2349,6 +2518,10 @@ class DioramaApp {
       if (ud.wishId) {
         this.openTravelerModal(ud.wishId);
       }
+    } else if (t === 'villager') {
+      if (ud.villager && !this.possessedVillager) {
+        this.showVillagerPossessBubble(ud.villager);
+      }
     }
   }
 
@@ -2388,7 +2561,7 @@ class DioramaApp {
   }
 
   applyToolAtCell(gx, gz, mode, isSingleClick) {
-    if (this.isInteractEffective()) return;
+    if (this.isInteractEffective() || this.possessedVillager) return;
     if (this.growJob) this.finishGrowThemedTown(false);
     if (!isInsideBottle(gx, gz)) return;
     const tile = this.state.getTile(gx, gz);
@@ -2558,7 +2731,7 @@ class DioramaApp {
       this.audio.playBuildPop(soundKind);
       this.rebuildAffectedRegion(touched, animCells);
       this.trainSys.revalidateAllTrains(this.state);
-      this.trainSys.rebuildCritters(this.state);
+      this._rebuildCrittersSafely();
       this.syncDiscoveryAndWishes(false);
       if (this.onboarding?.active && mode !== 'erase' && this.currentTool !== 'erase') {
         this.advanceOnboardingOnBuild(gx, gz);
@@ -2568,11 +2741,12 @@ class DioramaApp {
   }
 
   performUndo() {
+    if (this.possessedVillager) return;
     if (this.state.undo()) {
       this._lastBuildCell = null;
       this.rebuildAllTiles();
       this.trainSys.revalidateAllTrains(this.state);
-      this.trainSys.rebuildCritters(this.state);
+      this._rebuildCrittersSafely();
       this.syncDiscoveryAndWishes(true);
       this.audio.playBuildPop('erase');
       this.scheduleAutoSave();
@@ -2581,16 +2755,25 @@ class DioramaApp {
   }
 
   performRedo() {
+    if (this.possessedVillager) return;
     if (this.state.redo()) {
       this._lastBuildCell = null;
       this.rebuildAllTiles();
       this.trainSys.revalidateAllTrains(this.state);
-      this.trainSys.rebuildCritters(this.state);
+      this._rebuildCrittersSafely();
       this.syncDiscoveryAndWishes(true);
       this.audio.playBuildPop('build');
       this.scheduleAutoSave();
       this.showToast('↪️', '已重做搭建');
     }
+  }
+
+  _rebuildCrittersSafely() {
+    if (this.possessedVillager) {
+      this.exitPossessionMode('布局变化，已回到俯瞰视角');
+    }
+    this.hideVillagerPossessBubble();
+    this.trainSys.rebuildCritters(this.state, this.sceneContext || null);
   }
 
   triggerHorn() {
@@ -2607,8 +2790,14 @@ class DioramaApp {
     const next = typeof forceState === 'boolean' ? forceState : !this.followCam;
     if (next) this.dismissQuickControlsCard(false);
     if (next && !this.trainSys.getActiveTrain()?.active) {
+      if (this.possessedVillager) {
+        this.exitPossessionMode();
+      }
       this.showToast('🛤️', '先铺一段铁轨放上小电车再跟车巡游吧！');
       return;
+    }
+    if (next && this.possessedVillager) {
+      this.exitPossessionMode(null, { skipTween: true });
     }
     if (next && this.roamMode) {
       this.toggleRoamMode(false);
@@ -2694,6 +2883,9 @@ class DioramaApp {
     if (next === this.roamMode) return;
     if (next) {
       this.dismissQuickControlsCard(false);
+      if (this.possessedVillager) {
+        this.exitPossessionMode(null, { skipTween: true });
+      }
       if (this.followCam) this.toggleFollowCam(false);
       this.savedCameraPos.copy(this.camera.position);
       this.savedCameraTarget.copy(this.controls.target);
@@ -2795,7 +2987,277 @@ class DioramaApp {
     this.controls.update();
   }
 
+  hideVillagerPossessBubble() {
+    this._pendingPossessVillager = null;
+    document.getElementById('villager-possess-bubble')?.classList.add('hidden');
+  }
+
+  showVillagerPossessBubble(villager) {
+    if (!villager || this.possessedVillager) {
+      this.hideVillagerPossessBubble();
+      return;
+    }
+    this._pendingPossessVillager = villager;
+    this._updateVillagerPossessBubblePosition(true);
+  }
+
+  _updateVillagerPossessBubblePosition(forceShow = false) {
+    const v = this._pendingPossessVillager;
+    const bubble = document.getElementById('villager-possess-bubble');
+    if (!v || !bubble || this.possessedVillager || !this.trainSys?.villagers?.includes(v)) {
+      if (this._pendingPossessVillager || (bubble && !bubble.classList.contains('hidden'))) {
+        this.hideVillagerPossessBubble();
+      }
+      return;
+    }
+    if (isIntroScreenOpen() || document.body.classList.contains('ui-hidden') || document.body.classList.contains('compact-mode')) {
+      bubble.classList.add('hidden');
+      return;
+    }
+    const vx = v.px ?? v.rawX ?? v.cx ?? 0;
+    const vy = (v.py ?? v.baseY ?? 0) + 0.34 * (v.scaleY || 0.84);
+    const vz = v.pz ?? v.rawZ ?? v.cz ?? 0;
+    const tmp = this._possessBubbleVec || (this._possessBubbleVec = new THREE.Vector3());
+    const camDir = this._possessBubbleDir || (this._possessBubbleDir = new THREE.Vector3());
+    tmp.set(vx, vy, vz);
+    this.camera.getWorldDirection(camDir);
+    if (
+      (tmp.x - this.camera.position.x) * camDir.x +
+      (tmp.y - this.camera.position.y) * camDir.y +
+      (tmp.z - this.camera.position.z) * camDir.z <= 0.05
+    ) {
+      bubble.classList.add('hidden');
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    tmp.project(this.camera);
+    if (tmp.z < -1 || tmp.z > 1) {
+      bubble.classList.add('hidden');
+      return;
+    }
+    const sx = (tmp.x * 0.5 + 0.5) * window.innerWidth;
+    const sy = (-tmp.y * 0.5 + 0.5) * window.innerHeight;
+    if (sx < 40 || sx > window.innerWidth - 40 || sy < 44 || sy > window.innerHeight - 60) {
+      bubble.classList.add('hidden');
+      return;
+    }
+    bubble.style.left = `${sx.toFixed(1)}px`;
+    bubble.style.top = `${sy.toFixed(1)}px`;
+    if (forceShow || bubble.classList.contains('hidden')) {
+      bubble.classList.remove('hidden');
+    }
+  }
+
+  enterPossessionMode(villager) {
+    if (!villager || !this.trainSys?.villagers?.includes(villager)) return false;
+    this.hideVillagerPossessBubble();
+    this.dismissQuickControlsCard(false);
+    this.closeAllPopovers();
+    this._cancelHoldDemolish();
+    this.releaseSpaceInteract();
+
+    const wasSubMode = this.followCam || this.roamMode;
+    const wasAlreadyPossessing = Boolean(this.possessedVillager);
+    if (this.followCam) this.toggleFollowCam(false);
+    if (this.roamMode) this.toggleRoamMode(false);
+    this.camTween = null;
+
+    if (!wasSubMode && !wasAlreadyPossessing) {
+      this.savedCameraPos.copy(this.camera.position);
+      this.savedCameraTarget.copy(this.controls.target);
+    }
+    if (!wasAlreadyPossessing) {
+      this._savedPossessNear = this.camera.near;
+      this._savedPossessFov = this.camera.fov;
+    }
+
+    const ok = this.trainSys.setPossessedVillager(villager, this.state, this.activeScenes || null);
+    if (!ok) return false;
+
+    this.possessedVillager = villager;
+    this.camera.near = 0.04;
+    if (!wasAlreadyPossessing) {
+      this.camera.fov = 50;
+    }
+    this.camera.updateProjectionMatrix();
+    this.controls.enabled = false;
+    this._possessLookYaw = 0;
+    this._possessLookPitch = 0;
+    this._possessLookIdleSec = 0;
+    this._possessLookDragging = false;
+    this._possessLookDrag = null;
+    this._possessPinchDist = null;
+    this._possessBannerPhotoPrompt = null;
+    this._possessBannerTextCache = '';
+
+    document.body.classList.add('possessing-mode');
+    document.getElementById('possess-banner')?.classList.remove('hidden');
+    document.getElementById('traveler-bubbles')?.classList.add('hidden');
+    syncTopBannerBodyClass();
+    this.refreshInteractControls();
+
+    const tipEl = document.getElementById('tool-tip');
+    if (tipEl) {
+      tipEl.textContent = '👀 第一人称跟随 · 拖动环视 · 滚轮/双指调焦 · Esc 退出';
+    }
+
+    const pose = this.trainSys.getPossessedPose();
+    if (pose) {
+      this._syncPossessBannerUi(pose);
+    }
+    this.updatePossessedCamera(0, true);
+    this.requestShadowRefresh();
+    return true;
+  }
+
+  exitPossessionMode(reasonToast = null, opts = {}) {
+    if (!this.possessedVillager) return;
+    this.trainSys?.clearPossessedVillager?.();
+    this.possessedVillager = null;
+    this._possessLookYaw = 0;
+    this._possessLookPitch = 0;
+    this._possessLookIdleSec = 0;
+    this._possessLookDragging = false;
+    this._possessLookDrag = null;
+    this._possessPinchDist = null;
+    this._possessBannerPhotoPrompt = null;
+    this._possessBannerTextCache = '';
+
+    this.camera.near = this._savedPossessNear ?? 0.1;
+    const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+    this.camera.fov = this._savedPossessFov ?? this.getOverviewBaseFov(aspect);
+    this._savedPossessNear = null;
+    this._savedPossessFov = null;
+    this.camera.updateProjectionMatrix();
+
+    document.body.classList.remove('possessing-mode');
+    document.getElementById('possess-banner')?.classList.add('hidden');
+    document.getElementById('btn-possess-photo')?.classList.remove('photo-prompt');
+    const txtEl = document.getElementById('possess-banner-text');
+    if (txtEl) txtEl.textContent = '🚶 正在跟随 · 一位游客';
+    document.getElementById('traveler-bubbles')?.classList.remove('hidden');
+    syncTopBannerBodyClass();
+
+    const tipEl = document.getElementById('tool-tip');
+    if (tipEl) {
+      tipEl.textContent = this._getDefaultToolTip(this.currentTool);
+    }
+
+    this.controls.enabled = true;
+    this.refreshInteractControls();
+    this.atmosphere.setShadowFocus(0, 0, 10.2);
+    this.requestShadowRefresh();
+
+    if (opts?.skipTween) {
+      this.camera.position.copy(this.savedCameraPos);
+      this.controls.target.copy(this.savedCameraTarget);
+      this.camTween = null;
+    } else {
+      this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.48);
+    }
+
+    if (reasonToast) {
+      this.showToast('👀', reasonToast);
+    }
+  }
+
+  switchPossessedVillager() {
+    if (!this.possessedVillager || !this.trainSys?.villagers) return false;
+    const nextV = pickNextPossessionVillager(this.trainSys.villagers, this.possessedVillager);
+    if (!nextV) {
+      this.showToast('👀', '附近暂时没有其他可切换的游客哦');
+      return false;
+    }
+    const ok = this.trainSys.setPossessedVillager(nextV, this.state, this.activeScenes || null);
+    if (!ok) return false;
+    this.possessedVillager = nextV;
+    this._possessLookYaw = 0;
+    this._possessLookPitch = 0;
+    this._possessLookIdleSec = 0;
+    this._possessLookDragging = false;
+    this._possessLookDrag = null;
+    this._possessBannerPhotoPrompt = null;
+    this._possessBannerTextCache = '';
+    const pose = this.trainSys.getPossessedPose();
+    if (pose) {
+      this._syncPossessBannerUi(pose);
+    }
+    this.updatePossessedCamera(0, true);
+    this.showToast('🔄', '已切换跟随另一位游客');
+    return true;
+  }
+
+  _syncPossessBannerUi(pose) {
+    if (!pose) return;
+    const textEl = document.getElementById('possess-banner-text');
+    const photoBtn = document.getElementById('btn-possess-photo');
+    const isPhoto = pose.action === 'photo';
+    let nextText = '🚶 正在跟随 · 一位游客';
+    if (isPhoto) {
+      nextText = '📷 TA 在拍照，你也来一张？';
+    } else if (pose.yieldAtCrossing) {
+      nextText = '道口栏杆已放下，正在等电车…';
+    }
+    if (textEl && this._possessBannerTextCache !== nextText) {
+      this._possessBannerTextCache = nextText;
+      textEl.textContent = nextText;
+    }
+    if (photoBtn && this._possessBannerPhotoPrompt !== isPhoto) {
+      this._possessBannerPhotoPrompt = isPhoto;
+      photoBtn.classList.toggle('photo-prompt', isPhoto);
+    }
+  }
+
+  updatePossessedCamera(dt, snap = false) {
+    if (!this.possessedVillager) return;
+    const pose = this.trainSys?.getPossessedPose?.();
+    if (!pose || !this.trainSys?.villagers?.includes(this.possessedVillager)) {
+      this.exitPossessionMode('布局变化，已回到俯瞰视角');
+      return;
+    }
+
+    if (!this._possessLookDragging && !snap) {
+      this._possessLookIdleSec += dt;
+      const nextLook = stepPossessLookReturn(
+        this._possessLookYaw,
+        this._possessLookPitch,
+        this._possessLookIdleSec,
+        dt
+      );
+      this._possessLookYaw = nextLook.yaw;
+      this._possessLookPitch = nextLook.pitch;
+    }
+
+    const eyePos = this._possessTmpEye || (this._possessTmpEye = new THREE.Vector3());
+    eyePos.set(pose.eyeX, pose.eyeY, pose.eyeZ);
+
+    const totalYaw = pose.yaw + this._possessLookYaw;
+    const totalPitch = this._possessLookPitch;
+    const cosPitch = Math.cos(totalPitch);
+    const lookDist = 4.0;
+    const lookTgt = this._possessTmpLook || (this._possessTmpLook = new THREE.Vector3());
+    lookTgt.set(
+      pose.eyeX + Math.sin(totalYaw) * cosPitch * lookDist,
+      pose.eyeY + Math.sin(totalPitch) * lookDist,
+      pose.eyeZ + Math.cos(totalYaw) * cosPitch * lookDist
+    );
+
+    if (snap) {
+      this.camera.position.copy(eyePos);
+      this.controls.target.copy(lookTgt);
+    } else {
+      const posK = Math.min(1, dt * 16);
+      const lookK = this._possessLookDragging ? Math.min(1, dt * 26) : Math.min(1, dt * 10);
+      this.camera.position.lerp(eyePos, posK);
+      this.controls.target.lerp(lookTgt, lookK);
+    }
+    this.camera.lookAt(this.controls.target);
+    this.atmosphere.setShadowFocus(pose.eyeX, pose.eyeZ, 4.8);
+    this._syncPossessBannerUi(pose);
+  }
+
   startGrowThemedTown(themeId) {
+    if (this.possessedVillager) this.exitPossessionMode('布局变化，已回到俯瞰视角');
     if (this.growJob) this.finishGrowThemedTown(false);
     this._lastBuildCell = null;
     document.getElementById('modal-world')?.classList.add('hidden');
@@ -2898,7 +3360,7 @@ class DioramaApp {
     this.rebuildAllTiles();
     this.trainSys.ensureTrainCount(this.state, this.trainCount, this.currentSkin);
     this.trainSys.revalidateAllTrains(this.state);
-    this.trainSys.rebuildCritters(this.state);
+    this._rebuildCrittersSafely();
     const newly = syncUnlockedTools(this.state, { includeTiles: false });
     this.refreshToolLockUi(newly);
     this._lastBuildCell = null;
@@ -3141,6 +3603,7 @@ class DioramaApp {
 
   focusAndOpenTraveler(wishId) {
     if (!wishId) return;
+    if (this.possessedVillager) this.exitPossessionMode(null, { skipTween: true });
     if (this.followCam) this.toggleFollowCam(false);
     if (this.roamMode) this.toggleRoamMode(false);
     const pos = this.travelerSys?.getTravelerWorldPos(wishId);
@@ -3352,6 +3815,7 @@ class DioramaApp {
   }
 
   startOnboarding(replayMode = false) {
+    if (this.possessedVillager) this.exitPossessionMode(null, { skipTween: true });
     if (this.followCam) this.toggleFollowCam(false);
     if (this.roamMode) this.toggleRoamMode(false);
     this.closeAllPopovers();
@@ -3874,9 +4338,15 @@ class DioramaApp {
     const prevHints = this.guideHintsGroup ? this.guideHintsGroup.visible : true;
     const badge = document.getElementById('hover-badge');
     const prevBadgeHidden = badge ? badge.classList.contains('hidden') : true;
+    const possessBanner = document.getElementById('possess-banner');
+    const prevPossessBannerHidden = possessBanner ? possessBanner.classList.contains('hidden') : true;
+    const possessBubble = document.getElementById('villager-possess-bubble');
+    const prevPossessBubbleHidden = possessBubble ? possessBubble.classList.contains('hidden') : true;
     this.hoverBox.visible = false;
     if (this.guideHintsGroup) this.guideHintsGroup.visible = false;
     badge?.classList.add('hidden');
+    possessBanner?.classList.add('hidden');
+    possessBubble?.classList.add('hidden');
     this.requestShadowRefresh();
     this.renderSceneFrame();
     const title = document.getElementById('postcard-title-input').value;
@@ -3889,6 +4359,8 @@ class DioramaApp {
     this.hoverBox.visible = prevHover;
     if (this.guideHintsGroup) this.guideHintsGroup.visible = prevHints;
     if (badge && !prevBadgeHidden) badge.classList.remove('hidden');
+    if (possessBanner && !prevPossessBannerHidden) possessBanner.classList.remove('hidden');
+    if (possessBubble && !prevPossessBubbleHidden) possessBubble.classList.remove('hidden');
     document.getElementById('postcard-preview-img').src = this.lastPostcardUrl;
   }
 
@@ -4158,6 +4630,7 @@ class DioramaApp {
           timeMode: this.atmosphere?.timeMode || 'day',
           weatherMode: this.atmosphere?.weatherMode || 'clear',
         },
+        activeScenes: this.activeScenes || null,
         onVillagerEmote: (wx, wy, wz, emoji) => this.showVillagerEmote(wx, wy, wz, emoji),
       }
     );
@@ -4165,6 +4638,8 @@ class DioramaApp {
     if (this.followCam) {
       this.updateFollowCamera(dt);
       this.atmosphere.setShadowFocus(this.controls.target.x, this.controls.target.z, 5.2);
+    } else if (this.possessedVillager) {
+      this.updatePossessedCamera(dt);
     } else if (this.camTween) {
       this.camTween.age += dt;
       const p = Math.min(1, this.camTween.age / this.camTween.duration);
@@ -4200,8 +4675,11 @@ class DioramaApp {
       this.camera.updateMatrixWorld();
       const introOpen = isIntroScreenOpen();
       this.travelerSys.update(introOpen ? 0 : dt, this.elapsedTime, this.camera, this.state, {
-        hideBubbles: (this.followCam && this.followCabView) || introOpen,
+        hideBubbles: (this.followCam && this.followCabView) || Boolean(this.possessedVillager) || introOpen,
       });
+      if (this._pendingPossessVillager && !this.possessedVillager) {
+        this._updateVillagerPossessBubblePosition();
+      }
       const sig = this.travelerSys.logic.entries.map(e => `${e.wishId}:${e.phase}`).join('|');
       if (sig !== this._lastTravelerSig) {
         this._lastTravelerSig = sig;

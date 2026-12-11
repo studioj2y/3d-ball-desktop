@@ -335,7 +335,7 @@ export function createIdlePowerLimiter() {
 
 export function syncTopBannerBodyClass() {
   if (typeof document === 'undefined') return false;
-  const ids = ['follow-banner', 'roam-banner', 'grow-banner'];
+  const ids = ['follow-banner', 'roam-banner', 'grow-banner', 'possess-banner'];
   const anyVisible = ids.some(id => {
     const el = document.getElementById(id);
     return Boolean(el && !el.classList.contains('hidden'));
@@ -416,7 +416,7 @@ export function pickTownLightPositions(state, maxLights = 6, minSpacing = 2.6) {
 export function computeMiniatureDofParams(camDist, opts = {}) {
   const dist = Math.max(2.0, Number(camDist) || 34);
   const tier = Number.isFinite(opts.tier) ? opts.tier : 3;
-  const closeMacro = Boolean(opts.followCam || opts.roamMode);
+  const closeMacro = Boolean(opts.isMacro || opts.followCam || opts.roamMode || opts.possessing);
 
   if (closeMacro) {
     return {
@@ -1111,4 +1111,74 @@ export function shouldYieldAtCrossing(nextCell, crossings, threshold = 0.15) {
   const lim = Number.isFinite(threshold) ? threshold : 0.15;
   const cr = crossings.find(c => c && c.gx === nextCell.x && c.gz === nextCell.z);
   return Boolean(cr && Number(cr.closedAmt || 0) > lim);
+}
+
+/**
+ * 限幅第一人称附身环顾偏航角（约 ±115°）与俯仰角（约 -25°..+45°）
+ */
+export function clampPossessLookOffsets(yaw, pitch) {
+  const rawYaw = Number.isFinite(yaw) ? yaw : 0;
+  const rawPitch = Number.isFinite(pitch) ? pitch : 0;
+  return {
+    yaw: Math.max(-2.0, Math.min(2.0, rawYaw)),
+    pitch: Math.max(-0.44, Math.min(0.78, rawPitch)),
+  };
+}
+
+/**
+ * 松手无拖拽超过 2.0 秒后，将第一人称环顾偏角平滑指数回正至行进方向
+ */
+export function stepPossessLookReturn(yaw, pitch, idleSec, dt) {
+  const y = Number.isFinite(yaw) ? yaw : 0;
+  const p = Number.isFinite(pitch) ? pitch : 0;
+  const idle = Number.isFinite(idleSec) ? idleSec : 0;
+  if (idle < 2.0) return { yaw: y, pitch: p };
+  const stepDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
+  const k = Math.exp(-2.8 * stepDt);
+  return {
+    yaw: y * k,
+    pitch: p * k,
+  };
+}
+
+/**
+ * 限幅第一人称附身视角 FOV（35°..70°）
+ */
+export function clampPossessFov(fov) {
+  const val = Number.isFinite(fov) ? fov : 50;
+  return Math.max(35, Math.min(70, val));
+}
+
+/**
+ * 挑选距离当前被附身游客最近的下一位游客（优先 2D 距离，缺失坐标时按索引顺位回退）
+ */
+export function pickNextPossessionVillager(villagers, current) {
+  if (!Array.isArray(villagers)) return null;
+  const valid = villagers.filter(Boolean);
+  if (valid.length < 2) return null;
+  const others = valid.filter(v => v !== current);
+  if (others.length === 0) return null;
+
+  const hasCur = Boolean(current && Number.isFinite(current.px) && Number.isFinite(current.pz));
+  if (hasCur) {
+    let best = null;
+    let bestDistSq = Infinity;
+    for (const v of others) {
+      if (!Number.isFinite(v.px) || !Number.isFinite(v.pz)) continue;
+      const dx = v.px - current.px;
+      const dz = v.pz - current.pz;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        best = v;
+      }
+    }
+    if (best) return best;
+  }
+
+  const curIdx = current ? valid.indexOf(current) : -1;
+  if (curIdx >= 0) {
+    return valid[(curIdx + 1) % valid.length];
+  }
+  return others[0];
 }

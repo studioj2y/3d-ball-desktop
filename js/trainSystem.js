@@ -13,6 +13,7 @@ import {
 } from './constants.js';
 import {
   gridToWorld,
+  worldToGrid,
   sampleTileSegment,
   getSegmentArcLength,
   pickExitDir,
@@ -26,6 +27,7 @@ import {
 } from './railGraph.js';
 import { createVolumetricBeamMaterial, applyWatercolorToon } from './meshBuilder.js';
 import { onTwos, MOTION_EASE } from './motionAndQuality.js';
+import { isWalkableRoadTile, sampleRoadSurfaceY } from './sceneRules.js';
 import {
   buildVillagerWalkPath,
   pickVillagerProfile,
@@ -33,6 +35,9 @@ import {
   stepVillagerBehavior,
   buildReversedPushPullTrail,
   resolveVillagerCollisions,
+  createPossessionState,
+  buildWanderRoute,
+  shouldYieldAtCrossing,
 } from './uxHelpers.js';
 
 const _TS_GATE_X = HALF_GRID + 0.5;
@@ -1389,6 +1394,10 @@ export class TrainAndLifeSystem {
     this.gullBodyInst = null;
     this.gullWingInst = null;
     this.boats = [];
+    this.possessedVillager = null;
+    this.possessState = null;
+    this._possessActiveScenes = null;
+    this._possessedPose = null;
   }
 
   ensureTrainCount(state, count, skinId) {
@@ -1451,6 +1460,7 @@ export class TrainAndLifeSystem {
    * 重建微缩生灵：Instanced 散步小居民（含祭典浴衣/参道行为标记）与海鸥 + 合并顶点色海上小船
    */
   rebuildCritters(state, sceneContext = null) {
+    this.clearPossessedVillager();
     const disposedMats = new Set();
     this.crittersGroup.traverse(o => {
       if ((o.isMesh || o.isInstancedMesh) && o.geometry && !o.geometry.userData?.sharedCache) {
@@ -1739,6 +1749,191 @@ export class TrainAndLifeSystem {
     return hit?.object?.userData?._villagerBucket?.[hit.instanceId] || null;
   }
 
+  _findWalkableCellNear(state, wx, wz, fallbackNode = null) {
+    if (!state || typeof state.inBounds !== 'function') return null;
+    if (fallbackNode && state.inBounds(fallbackNode.x, fallbackNode.z)) {
+      if (isWalkableRoadTile(state.getTile(fallbackNode.x, fallbackNode.z))) {
+        return { gx: fallbackNode.x, gz: fallbackNode.z };
+      }
+    }
+    const g = worldToGrid(wx, wz);
+    if (state.inBounds(g.gx, g.gz) && isWalkableRoadTile(state.getTile(g.gx, g.gz))) {
+      return g;
+    }
+    let best = null;
+    let bestD2 = Infinity;
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const cx = g.gx + dx;
+        const cz = g.gz + dz;
+        if (!state.inBounds(cx, cz)) continue;
+        if (!isWalkableRoadTile(state.getTile(cx, cz))) continue;
+        const w = gridToWorld(cx, cz);
+        const d2 = (w.wx - wx) ** 2 + (w.wz - wz) ** 2;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = { gx: cx, gz: cz };
+        }
+      }
+    }
+    return best;
+  }
+
+  _planNextPossessRoute(v, state) {
+    const ps = this.possessState;
+    if (!v || !ps || !state) return false;
+    const prevLast = ps.route && ps.route.length > 0 ? ps.route[ps.route.length - 1] : null;
+    const vx = v.rawX ?? v.px ?? v.cx ?? 0;
+    const vz = v.rawZ ?? v.pz ?? v.cz ?? 0;
+    const cell = this._findWalkableCellNear(state, vx, vz, prevLast);
+    if (!cell) {
+      ps.route = [];
+      ps.routePoi = null;
+      ps.routeIdx = 0;
+      ps.segFrac = 0;
+      return false;
+    }
+    const res = buildWanderRoute(state, cell.gx, cell.gz, {
+      activeScenes: this._possessActiveScenes || null,
+      recentPois: ps.recentPois,
+    });
+    ps.route = Array.isArray(res.path) ? res.path : [];
+    ps.routePoi = res.poi || null;
+    ps.routeIdx = 0;
+    ps.segFrac = 0;
+    ps.yieldAtCrossing = false;
+    if (res.key) {
+      ps.recentPois.push(res.key);
+      if (ps.recentPois.length > 3) {
+        ps.recentPois.splice(0, ps.recentPois.length - 3);
+      }
+    }
+    return ps.route.length > 0;
+  }
+
+  _samplePossessRoadY(state, curNode, nextNode, frac) {
+    if (!curNode) return 0.565;
+    const curTile = state?.getTile?.(curNode.x, curNode.z);
+    const nextTile = nextNode ? state?.getTile?.(nextNode.x, nextNode.z) : null;
+    if (!nextNode || curNode === nextNode) {
+      return curTile ? sampleRoadSurfaceY(curTile, 0.5) : (curNode.y || 0.565);
+    }
+    const f = Math.max(0, Math.min(1, frac));
+    const curTaiko = Boolean(curNode.isTaiko);
+    const nextTaiko = Boolean(nextNode.isTaiko);
+    if (curTaiko || nextTaiko) {
+      if (f < 0.5) {
+        if (curTaiko) {
+          return sampleRoadSurfaceY(curTile, 0.5 + f);
+        }
+        const y0 = curTile ? sampleRoadSurfaceY(curTile, 0.5) : curNode.y;
+        const yEdge = nextTile ? sampleRoadSurfaceY(nextTile, 0) : nextNode.y;
+        return y0 + (yEdge - y0) * (f * 2);
+      }
+      if (nextTaiko) {
+        return sampleRoadSurfaceY(nextTile, f - 0.5);
+      }
+      const yEdge = curTile ? sampleRoadSurfaceY(curTile, 1.0) : curNode.y;
+      const y1 = nextTile ? sampleRoadSurfaceY(nextTile, 0.5) : nextNode.y;
+      return yEdge + (y1 - yEdge) * ((f - 0.5) * 2);
+    }
+    const yA = curTile ? sampleRoadSurfaceY(curTile, 0.5) : (curNode.y || 0.565);
+    const yB = nextTile ? sampleRoadSurfaceY(nextTile, 0.5) : (nextNode.y || yA);
+    return yA + (yB - yA) * f;
+  }
+
+  _syncPossessedPose(hop = 0) {
+    const v = this.possessedVillager;
+    const ps = this.possessState;
+    if (!v || !ps) {
+      this._possessedPose = null;
+      return null;
+    }
+    const px = Number.isFinite(v.px) ? v.px : (v.rawX ?? v.cx ?? 0);
+    const pz = Number.isFinite(v.pz) ? v.pz : (v.rawZ ?? v.cz ?? 0);
+    const py = Number.isFinite(v.py) ? v.py : (v.baseY ?? 0);
+    const scaleY = Number.isFinite(v.scaleY) ? v.scaleY : 0.84;
+    this._possessedPose = {
+      eyeX: px,
+      eyeY: py + 0.195 * scaleY + hop * 0.35,
+      eyeZ: pz,
+      yaw: Number.isFinite(v.curYaw) ? v.curYaw : (v.phase || 0),
+      action: v.action || 'walk',
+      isChild: Boolean(v.isChild),
+      phase: ps.phase,
+      yieldAtCrossing: Boolean(ps.yieldAtCrossing),
+    };
+    return this._possessedPose;
+  }
+
+  /**
+   * 附身指定游客：初始化长距离路网游走状态与第一人称视角位姿
+   */
+  setPossessedVillager(villager, state, activeScenes = null) {
+    if (!villager || !this.villagers.includes(villager)) return false;
+    if (this.possessedVillager && this.possessedVillager !== villager) {
+      this.possessedVillager.isPossessed = false;
+    }
+    this.possessedVillager = villager;
+    villager.isPossessed = true;
+    villager.forcedGoal = null;
+    villager.action = 'walk';
+    villager.actionAge = 0;
+    villager.actionTimer = 4.0;
+    villager.flashTimer = 0;
+
+    this.possessState = createPossessionState(villager.id ?? 0);
+    this._possessActiveScenes = activeScenes || null;
+    this._planNextPossessRoute(villager, state);
+
+    const ps = this.possessState;
+    if (ps.route.length >= 2) {
+      const p0 = ps.route[0];
+      const p1 = ps.route[1];
+      const vx = villager.px ?? villager.rawX ?? villager.cx ?? p0.wx;
+      const vz = villager.pz ?? villager.rawZ ?? villager.cz ?? p0.wz;
+      villager.curOffX = Math.max(-0.45, Math.min(0.45, vx - p0.wx));
+      villager.curOffZ = Math.max(-0.45, Math.min(0.45, vz - p0.wz));
+      villager.rawX = p0.wx + villager.curOffX;
+      villager.rawZ = p0.wz + villager.curOffZ;
+      villager.px = villager.rawX;
+      villager.pz = villager.rawZ;
+      villager.py = this._samplePossessRoadY(state, p0, p1, 0);
+      if (!Number.isFinite(villager.curYaw)) {
+        villager.curYaw = Math.atan2(p1.wx - p0.wx, p1.wz - p0.wz);
+      }
+    } else if (ps.route.length === 1) {
+      const p0 = ps.route[0];
+      villager.py = this._samplePossessRoadY(state, p0, null, 0);
+      if (!Number.isFinite(villager.curYaw)) {
+        villager.curYaw = villager.phase || 0;
+      }
+    }
+
+    this._syncPossessedPose(0);
+    return true;
+  }
+
+  /**
+   * 退出游客附身状态并清理第一人称位姿缓存
+   */
+  clearPossessedVillager() {
+    if (this.possessedVillager) {
+      this.possessedVillager.isPossessed = false;
+    }
+    this.possessedVillager = null;
+    this.possessState = null;
+    this._possessActiveScenes = null;
+    this._possessedPose = null;
+  }
+
+  /**
+   * 获取当前被附身游客的第一人称眼位与行为姿态
+   */
+  getPossessedPose() {
+    return this._possessedPose || null;
+  }
+
   /**
    * 召唤距离指定夏日祭摊位最近的一位游客，沿着邻接道路走向摊位前并弹出开心表情
    */
@@ -1976,6 +2171,10 @@ export class TrainAndLifeSystem {
       const envMood = callbacks?.envMood || {};
       let flashUsed = 0;
 
+      if (callbacks?.activeScenes !== undefined) {
+        this._possessActiveScenes = callbacks.activeScenes;
+      }
+
       for (const v of this.villagers) {
         if (!v.inst) continue;
 
@@ -1987,7 +2186,170 @@ export class TrainAndLifeSystem {
         let hop = 0;
         let sip = 0;
 
-        if (v.forcedGoal) {
+        if (v === this.possessedVillager && this.possessState) {
+          const ps = this.possessState;
+          switch (ps.phase) {
+            // Phase 2 预留：候车 / 乘车 / 下车状态机分支
+            case 'waitStation':
+            case 'ride':
+            case 'alight':
+            case 'walk':
+            default: {
+              if (ps.waitTimer > 0) {
+                ps.waitTimer = Math.max(0, ps.waitTimer - dt);
+                v.actionAge += dt;
+                ps.yieldAtCrossing = false;
+                const lastNode = ps.route[ps.route.length - 1];
+                if (lastNode) {
+                  const { ox, oz } = computeVillagerLaneOffset(
+                    Math.sin(v.curYaw || 0),
+                    Math.cos(v.curYaw || 0),
+                    v.laneSign,
+                    lastNode.isTaiko ? 0 : v.laneMag * 0.55,
+                    time,
+                    v.phase
+                  );
+                  v.curOffX += (ox - (v.curOffX || 0)) * laneLerp;
+                  v.curOffZ += (oz - (v.curOffZ || 0)) * laneLerp;
+                  v.rawX = lastNode.wx + v.curOffX;
+                  v.rawZ = lastNode.wz + v.curOffZ;
+                  v.py = this._samplePossessRoadY(state, lastNode, null, 0);
+                }
+                if (ps.routePoi && Number.isFinite(ps.routePoi.lookX) && Number.isFinite(ps.routePoi.lookZ)) {
+                  const lookW = gridToWorld(ps.routePoi.lookX, ps.routePoi.lookZ);
+                  const ldx = lookW.wx - (v.rawX ?? 0);
+                  const ldz = lookW.wz - (v.rawZ ?? 0);
+                  if (Math.hypot(ldx, ldz) > 0.05) {
+                    const baseLookYaw = Math.atan2(ldx, ldz);
+                    targetYaw = v.action === 'photo'
+                      ? baseLookYaw
+                      : baseLookYaw + Math.sin(v.actionAge * 1.6) * 0.16;
+                  }
+                }
+                if (v.action === 'emote') {
+                  hop = Math.abs(Math.sin(v.actionAge * (v.isChild ? 7.5 : 4.2))) * 0.008;
+                }
+                if (ps.waitTimer <= 0) {
+                  v.action = 'walk';
+                  v.actionAge = 0;
+                  ps.route = [];
+                  ps.routePoi = null;
+                  ps.routeIdx = 0;
+                  ps.segFrac = 0;
+                }
+              } else {
+                if (!Array.isArray(ps.route) || ps.route.length < 2 || ps.routeIdx >= ps.route.length - 1) {
+                  this._planNextPossessRoute(v, state);
+                }
+
+                if (ps.route.length >= 2 && ps.routeIdx < ps.route.length - 1) {
+                  v.action = 'walk';
+                  let curNode = ps.route[ps.routeIdx];
+                  let nextNode = ps.route[ps.routeIdx + 1];
+                  const yielding = shouldYieldAtCrossing(nextNode, dynamicRefs.crossings, 0.15) && ps.segFrac < 0.52;
+                  if (yielding) {
+                    ps.yieldAtCrossing = true;
+                    const dx = nextNode.wx - curNode.wx;
+                    const dz = nextNode.wz - curNode.wz;
+                    if (Math.hypot(dx, dz) > 1e-4) targetYaw = Math.atan2(dx, dz);
+                  } else {
+                    ps.yieldAtCrossing = false;
+                    const segLen = Math.max(0.25, Math.hypot(nextNode.wx - curNode.wx, nextNode.wz - curNode.wz));
+                    const walkSpeed = (v.speed || 0.36) * 1.15;
+                    ps.segFrac += (walkSpeed / segLen) * dt;
+                    while (ps.segFrac >= 1 && ps.routeIdx < ps.route.length - 1) {
+                      ps.segFrac -= 1;
+                      ps.routeIdx++;
+                      if (ps.routeIdx < ps.route.length - 1) {
+                        const upNext = ps.route[ps.routeIdx + 1];
+                        if (shouldYieldAtCrossing(upNext, dynamicRefs.crossings, 0.15)) {
+                          ps.segFrac = 0;
+                          ps.yieldAtCrossing = true;
+                          break;
+                        }
+                      }
+                    }
+
+                    if (ps.routeIdx >= ps.route.length - 1) {
+                      const arrNode = ps.route[ps.route.length - 1];
+                      ps.routeIdx = ps.route.length - 1;
+                      ps.segFrac = 0;
+                      ps.yieldAtCrossing = false;
+                      ps.waitTimer = 3.0 + Math.random() * 2.0;
+                      const poiKind = ps.routePoi?.kind || null;
+                      let arrAction = 'emote';
+                      if (poiKind === 'shrine' || poiKind === 'sakura_approach' || poiKind === 'coast' || poiKind === 'lighthouse') {
+                        arrAction = 'photo';
+                      } else if (poiKind === 'stall') {
+                        arrAction = v.lastAction === 'photo' ? 'drink' : 'photo';
+                      } else {
+                        arrAction = v.lastAction === 'drink' ? 'emote' : 'drink';
+                      }
+                      v.action = arrAction;
+                      v.lastAction = arrAction;
+                      v.actionAge = 0;
+                      v.actionDur = ps.waitTimer;
+                      v.actionTimer = ps.waitTimer;
+                      v.rawX = arrNode.wx + (v.curOffX || 0);
+                      v.rawZ = arrNode.wz + (v.curOffZ || 0);
+                      v.py = this._samplePossessRoadY(state, arrNode, null, 0);
+                      if (ps.routePoi && Number.isFinite(ps.routePoi.lookX) && Number.isFinite(ps.routePoi.lookZ)) {
+                        const lookW = gridToWorld(ps.routePoi.lookX, ps.routePoi.lookZ);
+                        const ldx = lookW.wx - v.rawX;
+                        const ldz = lookW.wz - v.rawZ;
+                        if (Math.hypot(ldx, ldz) > 0.05) {
+                          targetYaw = Math.atan2(ldx, ldz);
+                        }
+                      }
+                    } else {
+                      curNode = ps.route[ps.routeIdx];
+                      nextNode = ps.route[ps.routeIdx + 1];
+                      const f = Math.max(0, Math.min(1, ps.segFrac));
+                      const bx = curNode.wx + (nextNode.wx - curNode.wx) * f;
+                      const bz = curNode.wz + (nextNode.wz - curNode.wz) * f;
+                      const tx = nextNode.wx - curNode.wx;
+                      const tz = nextNode.wz - curNode.wz;
+                      const onBridge = Boolean(curNode.isTaiko || nextNode.isTaiko);
+                      const { ox, oz } = computeVillagerLaneOffset(
+                        tx,
+                        tz,
+                        v.laneSign,
+                        onBridge ? 0 : v.laneMag * 0.55,
+                        time,
+                        v.phase
+                      );
+                      v.curOffX += (ox - (v.curOffX || 0)) * laneLerp;
+                      v.curOffZ += (oz - (v.curOffZ || 0)) * laneLerp;
+                      v.rawX = bx + v.curOffX;
+                      v.rawZ = bz + v.curOffZ;
+                      v.py = this._samplePossessRoadY(state, curNode, nextNode, f);
+                      if (Math.hypot(tx, tz) > 1e-4) {
+                        targetYaw = Math.atan2(tx, tz);
+                      }
+                      if (!ps.yieldAtCrossing) {
+                        const walkPhase = time * v.hopFreq + v.phase;
+                        hop = Math.abs(Math.sin(walkPhase)) * v.hopAmp;
+                        waddleZ = Math.sin(walkPhase) * 0.055;
+                      }
+                    }
+                  }
+                } else {
+                  ps.waitTimer = 3.2;
+                  v.action = v.lastAction === 'photo' ? 'emote' : 'photo';
+                  v.lastAction = v.action;
+                  v.actionAge = 0;
+                  const standNode = ps.route[0];
+                  if (standNode) {
+                    v.rawX = standNode.wx;
+                    v.rawZ = standNode.wz;
+                    v.py = this._samplePossessRoadY(state, standNode, null, 0);
+                  }
+                }
+              }
+              break;
+            }
+          }
+        } else if (v.forcedGoal) {
           const fg = v.forcedGoal;
           const curX = v.rawX ?? v.cx ?? 0;
           const curZ = v.rawZ ?? v.cz ?? 0;
@@ -2174,6 +2536,18 @@ export class TrainAndLifeSystem {
       this._dummy.rotation.order = 'YXZ';
       for (const v of this.villagers) {
         if (!v.inst) continue;
+        if (v === this.possessedVillager) {
+          this._syncPossessedPose(v._hop || 0);
+          this._dummy.position.set(0, -10, 0);
+          this._dummy.rotation.set(0, 0, 0);
+          this._dummy.scale.set(0, 0, 0);
+          this._dummy.updateMatrix();
+          v.inst.setMatrixAt(v.instIdx, this._dummy.matrix);
+          this.villagerShadowInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+          if (this.villagerPhoneInst) this.villagerPhoneInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+          if (this.villagerDrinkInst) this.villagerDrinkInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+          continue;
+        }
         const px = v.px;
         const pz = v.pz;
         const py = v.py;
