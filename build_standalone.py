@@ -39,6 +39,7 @@ JS_ORDER_3D = [
     "js/desktopBridge.js",
     "js/worldState.js",
     "js/railGraph.js",
+    "js/sceneRules.js",
     "js/motionAndQuality.js",
     "js/uxHelpers.js",
     "js/shareCodec.js",

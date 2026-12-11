@@ -283,3 +283,58 @@ test('Lv.2+ vertical tunnel stacking and postcard photo mood criteria', () => {
   assert.equal(checkWishCondition('wish_onsen_lighthouse', m2, 10), true);
   assert.equal(checkWishCondition('wish_grand_town', m2, 10), true);
 });
+
+test('WorldState migrates legacy saves for scenesUnlocked, discoveredScenes, and heardSceneHints', () => {
+  const base = new WorldState('test_scene_save');
+  base.loadPreset('bottle');
+  assert.equal(base.scenesUnlocked, false);
+  assert.equal(base.discoveredScenes.size, 0);
+  assert.equal(base.heardSceneHints.size, 0);
+
+  // Legacy save with finaleShown: true and missing scene fields -> scenesUnlocked migrates to true
+  const legacyFinale = base.serialize();
+  delete legacyFinale.scenesUnlocked;
+  delete legacyFinale.discoveredScenes;
+  delete legacyFinale.heardSceneHints;
+  legacyFinale.finaleShown = true;
+
+  const restoredFinale = new WorldState('test_scene_save');
+  assert.equal(restoredFinale.deserialize(legacyFinale), true);
+  assert.equal(restoredFinale.scenesUnlocked, true);
+  assert.equal(restoredFinale.discoveredScenes.size, 0);
+  assert.equal(restoredFinale.heardSceneHints.size, 0);
+
+  // Legacy save with finaleShown: false and missing scene fields -> scenesUnlocked remains false
+  const legacyPreFinale = base.serialize();
+  delete legacyPreFinale.scenesUnlocked;
+  delete legacyPreFinale.discoveredScenes;
+  delete legacyPreFinale.heardSceneHints;
+  legacyPreFinale.finaleShown = false;
+
+  const restoredPre = new WorldState('test_scene_save');
+  assert.equal(restoredPre.deserialize(legacyPreFinale), true);
+  assert.equal(restoredPre.scenesUnlocked, false);
+  assert.equal(restoredPre.discoveredScenes.size, 0);
+  assert.equal(restoredPre.heardSceneHints.size, 0);
+
+  // Round-trip serialize/deserialize preserves all 3 fields and filters invalid entries
+  const active = new WorldState('test_scene_save');
+  active.scenesUnlocked = true;
+  active.discoveredScenes.add('summer_festival');
+  active.heardSceneHints.add('sakura_approach');
+  const payload = active.serialize();
+  assert.equal(payload.scenesUnlocked, true);
+  assert.deepEqual(payload.discoveredScenes, ['summer_festival']);
+  assert.deepEqual(payload.heardSceneHints, ['sakura_approach']);
+
+  const roundTripped = new WorldState('test_scene_save');
+  assert.equal(roundTripped.deserialize(payload), true);
+  assert.equal(roundTripped.scenesUnlocked, true);
+  assert.deepEqual([...roundTripped.discoveredScenes], ['summer_festival']);
+  assert.deepEqual([...roundTripped.heardSceneHints], ['sakura_approach']);
+
+  roundTripped.resetAllToFresh();
+  assert.equal(roundTripped.scenesUnlocked, false);
+  assert.equal(roundTripped.discoveredScenes.size, 0);
+  assert.equal(roundTripped.heardSceneHints.size, 0);
+});

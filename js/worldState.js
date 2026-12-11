@@ -95,6 +95,9 @@ export class WorldState {
     this.selectedStamp = 'classic';
     this.highestRank = 1;
     this.finaleShown = false;
+    this.scenesUnlocked = false;
+    this.discoveredScenes = new Set();
+    this.heardSceneHints = new Set();
     this.prefs = createDefaultPrefs();
     this.initBlank();
   }
@@ -117,6 +120,9 @@ export class WorldState {
     this.selectedStamp = 'classic';
     this.highestRank = 1;
     this.finaleShown = false;
+    this.scenesUnlocked = false;
+    this.discoveredScenes = new Set();
+    this.heardSceneHints = new Set();
     this.prefs = createDefaultPrefs();
     this.loadPreset('bottle');
   }
@@ -544,6 +550,9 @@ export class WorldState {
       selectedStamp: this.selectedStamp,
       highestRank: this.highestRank,
       finaleShown: Boolean(this.finaleShown),
+      scenesUnlocked: Boolean(this.scenesUnlocked),
+      discoveredScenes: [...this.discoveredScenes],
+      heardSceneHints: [...this.heardSceneHints],
       prefs: {
         ...this.prefs,
         audio: { ...(this.prefs?.audio || createDefaultPrefs().audio) },
@@ -623,6 +632,19 @@ export class WorldState {
     this.selectedStamp = data.selectedStamp || 'classic';
     this.highestRank = Math.max(1, Number(data.highestRank) || 1);
     this.finaleShown = Boolean(data.finaleShown);
+    this.scenesUnlocked = (data.scenesUnlocked !== undefined && data.scenesUnlocked !== null)
+      ? Boolean(data.scenesUnlocked)
+      : Boolean(this.finaleShown);
+    this.discoveredScenes = new Set(
+      Array.isArray(data.discoveredScenes)
+        ? data.discoveredScenes.filter(x => typeof x === 'string' && x.length > 0)
+        : []
+    );
+    this.heardSceneHints = new Set(
+      Array.isArray(data.heardSceneHints)
+        ? data.heardSceneHints.filter(x => typeof x === 'string' && x.length > 0)
+        : []
+    );
     this.prefs = this.mergePrefs(data.prefs);
 
     const hasProgress = this.completedWishes.length > 0 || this.totalTrips > 0;
