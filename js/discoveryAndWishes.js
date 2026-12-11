@@ -18,6 +18,7 @@ import {
   PORTAL_WEST,
   PORTAL_EAST,
 } from './railGraph.js';
+import { evaluateScenes } from './sceneRules.js';
 
 /**
  * 扫描当前生态箱世界，提取全部拓扑、建筑、植被与列车统计特征
@@ -123,6 +124,8 @@ export function inspectWorldMetrics(state, activeTrainCount = 1) {
   const hasNightSpecialPhoto = moods.has('photo_skin_night_starry') || moods.has('photo_skin_night_steam');
   const hasSeasonPhoto = moods.has('weather_sakura') || moods.has('weather_snow');
   const capturedMoodComboCount = [...moods].filter(k => k.startsWith('photo_combo_')).length;
+  const hasSummerFestival = (evaluateScenes(state, { ignoreLock: true }).get('summer_festival')?.length || 0) > 0;
+  const hasFestivalNightPhoto = moods.has('festival_night_photo');
 
   return {
     landCount,
@@ -153,6 +156,8 @@ export function inspectWorldMetrics(state, activeTrainCount = 1) {
     hasSunsetPhoto,
     hasNightSpecialPhoto,
     hasSeasonPhoto,
+    hasSummerFestival,
+    hasFestivalNightPhoto,
     capturedMoodComboCount,
     distinctVarietyCount: distinctTypes.size,
     activeTrainCount,
@@ -342,6 +347,23 @@ export function getWishChecklist(wishId, metrics, discoveredCount = 0) {
             action: 'photoMood',
             targetWeather: 'sakura',
             tip: '已切至樱吹雪，存入相册或下载留影',
+          },
+        },
+      ];
+    case 'wish_summer_festival':
+      return [
+        {
+          label: `夏日祭商店街 (${metrics.hasSummerFestival ? 1 : 0}/1)`,
+          ok: Boolean(metrics.hasSummerFestival),
+          guide: { tool: 'house', hint: 'festival_street', tip: '沿着同一条石板路在旁建起 4 间同层高的町屋小店' },
+        },
+        {
+          label: `黄昏或夜晚祭典留影 (${metrics.hasFestivalNightPhoto ? 1 : 0}/1)`,
+          ok: Boolean(metrics.hasFestivalNightPhoto),
+          guide: {
+            action: 'photoMood',
+            targetTime: 'night',
+            tip: '祭典开张后切换「🌆 黄昏」或「🌙 夜晚」拍并保存明信片',
           },
         },
       ];

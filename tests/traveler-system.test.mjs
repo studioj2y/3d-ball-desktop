@@ -6,9 +6,12 @@ import { inspectWorldMetrics, getWishChecklist } from '../js/discoveryAndWishes.
 import { PORTAL_WEST, PORTAL_EAST, gridToWorld } from '../js/railGraph.js';
 import {
   TRAVELER_VISUALS,
+  TRAVELER_BUBBLE_ICONS,
+  CLUE_TRAVELER_VISUAL,
   computeNextTravelerPhase,
   TravelerStateMachine,
 } from '../js/travelerLogic.js';
+import { TRAVELER_CARD_META, getScenePostcardUrl } from '../js/travelerArt.js';
 
 function _buildWishStatuses(state, activeTrainCount = 1) {
   const metrics = inspectWorldMetrics(state, activeTrainCount);
@@ -24,7 +27,7 @@ function _buildWishStatuses(state, activeTrainCount = 1) {
   });
 }
 
-test('TRAVELER_VISUALS covers all 9 travelers with exact spec §5.5.4 hexes, props, and hats', () => {
+test('TRAVELER_VISUALS covers all 10 travelers with exact hexes, props, hats, and scene postcard URLs', () => {
   const expected = {
     wish_loop_bridge: { coat: '#9AB281', accent: '#D15B41', hair: '#262F38', skin: '#FDE6CF', prop: 'scarf', hat: '#F1D075' },
     wish_crossing_sakura: { coat: '#ECA5AE', accent: '#F7F0DF', hair: '#5D3D30', skin: '#FBE1D0', prop: 'camera', hat: '#F5E8CE' },
@@ -34,10 +37,12 @@ test('TRAVELER_VISUALS covers all 9 travelers with exact spec §5.5.4 hexes, pro
     wish_onsen_lighthouse: { coat: '#43658B', accent: '#EBE1CC', hair: '#3B2E26', skin: '#F9D5B5', prop: 'brush', hat: '#763945' },
     wish_dual_loop: { coat: '#33466B', accent: '#F4ECE0', hair: '#252932', skin: '#FCE2CE', prop: 'hairpin', hat: null },
     wish_four_flora: { coat: '#9DC0A0', accent: '#FAF2DF', hair: '#9E7043', skin: '#FCE1CC', prop: 'flowers', hat: null },
+    wish_summer_festival: { coat: '#324B74', accent: '#E86A54', hair: '#25262B', skin: '#FCE0C9', prop: 'fan', hat: '#F4ECE0' },
     wish_grand_town: { coat: '#F6EAC8', accent: '#C13646', hair: null, skin: '#D88A48', skinSecondary: '#FAF3E8', prop: 'bowtie', hat: '#293D5C' },
   };
 
-  assert.equal(Object.keys(TRAVELER_VISUALS).length, 9);
+  assert.equal(WISHES.length, 10);
+  assert.equal(Object.keys(TRAVELER_VISUALS).length, 10);
   for (const w of WISHES) {
     const actual = TRAVELER_VISUALS[w.id];
     const exp = expected[w.id];
@@ -51,7 +56,14 @@ test('TRAVELER_VISUALS covers all 9 travelers with exact spec §5.5.4 hexes, pro
     if (exp.skinSecondary) {
       assert.equal(actual.skinSecondary.toUpperCase(), exp.skinSecondary.toUpperCase());
     }
+    assert.ok(TRAVELER_BUBBLE_ICONS[w.id], `Missing bubble icon for ${w.id}`);
+    assert.ok(TRAVELER_CARD_META[w.id], `Missing TRAVELER_CARD_META for ${w.id}`);
   }
+  assert.equal(TRAVELER_BUBBLE_ICONS.wish_summer_festival, '🎆');
+  assert.ok(CLUE_TRAVELER_VISUAL && CLUE_TRAVELER_VISUAL.coat && CLUE_TRAVELER_VISUAL.skin);
+  assert.ok(getScenePostcardUrl('summer_festival').startsWith('data:image/webp;base64,'));
+  assert.ok(getScenePostcardUrl('sakura_approach').startsWith('data:image/webp;base64,'));
+  assert.equal(getScenePostcardUrl('nonexistent_scene'), '');
 });
 
 test('computeNextTravelerPhase handles arrival-already-ready and ready->heard/waiting regression', () => {
@@ -274,4 +286,70 @@ test('relocateIfBlocked recomputes yaw when arriving traveler is redirected', ()
   const { wx: nextWx, wz: nextWz } = gridToWorld(entry.gx, entry.gz);
   const expectedYaw = Math.atan2(nextWx - entry.wx, nextWz - entry.wz);
   assert.ok(Math.abs(entry.yaw - expectedYaw) < 1e-6);
+});
+
+test('clue traveler spawns after finaleShown for unheard & unrealized scenes, survives syncFromState, skips realized scenes, and leaves on dismiss', () => {
+  const st = new WorldState('test_clue_trv');
+  st.loadPreset('bottle');
+  st.completedWishes = WISHES.map(w => w.id);
+
+  // Before finaleShown -> never spawns
+  const sm = new TravelerStateMachine();
+  sm.syncFromState(st, _buildWishStatuses(st), { instant: true });
+  sm.syncClueTravelers(st, 200, { delaySec: 120 });
+  assert.equal(sm.getActiveClueEntry(), null);
+
+  // Once finaleShown is true (and summer_festival already realized) -> spawns sakura_approach after delay
+  st.finaleShown = true;
+  st.discoveredScenes.add('summer_festival');
+  sm.syncClueTravelers(st, 50, { delaySec: 120 });
+  assert.equal(sm.getActiveClueEntry(), null);
+
+  sm.syncClueTravelers(st, 80, { delaySec: 120 });
+  const clue = sm.getActiveClueEntry();
+  assert.ok(clue, 'expected clue traveler after delaySec');
+  assert.equal(clue.kind, 'clue');
+  assert.equal(clue.sceneId, 'sakura_approach');
+  assert.equal(clue.wishId, 'clue_sakura_approach');
+  assert.equal(clue.title, '落樱石阶参道');
+  assert.ok(typeof clue.hintLine === 'string' && clue.hintLine.length > 10);
+  assert.deepEqual(clue.visual, CLUE_TRAVELER_VISUAL);
+
+  // syncFromState must preserve active clue traveler until heard or discovered
+  sm.syncFromState(st, _buildWishStatuses(st));
+  assert.equal(sm.getActiveClueEntry()?.sceneId, 'sakura_approach');
+
+  // Dismiss marks heardSceneHints and transitions entry to leaving
+  assert.equal(sm.dismissClueTraveler('sakura_approach', st), true);
+  assert.equal(st.heardSceneHints.has('sakura_approach'), true);
+  assert.equal(sm.getActiveClueEntry(), null);
+  assert.equal(sm.getEntry('clue_sakura_approach')?.phase, 'leaving');
+  sm.step(3.1, st);
+  assert.equal(sm.getEntry('clue_sakura_approach'), null);
+
+  // No more unheard/unrealized scenes -> stays null
+  sm.syncClueTravelers(st, 200, { delaySec: 10 });
+  assert.equal(sm.getActiveClueEntry(), null);
+
+  // If player already self-discovered sakura_approach without hearing hint, clue traveler must NOT spawn
+  const stRealized = new WorldState('test_clue_realized');
+  stRealized.loadPreset('bottle');
+  stRealized.completedWishes = WISHES.map(w => w.id);
+  stRealized.finaleShown = true;
+  stRealized.discoveredScenes.add('sakura_approach');
+  const smRealized = new TravelerStateMachine();
+  smRealized.syncClueTravelers(stRealized, 200, { delaySec: 10 });
+  assert.equal(smRealized.getActiveClueEntry(), null);
+
+  // Does not spawn while a story traveler is still leaving
+  const stLeaving = new WorldState('test_clue_leaving');
+  stLeaving.loadPreset('bottle');
+  stLeaving.completedWishes = WISHES.slice(0, -1).map(w => w.id);
+  const smLeaving = new TravelerStateMachine();
+  smLeaving.syncFromState(stLeaving, _buildWishStatuses(stLeaving), { instant: true });
+  stLeaving.completedWishes.push('wish_grand_town');
+  stLeaving.finaleShown = true;
+  smLeaving.startLeaving('wish_grand_town', stLeaving);
+  smLeaving.syncClueTravelers(stLeaving, 200, { delaySec: 10 });
+  assert.equal(smLeaving.getActiveClueEntry(), null);
 });

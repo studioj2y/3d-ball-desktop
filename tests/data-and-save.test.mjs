@@ -338,3 +338,50 @@ test('WorldState migrates legacy saves for scenesUnlocked, discoveredScenes, and
   assert.equal(roundTripped.discoveredScenes.size, 0);
   assert.equal(roundTripped.heardSceneHints.size, 0);
 });
+
+test('wish_summer_festival checks festival layout + dusk/night photo', () => {
+  assert.equal(WISHES.length, 10);
+  const festIdx = WISHES.findIndex(w => w.id === 'wish_summer_festival');
+  const grandIdx = WISHES.findIndex(w => w.id === 'wish_grand_town');
+  assert.equal(festIdx, 8);
+  assert.equal(grandIdx, 9);
+
+  const st = new WorldState('test_fest_wish');
+  st.initBlank();
+  for (let x = 4; x <= 7; x++) {
+    st.getTile(x, 8).level = 1;
+    st.getTile(x, 8).road = true;
+    st.getTile(x, 7).level = 1;
+    st.getTile(x, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  }
+
+  // Festival street built, but no photo yet
+  const m0 = inspectWorldMetrics(st, 1);
+  assert.equal(m0.hasSummerFestival, true);
+  assert.equal(m0.hasFestivalNightPhoto, false);
+  assert.equal(checkWishCondition('wish_summer_festival', m0), false);
+
+  // Generic earlier time_sunset / time_night photos must NOT satisfy festival_night_photo
+  st.capturedMoods.add('time_sunset');
+  st.capturedMoods.add('time_night');
+  const m1 = inspectWorldMetrics(st, 1);
+  assert.equal(m1.hasFestivalNightPhoto, false);
+  assert.equal(checkWishCondition('wish_summer_festival', m1), false);
+
+  // Adding festival_night_photo completes the wish
+  st.capturedMoods.add('festival_night_photo');
+  const m2 = inspectWorldMetrics(st, 1);
+  assert.equal(m2.hasSummerFestival, true);
+  assert.equal(m2.hasFestivalNightPhoto, true);
+  assert.equal(checkWishCondition('wish_summer_festival', m2), true);
+
+  // Demolishing 1 house breaks festival street even with photo
+  st.getTile(7, 7).building = null;
+  const m3 = inspectWorldMetrics(st, 1);
+  assert.equal(m3.hasSummerFestival, false);
+  assert.equal(checkWishCondition('wish_summer_festival', m3), false);
+
+  // Direct boolean metrics override works cleanly for unit checks
+  assert.equal(checkWishCondition('wish_summer_festival', { hasSummerFestival: true, hasFestivalNightPhoto: true }), true);
+  assert.equal(checkWishCondition('wish_summer_festival', { hasSummerFestival: true, hasFestivalNightPhoto: false }), false);
+});

@@ -21,6 +21,7 @@ import {
   pickTravelerWaitCell,
   findNearestSafeLandCell,
 } from './guidance.js';
+import { SCENE_RULES } from './sceneRules.js';
 
 export const TRAVELER_VISUALS = {
   wish_loop_bridge: {
@@ -100,6 +101,16 @@ export const TRAVELER_VISUALS = {
     propLabel: '花环与手捧野花',
     hat: null,
   },
+  wish_summer_festival: {
+    coat: '#324B74',
+    accent: '#E86A54',
+    hair: '#25262B',
+    skin: '#FCE0C9',
+    prop: 'fan',
+    propLabel: '花火团扇',
+    hat: '#F4ECE0',
+    hatStyle: 'sunhat',
+  },
   wish_grand_town: {
     coat: '#F6EAC8',
     accent: '#C13646',
@@ -114,6 +125,17 @@ export const TRAVELER_VISUALS = {
   },
 };
 
+export const CLUE_TRAVELER_VISUAL = {
+  coat: '#6D658A',
+  accent: '#EFE5D2',
+  hair: '#3F3733',
+  skin: '#FCE0C9',
+  prop: 'scarf',
+  propLabel: '旅途行囊与披巾',
+  hat: '#D8B982',
+  hatStyle: 'cloche',
+};
+
 export const TRAVELER_BUBBLE_ICONS = {
   wish_loop_bridge: '🌉',
   wish_crossing_sakura: '🌸',
@@ -123,6 +145,7 @@ export const TRAVELER_BUBBLE_ICONS = {
   wish_onsen_lighthouse: '♨️',
   wish_dual_loop: '🚊',
   wish_four_flora: '🌿',
+  wish_summer_festival: '🎆',
   wish_grand_town: '🐈',
 };
 
@@ -291,6 +314,7 @@ export class TravelerStateMachine {
     this.entries = [];
     this.onboardingMode = false;
     this._lastStatusMap = new Map();
+    this._clueCooldownElapsed = 0;
   }
 
   getEntry(wishId) {
@@ -438,6 +462,7 @@ export class TravelerStateMachine {
     const reset = Boolean(opts?.reset);
     if (reset) {
       this.entries = [];
+      this._clueCooldownElapsed = 0;
     }
 
     const { dueWishIds } = getActiveChapterAndDueWishes(state);
@@ -451,6 +476,25 @@ export class TravelerStateMachine {
         if (!instant) {
           kept.push(entry);
         }
+        continue;
+      }
+      if (entry.kind === 'clue') {
+        const staleClue =
+          !state.finaleShown ||
+          Boolean(state.heardSceneHints?.has?.(entry.sceneId)) ||
+          Boolean(state.discoveredScenes?.has?.(entry.sceneId));
+        if (staleClue) {
+          if (!instant && entry.phase !== 'due') {
+            this._beginLeavingEntry(entry, state);
+            kept.push(entry);
+          }
+          continue;
+        }
+        if (instant) {
+          entry.phase = 'waiting';
+          entry.relocateTimer = null;
+        }
+        kept.push(entry);
         continue;
       }
       if (!dueSet.has(entry.wishId)) {
@@ -582,6 +626,123 @@ export class TravelerStateMachine {
       this._syncPendingDue(state, null, false);
       return true;
     }
+    if (entry.phase === 'leaving') return true;
+    this._beginLeavingEntry(entry, state);
+    return true;
+  }
+
+  _spawnClueEntry(rule, state, opts = {}) {
+    const wishId = `clue_${rule.id}`;
+    const occupied = this._collectOccupiedKeys();
+    const waitCell = pickTravelerWaitCell(state, wishId, [], occupied);
+    const { wx: toX, wz: toZ } = gridToWorld(waitCell.gx, waitCell.gz);
+    const toY = _tlGetSurfaceY(state, waitCell.gx, waitCell.gz);
+    const instant = Boolean(opts?.instant);
+
+    const entry = {
+      wishId,
+      kind: 'clue',
+      sceneId: rule.id,
+      title: rule.title,
+      hintLine: rule.clearHint,
+      visual: CLUE_TRAVELER_VISUAL,
+      phase: instant ? 'waiting' : 'due',
+      gx: waitCell.gx,
+      gz: waitCell.gz,
+      wx: toX,
+      wy: toY,
+      wz: toZ,
+      fromX: toX,
+      fromY: toY,
+      fromZ: toZ,
+      toX,
+      toY,
+      toZ,
+      yaw: 0,
+      ready: false,
+      heard: false,
+      checklist: [],
+      onboarding: false,
+      dueElapsed: 0,
+      arriveElapsed: 0,
+      arriveDuration: _tlARRIVE_DURATION,
+      relocateTimer: null,
+      relocateDuration: _tlRELOCATE_DURATION,
+      leaveElapsed: 0,
+      leaveWaveDuration: _tlLEAVE_WAVE_DURATION,
+      leaveDuration: _tlLEAVE_TOTAL_DURATION,
+      leaveAlpha: 1,
+      leaveFromX: toX,
+      leaveFromY: toY,
+      leaveFromZ: toZ,
+      leaveToX: toX,
+      leaveToY: toY,
+      leaveToZ: toZ,
+      idleAge: 0,
+      seed: (WISHES.length + 1) * 1.93,
+    };
+
+    this.entries.push(entry);
+    if (!instant) {
+      const spawn = _tlPickStationSpawn(state, null, waitCell.gx, waitCell.gz);
+      this._startArrivingFromSpawn(entry, spawn, state);
+    }
+    return entry;
+  }
+
+  /**
+   * 终章后定期检测并派遣未听闻且未实现的线索旅者
+   */
+  syncClueTravelers(state, dt, opts = {}) {
+    if (!state || !state.finaleShown) {
+      this._clueCooldownElapsed = 0;
+      return null;
+    }
+
+    const activeClue = this.getActiveClueEntry();
+    if (activeClue) {
+      if (state.heardSceneHints?.has?.(activeClue.sceneId) || state.discoveredScenes?.has?.(activeClue.sceneId)) {
+        this._beginLeavingEntry(activeClue, state);
+      }
+      return null;
+    }
+
+    const safeDt = Math.max(0, Number(dt) || 0);
+    this._clueCooldownElapsed += safeDt;
+
+    const delaySec = Number.isFinite(opts?.delaySec) ? Math.max(0, opts.delaySec) : 150;
+    if (this._clueCooldownElapsed < delaySec) return null;
+
+    if (this.entries.some(e => e.phase === 'leaving' || e.phase === 'due' || e.phase === 'arriving')) {
+      return null;
+    }
+
+    const nextRule = SCENE_RULES.find(
+      rule =>
+        rule.id !== 'summer_festival' &&
+        !state.heardSceneHints?.has?.(rule.id) &&
+        !state.discoveredScenes?.has?.(rule.id)
+    );
+    if (!nextRule) return null;
+
+    this._clueCooldownElapsed = 0;
+    return this._spawnClueEntry(nextRule, state, opts);
+  }
+
+  getActiveClueEntry() {
+    return this.entries.find(e => e.kind === 'clue' && e.phase !== 'leaving') || null;
+  }
+
+  dismissClueTraveler(sceneId, state) {
+    if (!sceneId) return false;
+    if (state) {
+      if (!(state.heardSceneHints instanceof Set)) {
+        state.heardSceneHints = new Set(Array.isArray(state.heardSceneHints) ? state.heardSceneHints : []);
+      }
+      state.heardSceneHints.add(sceneId);
+    }
+    const entry = this.entries.find(e => e.kind === 'clue' && e.sceneId === sceneId);
+    if (!entry) return false;
     if (entry.phase === 'leaving') return true;
     this._beginLeavingEntry(entry, state);
     return true;

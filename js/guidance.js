@@ -38,6 +38,7 @@ const _gdHINT_FALLBACK_TIPS = {
   tunnel_roof: '用 🛤️ 铁轨穿过 Lv.2+ 山坡成隧道，再在正上方叠建',
   slope: '堆出高一级山坡，再用石板小路连接两级台阶',
   land_free: '空地不足，用 ⛰️ 地形多扩展几格陆地吧',
+  festival_street: '先用 🧱 石板小路连出平缓街道，再沿着路边同层空地建起 4 间 🏮 町屋',
 };
 
 function _gdIsOpposite(d1, d2) {
@@ -173,6 +174,14 @@ function _gdMatchesHint(state, tile, x, z, hintKind, stations) {
       );
     case 'land_free':
       return tile.level >= 1 && !tile.building && (tile.trackMask === 0 || tile.level >= 2) && !tile.road && !tile.nature;
+    case 'festival_street':
+      return (
+        tile.level >= 1 &&
+        !tile.building &&
+        (tile.trackMask === 0 || tile.level >= 2) &&
+        !tile.road &&
+        _gdHasNeighbor(state, x, z, nb => nb.road && nb.level === tile.level)
+      );
     default:
       return false;
   }
@@ -272,7 +281,7 @@ export function getUnlockHintText(toolId) {
  * 旅人出场节奏：
  * - 第 1 章逐位出场
  * - 第 2 章同章未完成旅人同时在岛
- * - 第 3 章先同台出场「阿梅」与「小晴」，前 8 位旅人心愿全部完成后才压轴迎来终章「站长喵丸」
+ * - 第 3 章先同台出场「阿梅」与「小晴」，完成后迎来揭示心愿「烟火师阿夏」，前 9 位旅人心愿全部完成后才压轴迎来终章「站长喵丸」
  */
 export function getActiveChapterAndDueWishes(state) {
   const done = new Set(Array.isArray(state?.completedWishes) ? state.completedWishes : []);
@@ -286,9 +295,12 @@ export function getActiveChapterAndDueWishes(state) {
     return { chapter: 1, dueWishIds: [inChapter[0].id] };
   }
   if (minChapter === 3) {
-    const prelude = inChapter.filter(w => w.id !== 'wish_grand_town');
-    if (prelude.length > 0) {
-      return { chapter: 3, dueWishIds: prelude.map(w => w.id) };
+    const early = inChapter.filter(w => w.id !== 'wish_summer_festival' && w.id !== 'wish_grand_town');
+    if (early.length > 0) {
+      return { chapter: 3, dueWishIds: early.map(w => w.id) };
+    }
+    if (inChapter.some(w => w.id === 'wish_summer_festival')) {
+      return { chapter: 3, dueWishIds: ['wish_summer_festival'] };
     }
     return { chapter: 3, dueWishIds: ['wish_grand_town'], isFinaleDue: true };
   }

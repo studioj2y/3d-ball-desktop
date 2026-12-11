@@ -75,6 +75,11 @@ test('Chapter pacing returns 1 wish in ch1, 3 in ch2, Ch3 prelude before Cat, an
   st.completedWishes.push('wish_four_flora');
   assert.deepEqual(getActiveChapterAndDueWishes(st), {
     chapter: 3,
+    dueWishIds: ['wish_summer_festival'],
+  });
+  st.completedWishes.push('wish_summer_festival');
+  assert.deepEqual(getActiveChapterAndDueWishes(st), {
+    chapter: 3,
     dueWishIds: ['wish_grand_town'],
     isFinaleDue: true,
   });
@@ -86,10 +91,12 @@ test('computeHintCells covers all hint kinds including tunnel_roof and zero-cand
   const bottle = new WorldState('test_g');
   bottle.loadPreset('bottle');
   bottle.connectTrack(9, 4, 10, 4);
-  for (const kind of ['coast', 'coast_land', 'track_end', 'track_mid', 'track_straight', 'near_track', 'near_station', 'house_1f', 'hill', 'tunnel_roof', 'slope', 'land_free']) {
+  for (const kind of ['coast', 'coast_land', 'track_end', 'track_mid', 'track_straight', 'near_track', 'near_station', 'house_1f', 'hill', 'tunnel_roof', 'slope', 'land_free', 'festival_street']) {
     const cells = computeHintCells(bottle, kind, 8);
     assert.ok(cells.length > 0 && cells.length <= 8, `expected cells for ${kind} on bottle`);
   }
+  const festCells = computeHintCells(bottle, 'festival_street', 8);
+  assert.equal(festCells.every(c => !bottle.getTile(c.gx, c.gz).road && !bottle.getTile(c.gx, c.gz).building), true);
 
   // Verify track_end does not include portal cells unless they have an open inner edge,
   // and track_mid does not include portal cells
@@ -113,6 +120,8 @@ test('computeHintCells covers all hint kinds including tunnel_roof and zero-cand
   assert.ok(getHintFallbackTip('slope').length > 4);
   assert.deepEqual(computeHintCells(blank, 'near_station', 8), []);
   assert.ok(getHintFallbackTip('near_station').length > 4);
+  assert.deepEqual(computeHintCells(blank, 'festival_street', 8), []);
+  assert.ok(getHintFallbackTip('festival_street').length > 4);
 });
 
 test('pickTravelerWaitCell avoids occupied cells and never throws on empty sea', () => {

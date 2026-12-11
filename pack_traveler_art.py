@@ -1,4 +1,4 @@
-"""将 assets/traveler_art/ 中 36 张旅人头像与风景插画裁剪压缩为紧凑 WebP 并内联生成 js/travelerArtData.js"""
+"""将 assets/traveler_art/ 中旅人头像、风景插画与场景明信片裁剪压缩为紧凑 WebP 并内联生成 js/travelerArtData.js"""
 
 from __future__ import annotations
 
@@ -51,6 +51,10 @@ SOURCE_MAPPING = {
     "wish_four_flora_3d_scene.jpg": "wish_four_flora_3d_scene_1796723530628.jpg",
     "wish_four_flora_ss_avatar.jpg": "wish_four_flora_ss_avatar_1795170563628.jpg",
     "wish_four_flora_ss_scene.jpg": "wish_four_flora_ss_scene_1795170551826.jpg",
+    "wish_summer_festival_3d_avatar.jpg": "natsu_portrait_1796955031890.jpg",
+    "wish_summer_festival_3d_scene.jpg": "summer_festival_postcard_1796955033037.jpg",
+    "scene_summer_festival_3d.jpg": "summer_festival_night_postcard_1796955030095.jpg",
+    "scene_sakura_approach_3d.jpg": "sakura_shrine_steps_postcard_v2_1796955056865.jpg",
     "wish_grand_town_3d_avatar.jpg": "wish_grand_town_3d_avatar_1796723544940.jpg",
     "wish_grand_town_3d_scene.jpg": "wish_grand_town_3d_scene_1796723561068.jpg",
     "wish_grand_town_ss_avatar.jpg": "wish_grand_town_ss_avatar_1795170573422.jpg",
@@ -66,7 +70,13 @@ WISH_IDS = [
     "wish_onsen_lighthouse",
     "wish_dual_loop",
     "wish_four_flora",
+    "wish_summer_festival",
     "wish_grand_town",
+]
+
+SCENE_IDS = [
+    "summer_festival",
+    "sakura_approach",
 ]
 
 
@@ -117,26 +127,39 @@ def build_traveler_art_js() -> Path:
     data: dict[str, dict[str, dict[str, str]]] = {}
 
     for wid in WISH_IDS:
+        avatar_3d = ART_SRC_DIR / f"{wid}_3d_avatar.jpg"
+        scene_3d = ART_SRC_DIR / f"{wid}_3d_scene.jpg"
+        avatar_ss = ART_SRC_DIR / f"{wid}_ss_avatar.jpg"
+        scene_ss = ART_SRC_DIR / f"{wid}_ss_scene.jpg"
         data[wid] = {
             "3d": {
-                "avatar": process_image(ART_SRC_DIR / f"{wid}_3d_avatar.jpg", "3d_avatar"),
-                "scene": process_image(ART_SRC_DIR / f"{wid}_3d_scene.jpg", "3d_scene"),
+                "avatar": process_image(avatar_3d, "3d_avatar"),
+                "scene": process_image(scene_3d, "3d_scene"),
             },
             "ss": {
-                "avatar": process_image(ART_SRC_DIR / f"{wid}_ss_avatar.jpg", "ss_avatar"),
-                "scene": process_image(ART_SRC_DIR / f"{wid}_ss_scene.jpg", "ss_scene"),
+                "avatar": process_image(avatar_ss if avatar_ss.exists() else avatar_3d, "ss_avatar"),
+                "scene": process_image(scene_ss if scene_ss.exists() else scene_3d, "ss_scene"),
             },
+        }
+
+    scene_data: dict[str, dict[str, str]] = {}
+    for sid in SCENE_IDS:
+        scene_data[sid] = {
+            "3d": process_image(ART_SRC_DIR / f"scene_{sid}_3d.jpg", "3d_scene"),
         }
 
     header = (
         "/**\n"
-        " * 自动生成的 9 位旅人双画风头像与明信片插画内嵌资源（由 pack_traveler_art.py 压缩生成）\n"
+        " * 自动生成的 10 位旅人双画风头像、明信片插画与场景涌现明信片内嵌资源（由 pack_traveler_art.py 压缩生成）\n"
         " */\n\n"
     )
-    js_body = f"export const TRAVELER_ART_DATA = {json.dumps(data, ensure_ascii=False)};\n"
+    js_body = (
+        f"export const TRAVELER_ART_DATA = {json.dumps(data, ensure_ascii=False)};\n"
+        f"export const SCENE_ART_DATA = {json.dumps(scene_data, ensure_ascii=False)};\n"
+    )
     OUT_JS.write_text(header + js_body, encoding="utf-8")
     size_kb = OUT_JS.stat().st_size / 1024
-    print(f"已打包生成旅人双画风插画资源模块: {OUT_JS} ({size_kb:.1f} KB)")
+    print(f"已打包生成旅人及场景插画资源模块: {OUT_JS} ({size_kb:.1f} KB)")
     return OUT_JS
 
 

@@ -1,10 +1,10 @@
 /**
  * 旅人头像与双画风收藏明信片合成引擎
- * - 接入由 pack_traveler_art.py 打包内嵌的 36 张高质量手绘吉卜力水彩 & 16-bit 像素插画（TRAVELER_ART_DATA）
+ * - 接入由 pack_traveler_art.py 打包内嵌的高质量手绘吉卜力水彩 & 16-bit 像素插画（TRAVELER_ART_DATA、SCENE_ART_DATA）
  * - 使用异步图像解码合成 720×490 高清明信片（带和纸纤维/星夜像素相框、头像印章、旅人语录与纪念邮戳）
  */
 
-import { TRAVELER_ART_DATA } from './travelerArtData.js';
+import { TRAVELER_ART_DATA, SCENE_ART_DATA } from './travelerArtData.js';
 
 export const TRAVELER_CARD_META = {
   wish_loop_bridge: {
@@ -63,12 +63,19 @@ export const TRAVELER_CARD_META = {
     quote: '「樱、松、红枫与野花挤在红桥边上，连日历都舍不得翻页。」',
     badge: '全岛物语 · 08',
   },
+  wish_summer_festival: {
+    id: 'wish_summer_festival',
+    traveler: '烟火师阿夏',
+    cardTitle: '红白灯火与海湾夏夜',
+    quote: '「当整条町屋街一同点亮灯笼，海风里就开出了第一朵夏夜花火。」',
+    badge: '全岛物语 · 09',
+  },
   wish_grand_town: {
     id: 'wish_grand_town',
     traveler: '站长喵丸',
     cardTitle: '玻璃球里的云端潮音国',
     quote: '「喵～这颗被云朵托起的小小世界，永远为您留着靠窗座位。」',
-    badge: '全岛物语 · 09',
+    badge: '全岛物语 · 10',
   },
 };
 
@@ -426,4 +433,8 @@ export function getTravelerPostcardUrl(wishId, style = '3d') {
   renderTravelerPostcardAsync(wishId, normStyle).catch(() => {});
   const entry = TRAVELER_ART_DATA[wishId] || TRAVELER_ART_DATA.wish_loop_bridge;
   return entry?.[normStyle]?.scene || '';
+}
+
+export function getScenePostcardUrl(sceneId) {
+  return SCENE_ART_DATA[sceneId]?.['3d'] || '';
 }
