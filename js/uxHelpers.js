@@ -7,7 +7,13 @@
  */
 
 import { DIR_E, DIR_W, LEVEL_H, WATER_Y } from './constants.js';
-import { gridToWorld, isInsideBottle, PORTAL_EAST, PORTAL_WEST } from './railGraph.js';
+import { gridToWorld, isInsideBottle, isTaikoBridge, PORTAL_EAST, PORTAL_WEST } from './railGraph.js';
+import {
+  isWalkableRoadTile,
+  getRoadWalkLevel,
+  canStepBetweenRoadTiles,
+  sampleRoadSurfaceY,
+} from './sceneRules.js';
 
 export const HOLD_DEMOLISH_MS = 1500;
 export const HOLD_RING_DELAY_MS = 220;
@@ -857,4 +863,252 @@ export function resolveVillagerCollisions(villagers, dt = 0.016) {
       }
     }
   }
+}
+
+export const POSSESSION_PHASES = Object.freeze(['walk', 'waitStation', 'ride', 'alight']);
+
+const _LANDMARK_POI_KINDS = new Set(['shrine', 'onsen', 'lighthouse', 'station']);
+const _EXTENDED_POI_KINDS = new Set(['lighthouse', 'onsen']);
+
+function _uxExtractCellXY(cell) {
+  return Array.isArray(cell) ? [cell[0], cell[1]] : [cell.x, cell.z];
+}
+
+/**
+ * 创建游客第一人称附身状态（预留二期候车/乘车/下车阶段字段）
+ */
+export function createPossessionState(villagerId) {
+  return {
+    villagerId,
+    phase: 'walk',
+    recentPois: [],
+    route: [],
+    routeIdx: 0,
+    segFrac: 0,
+    waitTimer: 0,
+    yieldAtCrossing: false,
+  };
+}
+
+/**
+ * 收集当前地图上可供附身游客长距离闲逛的兴趣点（摊位、樱花参道、地标建筑、车站、海滨路）
+ */
+export function collectWanderPois(state, activeScenes = null) {
+  if (!state || !state.size || typeof state.getTile !== 'function' || typeof state.inBounds !== 'function') {
+    return [];
+  }
+
+  const pois = [];
+  const seenKeys = new Set();
+  const landmarkCells = new Set();
+
+  const addPoi = (kind, x, z, lookX, lookZ) => {
+    const key = `${kind}:${x},${z}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    if (kind !== 'coast') landmarkCells.add(`${x},${z}`);
+    pois.push({ key, x, z, kind, lookX, lookZ });
+  };
+
+  for (const inst of activeScenes?.get?.('summer_festival') || []) {
+    for (const c of inst.stallCells || []) {
+      if (!c) continue;
+      const [sx, sz] = _uxExtractCellXY(c);
+      const stallTile = state.getTile(sx, sz);
+      if (!stallTile) continue;
+      for (const [dx, dz] of _UX_DIRS) {
+        const nx = sx + dx;
+        const nz = sz + dz;
+        if (!state.inBounds(nx, nz)) continue;
+        const nb = state.getTile(nx, nz);
+        if (isWalkableRoadTile(nb) && nb.level === stallTile.level) {
+          addPoi('stall', nx, nz, sx, sz);
+        }
+      }
+    }
+  }
+
+  for (const inst of activeScenes?.get?.('sakura_approach') || []) {
+    const shrineXY = inst.shrineCell ? _uxExtractCellXY(inst.shrineCell) : null;
+    for (const c of inst.roadCells || []) {
+      if (!c) continue;
+      const [rx, rz] = _uxExtractCellXY(c);
+      if (!state.inBounds(rx, rz)) continue;
+      const rt = state.getTile(rx, rz);
+      if (!isWalkableRoadTile(rt)) continue;
+
+      let lookX = shrineXY ? shrineXY[0] : rx;
+      let lookZ = shrineXY ? shrineXY[1] : rz;
+      for (const [dx, dz] of _UX_DIRS) {
+        const nx = rx + dx;
+        const nz = rz + dz;
+        if (!state.inBounds(nx, nz)) continue;
+        const nb = state.getTile(nx, nz);
+        if (nb?.nature?.type === 'sakura') {
+          lookX = nx;
+          lookZ = nz;
+          break;
+        }
+      }
+      addPoi('sakura_approach', rx, rz, lookX, lookZ);
+    }
+  }
+
+  for (let z = 0; z < state.size; z++) {
+    for (let x = 0; x < state.size; x++) {
+      const tile = state.getTile(x, z);
+      const bType = tile?.building?.type;
+      if (!bType || !_LANDMARK_POI_KINDS.has(bType)) continue;
+
+      let foundAdjacent = false;
+      for (const [dx, dz] of _UX_DIRS) {
+        const nx = x + dx;
+        const nz = z + dz;
+        if (!state.inBounds(nx, nz)) continue;
+        const nb = state.getTile(nx, nz);
+        if (isWalkableRoadTile(nb) && Math.abs(getRoadWalkLevel(nb) - tile.level) <= 1) {
+          addPoi(bType, nx, nz, x, z);
+          foundAdjacent = true;
+        }
+      }
+
+      if (!foundAdjacent && _EXTENDED_POI_KINDS.has(bType)) {
+        for (let dz = -2; dz <= 2; dz++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const dist = Math.abs(dx) + Math.abs(dz);
+            if (dist === 0 || dist > 2) continue;
+            const nx = x + dx;
+            const nz = z + dz;
+            if (!state.inBounds(nx, nz)) continue;
+            const nb = state.getTile(nx, nz);
+            if (isWalkableRoadTile(nb)) {
+              addPoi(bType, nx, nz, x, z);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  for (let z = 0; z < state.size; z++) {
+    for (let x = 0; x < state.size; x++) {
+      const tile = state.getTile(x, z);
+      if (!isWalkableRoadTile(tile)) continue;
+      if (landmarkCells.has(`${x},${z}`)) continue;
+      for (const [dx, dz] of _UX_DIRS) {
+        const nx = x + dx;
+        const nz = z + dz;
+        if (!state.inBounds(nx, nz)) continue;
+        const nb = state.getTile(nx, nz);
+        if (nb && nb.level === 0 && !nb.road) {
+          addPoi('coast', x, z, nx, nz);
+          break;
+        }
+      }
+    }
+  }
+
+  return pois;
+}
+
+/**
+ * 基于可步行路网（含道口、石阶与 level-0 太鼓水桥）做 BFS，规划前往兴趣点的长距离最短路径
+ */
+export function buildWanderRoute(state, startX, startZ, opts = {}) {
+  const empty = { path: [], poi: null, key: null };
+  if (!state || typeof state.inBounds !== 'function' || !state.inBounds(startX, startZ)) {
+    return empty;
+  }
+  const startTile = state.getTile(startX, startZ);
+  if (!isWalkableRoadTile(startTile)) return empty;
+
+  const startKey = `${startX},${startZ}`;
+  const visited = new Map();
+  visited.set(startKey, { x: startX, z: startZ, parentKey: null, dist: 0 });
+  const queue = [startKey];
+  let head = 0;
+  let farthestEntry = visited.get(startKey);
+
+  while (head < queue.length) {
+    const ck = queue[head++];
+    const cur = visited.get(ck);
+    if (cur.dist > farthestEntry.dist) {
+      farthestEntry = cur;
+    }
+    const curTile = state.getTile(cur.x, cur.z);
+    for (const [dx, dz] of _UX_DIRS) {
+      const nx = cur.x + dx;
+      const nz = cur.z + dz;
+      if (!state.inBounds(nx, nz)) continue;
+      const nk = `${nx},${nz}`;
+      if (visited.has(nk)) continue;
+      const nbTile = state.getTile(nx, nz);
+      if (!canStepBetweenRoadTiles(curTile, nbTile)) continue;
+      const entry = { x: nx, z: nz, parentKey: ck, dist: cur.dist + 1 };
+      visited.set(nk, entry);
+      queue.push(nk);
+    }
+  }
+
+  const allPois = collectWanderPois(state, opts?.activeScenes || null);
+  const reachablePois = allPois.filter(p => visited.has(`${p.x},${p.z}`));
+
+  let chosenPoi = null;
+  let targetKey = null;
+
+  if (reachablePois.length > 0) {
+    const nonStartPois = reachablePois.filter(p => !(p.x === startX && p.z === startZ));
+    if (nonStartPois.length > 0 || visited.size === 1) {
+      const poolAll = nonStartPois.length > 0 ? nonStartPois : reachablePois;
+      const recentSet = new Set(Array.isArray(opts?.recentPois) ? opts.recentPois : []);
+      const freshPois = poolAll.filter(p => !recentSet.has(p.key));
+      const candidates = freshPois.length > 0 ? freshPois : poolAll;
+      const rngFn = typeof opts?.rng === 'function' ? opts.rng : Math.random;
+      const roll = Math.max(0, Math.min(0.999999, Number(rngFn()) || 0));
+      chosenPoi = candidates[Math.floor(roll * candidates.length)];
+      targetKey = `${chosenPoi.x},${chosenPoi.z}`;
+    }
+  }
+
+  if (!targetKey) {
+    targetKey = `${farthestEntry.x},${farthestEntry.z}`;
+  }
+
+  const path = [];
+  let traceKey = targetKey;
+  while (traceKey) {
+    const node = visited.get(traceKey);
+    if (!node) break;
+    const tile = state.getTile(node.x, node.z);
+    const { wx, wz } = gridToWorld(node.x, node.z);
+    path.push({
+      x: node.x,
+      z: node.z,
+      wx,
+      wz,
+      y: sampleRoadSurfaceY(tile, 0.5),
+      isTaiko: isTaikoBridge(tile),
+      isCrossing: Boolean(tile && tile.trackMask > 0),
+    });
+    traceKey = node.parentKey;
+  }
+  path.reverse();
+
+  return {
+    path,
+    poi: chosenPoi,
+    key: chosenPoi ? chosenPoi.key : null,
+  };
+}
+
+/**
+ * 判断游客下一步进入道口格时，是否因道口栏杆放下/闭合而需要停步礼让电车
+ */
+export function shouldYieldAtCrossing(nextCell, crossings, threshold = 0.15) {
+  if (!nextCell || !nextCell.isCrossing || !Array.isArray(crossings) || crossings.length === 0) {
+    return false;
+  }
+  const lim = Number.isFinite(threshold) ? threshold : 0.15;
+  const cr = crossings.find(c => c && c.gx === nextCell.x && c.gz === nextCell.z);
+  return Boolean(cr && Number(cr.closedAmt || 0) > lim);
 }
