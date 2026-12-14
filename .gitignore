@@ -20,3 +20,6 @@ Thumbs.db
 *.log
 .worktrees/
 .superpowers/
+
+# Local reference asset packs (excluded from repo history)
+windkeeper/

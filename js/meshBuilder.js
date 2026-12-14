@@ -201,6 +201,10 @@ function _mbMergeToVertexColoredMesh(rootGroup, material, opts = {}) {
   const prepared = [];
   let totalVerts = 0;
   let firstTag = null;
+  const _tmpColA = new THREE.Color();
+  const _tmpColB = new THREE.Color();
+  const _tmpColC = new THREE.Color();
+  const _tmpOut = new THREE.Color();
   for (const m of children) {
     if (!firstTag && m.userData?.interactType) {
       firstTag = m.userData;
@@ -216,7 +220,14 @@ function _mbMergeToVertexColoredMesh(rootGroup, material, opts = {}) {
     const count = g.attributes.position?.count || 0;
     if (count > 0) {
       const col = m.userData?.bakeColor ? new THREE.Color(m.userData.bakeColor) : m.material?.color;
-      prepared.push({ g, count, r: col ? col.r : 1, gg: col ? col.g : 1, b: col ? col.b : 1 });
+      prepared.push({
+        g,
+        count,
+        r: col ? col.r : 1,
+        gg: col ? col.g : 1,
+        b: col ? col.b : 1,
+        bakeAo: m.userData?.bakeAo || null,
+      });
       totalVerts += count;
     } else {
       g.dispose();
@@ -229,14 +240,50 @@ function _mbMergeToVertexColoredMesh(rootGroup, material, opts = {}) {
   const colArr = new Float32Array(totalVerts * 3);
   let vOff = 0;
   for (const item of prepared) {
-    const { g, count, r, gg, b } = item;
-    posArr.set(g.attributes.position.array.subarray(0, count * 3), vOff * 3);
-    normArr.set(g.attributes.normal.array.subarray(0, count * 3), vOff * 3);
-    for (let i = 0; i < count; i++) {
-      const idx = (vOff + i) * 3;
-      colArr[idx] = r;
-      colArr[idx + 1] = gg;
-      colArr[idx + 2] = b;
+    const { g, count, r, gg, b, bakeAo } = item;
+    const pSub = g.attributes.position.array;
+    const nSub = g.attributes.normal.array;
+    posArr.set(pSub.subarray(0, count * 3), vOff * 3);
+    normArr.set(nSub.subarray(0, count * 3), vOff * 3);
+    if (bakeAo) {
+      _tmpColA.set(bakeAo.shadowHex);
+      _tmpColB.setRGB(r, gg, b);
+      _tmpColC.set(bakeAo.highlightHex);
+      const minY = (bakeAo.centerY ?? 0.5) - (bakeAo.spanY ?? 0.4) * 0.5;
+      const invSpanY = 1 / Math.max(0.001, bakeAo.spanY ?? 0.4);
+      const cx = bakeAo.centerX ?? 0;
+      const cz = bakeAo.centerZ ?? 0;
+      const invMaxR = 1 / Math.max(0.001, bakeAo.maxR ?? 0.34);
+      const mode = bakeAo.mode || 'crown';
+      for (let i = 0; i < count; i++) {
+        const si = i * 3;
+        const vx = pSub[si];
+        const vy = pSub[si + 1];
+        const vz = pSub[si + 2];
+        const ny = nSub[si + 1];
+        const hT = Math.max(0, Math.min(1, (vy - minY) * invSpanY));
+        const rT = Math.max(0, Math.min(1, Math.hypot(vx - cx, vz - cz) * invMaxR));
+        let ao;
+        if (mode === 'trunk') {
+          ao = Math.max(0.12, Math.min(1, 0.82 - hT * 0.58 + Math.max(0, ny) * 0.14));
+        } else if (mode === 'pine') {
+          ao = Math.max(0, Math.min(1, 0.16 + hT * 0.64 + rT * 0.20));
+        } else {
+          ao = Math.max(0, Math.min(1, 0.18 + hT * 0.58 + rT * 0.24));
+        }
+        computeBakedFoliageVertexColor(_tmpColB, _tmpColA, _tmpColC, ny, ao, _tmpOut);
+        const idx = (vOff + i) * 3;
+        colArr[idx] = _tmpOut.r;
+        colArr[idx + 1] = _tmpOut.g;
+        colArr[idx + 2] = _tmpOut.b;
+      }
+    } else {
+      for (let i = 0; i < count; i++) {
+        const idx = (vOff + i) * 3;
+        colArr[idx] = r;
+        colArr[idx + 1] = gg;
+        colArr[idx + 2] = b;
+      }
     }
     vOff += count;
     g.dispose();
@@ -261,8 +308,22 @@ function _mbMergeToVertexColoredMesh(rootGroup, material, opts = {}) {
   return mergedMesh;
 }
 
-const _MB_STATIC_FLAT_MAT = new THREE.MeshLambertMaterial({ vertexColors: true });
-const _MB_STATIC_FLAT_DOUBLE_MAT = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+const _MB_STATIC_FLAT_CACHE = new Map();
+
+function _getStaticFlatMat(toneProfile = 'default', vibrant = false, side = THREE.FrontSide) {
+  const prof = WC_TONE_PROFILES[toneProfile] ? toneProfile : 'default';
+  const vib = vibrant ? 1 : 0;
+  const cacheKey = `${prof}|${vib}|${side}`;
+  let mat = _MB_STATIC_FLAT_CACHE.get(cacheKey);
+  if (!mat) {
+    mat = applyWatercolorToon(
+      new THREE.MeshLambertMaterial({ vertexColors: true, side }),
+      { toneProfile: prof, vibrant: Boolean(vibrant) }
+    );
+    _MB_STATIC_FLAT_CACHE.set(cacheKey, mat);
+  }
+  return mat;
+}
 
 /**
  * 跨格子全岛静态合批：将所有非动画静态网格（含地形、接触阴影、静止建筑与道岔）跨 14×14 地块按材质合并，
@@ -291,12 +352,14 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
             !mat.transparent &&
             (!mat.emissive || mat.emissive.getHex() === 0)
           );
+          const flatProfile = mat.userData?.wcToneProfile || 'default';
+          const flatVibrant = mat.userData?.wcVibrant ? 1 : 0;
           const key = isFlatCol
-            ? `flat|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${mat.side}`
+            ? `flat|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${mat.side}|${flatProfile}|${flatVibrant}`
             : `mat|${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${obj.geometry.attributes.color ? 1 : 0}`;
           let arr = buckets.get(key);
           if (!arr) {
-            arr = { isFlatCol, list: [] };
+            arr = { isFlatCol, flatProfile, flatVibrant: Boolean(flatVibrant), list: [] };
             buckets.set(key, arr);
           }
           arr.list.push(obj);
@@ -310,7 +373,7 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
   }
 
   for (const bucket of buckets.values()) {
-    const { isFlatCol, list } = bucket;
+    const { isFlatCol, flatProfile, flatVibrant, list } = bucket;
     if (!isFlatCol && list.length < 2) continue;
     if (list.length === 0) continue;
     const sample = list[0];
@@ -387,7 +450,7 @@ export function buildStaticWorldBatch(tileGroups, excludedIndices = new Set()) {
     mergedGeo.computeBoundingSphere();
 
     const mergedMat = isFlatCol
-      ? (sample.material.side === THREE.DoubleSide ? _MB_STATIC_FLAT_DOUBLE_MAT : _MB_STATIC_FLAT_MAT)
+      ? _getStaticFlatMat(flatProfile, flatVibrant, sample.material.side)
       : sample.material;
     const mergedMesh = new THREE.Mesh(mergedGeo, mergedMat);
     mergedMesh.castShadow = sample.castShadow;
@@ -480,7 +543,87 @@ export function createVolumetricBeamMaterial(colorHex, initialOpacity = 0.03) {
 }
 
 /**
- * 为 MeshLambertMaterial 注入三阶水彩卡通着色（紫调阴影、微手绘斜纹、暖亮部 + 草地世界空间渐变斑驳）
+ * 分材质冷暗部 → 暖亮部色相偏移配置（吸收绘本/水彩笔触冷暖偏移原则，适配高明度海岸箱庭）
+ */
+export const WC_TONE_PROFILES = {
+  default: {
+    shadowTint: [0.94, 0.91, 1.05],
+    shadowStrength: 0.52,
+    litTint: [1.02, 1.01, 0.98],
+    litStrength: 0.45,
+  },
+  foliage: {
+    // 绿植/草地/树冠：背光微偏冷青绿，受光面偏暖黄绿，通透而不闷暗
+    shadowTint: [0.85, 0.97, 1.04],
+    shadowStrength: 0.56,
+    litTint: [1.06, 1.04, 0.91],
+    litStrength: 0.50,
+  },
+  stone: {
+    // 石材/崖壁/石灯笼/道床：背光偏冷蓝灰，受光面偏暖米石
+    shadowTint: [0.88, 0.93, 1.05],
+    shadowStrength: 0.56,
+    litTint: [1.05, 1.02, 0.93],
+    litStrength: 0.48,
+  },
+  wood: {
+    // 木构/树干/暖砖：背光偏炭紫阴翳，受光面偏暖赭黄
+    shadowTint: [0.91, 0.88, 1.04],
+    shadowStrength: 0.54,
+    litTint: [1.06, 1.01, 0.92],
+    litStrength: 0.48,
+  },
+};
+
+const _WC_FOLIAGE_KEYS = new Set([
+  'grass1', 'grass2', 'grass3',
+  'treeVertexCol', 'pine', 'shrub', 'seaMoss', 'meadowFern',
+  'sakura1', 'sakura2', 'maple1', 'maple2',
+  'meadowFlowerPink', 'meadowFlowerGold', 'meadowFlowerSky', 'meadowFlowerCream',
+]);
+const _WC_STONE_KEYS = new Set([
+  'stone', 'stoneDark', 'roadStone', 'roadTrim', 'ballast',
+  'seaRock', 'seaRockDark', 'tetrapodConcrete', 'tetrapodConcreteDark',
+]);
+const _WC_WOOD_KEYS = new Set([
+  'woodDark', 'woodWarm', 'woodLight', 'sleeper', 'trunk', 'brick', 'charcoal',
+]);
+
+export function resolveMaterialToneProfile(key) {
+  if (_WC_FOLIAGE_KEYS.has(key)) return 'foliage';
+  if (_WC_STONE_KEYS.has(key)) return 'stone';
+  if (_WC_WOOD_KEYS.has(key)) return 'wood';
+  return 'default';
+}
+
+/**
+ * 旋转无关的树冠/植被三段式 AO 顶点色烘焙（冷暗部 → 基础中调 → 暖受光面）
+ * 适配昼/黄昏/夜动态光照及随机朝向旋转，不产生错位死光。
+ */
+export function computeBakedFoliageVertexColor(baseCol, shadowCol, highlightCol, normY, aoFactor, target = new THREE.Color()) {
+  const ny = Math.max(-1, Math.min(1, Number(normY) || 0));
+  const ao = Math.max(0, Math.min(1, Number(aoFactor) || 0));
+  const t = Math.max(0, Math.min(1, (0.5 * ny + 0.5) * (0.38 + 0.62 * ao)));
+  if (t < 0.5) {
+    const k = t * 2.0;
+    target.setRGB(
+      shadowCol.r + (baseCol.r - shadowCol.r) * k,
+      shadowCol.g + (baseCol.g - shadowCol.g) * k,
+      shadowCol.b + (baseCol.b - shadowCol.b) * k
+    );
+  } else {
+    const k = (t - 0.5) * 2.0;
+    target.setRGB(
+      baseCol.r + (highlightCol.r - baseCol.r) * k,
+      baseCol.g + (highlightCol.g - baseCol.g) * k,
+      baseCol.b + (highlightCol.b - baseCol.b) * k
+    );
+  }
+  return target;
+}
+
+/**
+ * 为 MeshLambertMaterial 注入三阶水彩卡通着色（分材质冷暖色相偏移、微手绘斜纹 + 草地世界空间渐变斑驳）
  */
 export function applyWatercolorToon(mat, opts = {}) {
   if (!mat || !mat.isMeshLambertMaterial || mat.userData?.wcToonApplied) return mat;
@@ -488,19 +631,27 @@ export function applyWatercolorToon(mat, opts = {}) {
   const vibrant = Boolean(opts.vibrant);
   const sheen = Math.max(0, Number(opts.sheen) || 0);
   const gloss = Math.max(4, Number(opts.gloss) || 28);
+  const toneProfile = WC_TONE_PROFILES[opts.toneProfile] ? opts.toneProfile : 'default';
+  const profile = WC_TONE_PROFILES[toneProfile];
   mat.userData = {
     ...(mat.userData || {}),
     wcToonApplied: true,
     wcGrassMode: grassMode,
     wcVibrant: vibrant,
     wcSheen: sheen,
+    wcToneProfile: toneProfile,
   };
   mat.customProgramCacheKey = () =>
     grassMode
-      ? 'wc_toon_grass_v6'
+      ? `wc_toon_${toneProfile}_grass_v7`
       : (sheen > 0
-          ? `wc_toon_sheen_${Math.round(sheen * 100)}_${Math.round(gloss)}_v6`
-          : (vibrant ? 'wc_toon_vibrant_v6' : 'wc_toon_std_v6'));
+          ? `wc_toon_${toneProfile}_sheen_${Math.round(sheen * 100)}_${Math.round(gloss)}_v7`
+          : (vibrant ? `wc_toon_${toneProfile}_vibrant_v7` : `wc_toon_${toneProfile}_std_v7`));
+
+  const shVec = `vec3(${profile.shadowTint[0].toFixed(3)}, ${profile.shadowTint[1].toFixed(3)}, ${profile.shadowTint[2].toFixed(3)})`;
+  const shStr = profile.shadowStrength.toFixed(3);
+  const litVec = `vec3(${profile.litTint[0].toFixed(3)}, ${profile.litTint[1].toFixed(3)}, ${profile.litTint[2].toFixed(3)})`;
+  const litStr = profile.litStrength.toFixed(3);
 
   mat.onBeforeCompile = shader => {
     shader.vertexShader = 'varying vec3 vWcWorldPos;\n' + shader.vertexShader.replace(
@@ -575,11 +726,11 @@ float _wcNoise(vec2 p) {
 
       float _wcShadowAmt = 1.0 - smoothstep(0.06, 0.28, _wcLuma);
       float _wcHatch = 0.985 + 0.015 * sin((vWcWorldPos.x + vWcWorldPos.z + vWcWorldPos.y) * 18.0);
-      vec3 _wcShadowTint = mix(vec3(1.0), vec3(0.94, 0.91, 1.05) * _wcHatch, _wcShadowAmt * 0.52);
+      vec3 _wcShadowTint = mix(vec3(1.0), ${shVec} * _wcHatch, _wcShadowAmt * ${shStr});
       reflectedLight.indirectDiffuse *= _wcShadowTint;
 
       float _wcLitAmt = smoothstep(0.42, 0.64, _wcLuma);
-      reflectedLight.directDiffuse *= mix(vec3(1.0), vec3(1.02, 1.01, 0.98), _wcLitAmt * 0.45);${sheen > 0 ? `
+      reflectedLight.directDiffuse *= mix(vec3(1.0), ${litVec}, _wcLitAmt * ${litStr});${sheen > 0 ? `
       #if NUM_DIR_LIGHTS > 0
         vec3 _wcV = normalize(vViewPosition);
         vec3 _wcH = normalize(directionalLights[0].direction + _wcV);
@@ -623,12 +774,14 @@ export class SceneAssets {
           key === 'meadowFlowerPink' ||
           key === 'meadowFlowerGold' ||
           key === 'meadowFlowerSky' ||
+          key === 'meadowFlowerCream' ||
           isRoof;
         applyWatercolorToon(m, {
           grassMode: key === 'grass1' || key === 'grass2' || key === 'grass3',
           vibrant: isAccent,
           sheen: isRoof ? 0.28 : 0,
           gloss: 24.0,
+          toneProfile: resolveMaterialToneProfile(key),
         });
       }
       this.mats[key] = m;
@@ -740,8 +893,10 @@ export class SceneAssets {
     this.mat('pine', () => new THREE.MeshLambertMaterial({ color: '#3e8558' }));
     this.mat('shrub', () => new THREE.MeshLambertMaterial({ color: '#64ad54' }));
     this.mat('meadowFlowerPink', () => new THREE.MeshLambertMaterial({ color: '#ff8ab4' }));
-    this.mat('meadowFlowerGold', () => new THREE.MeshLambertMaterial({ color: '#ffd64f' }));
+    this.mat('meadowFlowerGold', () => new THREE.MeshLambertMaterial({ color: '#f2d36b' }));
     this.mat('meadowFlowerSky', () => new THREE.MeshLambertMaterial({ color: '#78bdf5' }));
+    this.mat('meadowFlowerCream', () => new THREE.MeshLambertMaterial({ color: '#f4efe0' }));
+    this.mat('meadowFern', () => new THREE.MeshLambertMaterial({ color: '#5c9a63' }));
     this.mat('treeVertexCol', () => new THREE.MeshLambertMaterial({ vertexColors: true }));
     this.mat('satVertexCol', () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
     this.mat('edgeAo', () => new THREE.MeshBasicMaterial({
@@ -942,7 +1097,7 @@ export function createDioramaBase(scene, assets) {
   const rockMat = applyWatercolorToon(new THREE.MeshLambertMaterial({
     vertexColors: true,
     flatShading: true,
-  }));
+  }), { toneProfile: 'stone' });
   const rockMesh = new THREE.Mesh(rockGeo, rockMat);
   rockMesh.position.y = WATER_Y - rockHalfH - 0.05;
   rockMesh.castShadow = true;
@@ -1596,23 +1751,59 @@ export function buildTileGroup(state, gx, gz, assets, dynamicRefs, opts = {}) {
   return group;
 }
 
-const _MB_FLOWER_MAT_KEYS = ['meadowFlowerPink', 'meadowFlowerGold', 'meadowFlowerSky'];
+const _MB_FLOWER_MAT_KEYS = [
+  'meadowFlowerCream',
+  'meadowFlowerGold',
+  'meadowFlowerPink',
+  'meadowFlowerCream',
+  'meadowFlowerSky',
+];
 
 function _mbScatterMeadowFlowers(gx, gz, tile, topY, group, assets) {
   if (!tile || tile.level < 1 || tile.building || tile.road || tile.trackMask || tile.nature) return;
   const fHash = ((gx * 73 + gz * 151 + tile.level * 37) % 100 + 100) % 100;
-  if (fHash >= 24) return;
-  const dotGeo = assets.geo('meadow_dot', () => new THREE.SphereGeometry(0.026, 5, 4));
-  const count = 2 + (fHash % 2);
-  for (let i = 0; i < count; i++) {
-    const sx = (((gx * 31 + gz * 97 + i * 53) % 72) / 100) - 0.36;
-    const sz = (((gx * 67 + gz * 43 + i * 89) % 72) / 100) - 0.36;
-    const matKey = _MB_FLOWER_MAT_KEYS[(fHash + i) % _MB_FLOWER_MAT_KEYS.length];
-    const dot = new THREE.Mesh(dotGeo, assets.mat(matKey));
-    dot.position.set(sx, topY + 0.011, sz);
-    dot.scale.set(1.15, 0.55, 1.15);
-    dot.userData = { noCastShadow: true, interactType: 'terrain', gx, gz };
-    group.add(dot);
+  if (fHash >= 38) return;
+
+  // 1. 贴地蕨类/草簇破形（薄扁斜向叶片，自动进入 foliage 静态合批，零额外 Draw Call）
+  if (fHash < 24) {
+    const bladeGeo = assets.geo('meadow_fern_blade', () => {
+      const g = new THREE.BoxGeometry(0.028, 0.008, 0.115);
+      g.translate(0, 0.004, 0.048);
+      return g;
+    });
+    const fernMat = assets.mat('meadowFern');
+    const tuftCount = fHash < 9 ? 2 : 1;
+    for (let t = 0; t < tuftCount; t++) {
+      const fx = (((gx * 47 + gz * 83 + t * 61) % 74) / 100) - 0.37;
+      const fz = (((gx * 89 + gz * 29 + t * 53) % 74) / 100) - 0.37;
+      const baseYaw = ((gx * 19 + gz * 41 + t * 37) % 12) * (Math.PI / 6);
+      const bladeScale = 0.85 + ((fHash + t * 5) % 4) * 0.12;
+      for (let b = 0; b < 3; b++) {
+        const blade = new THREE.Mesh(bladeGeo, fernMat);
+        blade.position.set(fx, topY + 0.006, fz);
+        blade.rotation.set(-0.24 - (b % 2) * 0.08, baseYaw + b * ((Math.PI * 2) / 3) + 0.18 * t, 0);
+        blade.scale.set(bladeScale, 1.0, bladeScale);
+        blade.userData = { noCastShadow: true, interactType: 'terrain', gx, gz };
+        group.add(blade);
+      }
+    }
+  }
+
+  // 2. 高明度低饱和乳白/浅金为主的零星野花，夹杂海岸粉与天蓝点缀
+  if (fHash >= 8) {
+    const dotGeo = assets.geo('meadow_dot', () => new THREE.SphereGeometry(0.025, 5, 4));
+    const count = 2 + (fHash % 3);
+    for (let i = 0; i < count; i++) {
+      const sx = (((gx * 31 + gz * 97 + i * 53) % 76) / 100) - 0.38;
+      const sz = (((gx * 67 + gz * 43 + i * 89) % 76) / 100) - 0.38;
+      const matKey = _MB_FLOWER_MAT_KEYS[(fHash + i * 2) % _MB_FLOWER_MAT_KEYS.length];
+      const sc = 0.88 + ((fHash + i * 7) % 4) * 0.12;
+      const dot = new THREE.Mesh(dotGeo, assets.mat(matKey));
+      dot.position.set(sx, topY + 0.011 + (i % 2) * 0.004, sz);
+      dot.scale.set(1.18 * sc, 0.52 * sc, 1.18 * sc);
+      dot.userData = { noCastShadow: true, interactType: 'terrain', gx, gz };
+      group.add(dot);
+    }
   }
 }
 
@@ -3730,14 +3921,33 @@ function buildNaturePart(gx, gz, tile, group, assets, dynamicRefs) {
   }
 
   const dummyMat = assets.mat('natureDummy', () => new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-  const addBakeMesh = (geom, hex, px, py, pz, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
+  const addBakeMesh = (geom, hex, px, py, pz, rx = 0, ry = 0, rz = 0, sx = 1, sy = 1, sz = 1, bakeAo = null) => {
     const m = new THREE.Mesh(geom, dummyMat);
     m.position.set(px, py, pz);
     m.rotation.set(rx, ry, rz);
     m.scale.set(sx, sy, sz);
     m.userData = { interactType: 'sakura', gx, gz, bakeColor: hex };
+    if (bakeAo) m.userData.bakeAo = bakeAo;
     nGroup.add(m);
     return m;
+  };
+  const addGroundFern = (fx, fz, yaw, scale = 1.0) => {
+    const fernAo = {
+      mode: 'crown',
+      shadowHex: '#356c52',
+      highlightHex: '#9ac976',
+      centerX: fx,
+      centerZ: fz,
+      centerY: 0.035,
+      spanY: 0.09,
+      maxR: 0.14 * scale,
+    };
+    for (let b = 0; b < 3; b++) {
+      const a = yaw + b * ((Math.PI * 2) / 3);
+      const blade = new THREE.BoxGeometry(0.026 * scale, 0.008 * scale, 0.115 * scale);
+      blade.translate(0, 0.004 * scale, 0.048 * scale);
+      addBakeMesh(blade, '#5c9a63', fx, 0.012, fz, -0.26, a, 0, 1, 1, 1, fernAo);
+    }
   };
 
   if (type === 'sakura' || type === 'maple') {
@@ -3746,33 +3956,64 @@ function buildNaturePart(gx, gz, tile, group, assets, dynamicRefs) {
     const yawRot = ((seed % 11) / 11) * Math.PI * 2;
     nGroup.rotation.y = yawRot;
 
-    // 微弯主干 + 2 根斜伸主枝丫 + 根部小苔/落瓣点缀
-    addBakeMesh(new THREE.CylinderGeometry(0.038, 0.068, 0.42, 7), '#6d4c3b', 0, 0.21, 0, 0, 0, lean);
-    addBakeMesh(new THREE.CylinderGeometry(0.020, 0.034, 0.24, 6), '#5d4032', -0.07, 0.41, 0.03, 0.14, 0, 0.56 + lean);
-    addBakeMesh(new THREE.CylinderGeometry(0.018, 0.030, 0.22, 6), '#5d4032', 0.08, 0.43, -0.04, -0.16, 0, -0.52 + lean);
+    // 树干烘焙冠下炭紫阴翳 AO → 暖赭树皮
+    const trunkAo = {
+      mode: 'trunk',
+      shadowHex: '#4b3e48',
+      highlightHex: '#9a7858',
+      centerY: 0.28,
+      spanY: 0.44,
+      maxR: 0.14,
+    };
+    addBakeMesh(new THREE.CylinderGeometry(0.038, 0.068, 0.42, 7), '#6d4c3b', 0, 0.21, 0, 0, 0, lean, 1, 1, 1, trunkAo);
+    addBakeMesh(new THREE.CylinderGeometry(0.020, 0.034, 0.24, 6), '#5d4032', -0.07, 0.41, 0.03, 0.14, 0, 0.56 + lean, 1, 1, 1, trunkAo);
+    addBakeMesh(new THREE.CylinderGeometry(0.018, 0.030, 0.22, 6), '#5d4032', 0.08, 0.43, -0.04, -0.16, 0, -0.52 + lean, 1, 1, 1, trunkAo);
     addBakeMesh(new THREE.SphereGeometry(0.045, 6, 5), '#6fa857', -0.08, 0.025, 0.05, 0, 0, 0, 1.3, 0.55, 1.1);
+    addGroundFern(0.11, -0.09, seed * 0.7, 0.95);
 
     const palette = type === 'sakura'
-      ? { top: '#fff2f7', mid: '#ff96ba', low: '#de6b98', petal: '#ffbed6' }
-      : { top: '#ffd152', mid: '#f46234', low: '#c43636', petal: '#ff9e4a' };
+      ? { top: '#fff4f7', mid: '#ff96ba', low: '#d96f9b', shadow: '#b85c8c', petal: '#ffbed6', cream: '#f6f0e4' }
+      : { top: '#ffe06b', mid: '#f46436', low: '#bf3a3d', shadow: '#943248', petal: '#ff9e4a', cream: '#f8e6b4' };
 
-    // 三层水彩明暗渐层树冠（底部背阴深色 -> 中层主色 -> 顶部向阳高光）
+    const crownAo = {
+      mode: 'crown',
+      shadowHex: palette.shadow,
+      highlightHex: palette.top,
+      centerY: 0.58,
+      spanY: 0.36,
+      maxR: 0.34,
+    };
+
+    // 扁平笔触叶团叠层 + 顶点色内冠冷暗 AO 到顶缘暖高光渐层
     const puffs = [
-      [-0.14, 0.46, 0.08, 0.19, palette.low],
-      [0.16, 0.47, -0.07, 0.18, palette.low],
-      [0.01, 0.54, -0.14, 0.19, palette.mid],
-      [-0.08, 0.57, 0.12, 0.20, palette.mid],
-      [0.14, 0.59, 0.06, 0.17, palette.mid],
-      [0.0, 0.62, 0.0, 0.25, palette.mid],
-      [-0.04, 0.71, 0.03, 0.17, palette.top],
-      [0.08, 0.69, -0.04, 0.15, palette.top],
+      [-0.15, 0.46, 0.09, 0.19, palette.low, 0.08, -0.06],
+      [0.16, 0.47, -0.08, 0.18, palette.low, -0.07, 0.06],
+      [0.01, 0.53, -0.15, 0.19, palette.mid, -0.09, 0.04],
+      [-0.09, 0.56, 0.13, 0.20, palette.mid, 0.07, 0.05],
+      [0.15, 0.58, 0.07, 0.17, palette.mid, 0.05, -0.08],
+      [0.0, 0.61, 0.0, 0.25, palette.mid, 0.0, 0.0],
+      [-0.05, 0.70, 0.04, 0.17, palette.top, 0.05, 0.04],
+      [0.09, 0.68, -0.05, 0.15, palette.top, -0.05, -0.05],
     ];
-    for (const [bx, by, bz, r, hex] of puffs) {
-      addBakeMesh(new THREE.IcosahedronGeometry(r, 1), hex, bx, by, bz, 0, bx * 2, bz * 2, 1.12, 0.86, 1.06);
+    for (const [bx, by, bz, r, hex, tx, tz] of puffs) {
+      addBakeMesh(
+        new THREE.IcosahedronGeometry(r, 1),
+        hex,
+        bx,
+        by,
+        bz,
+        tx,
+        bx * 2,
+        tz,
+        1.22,
+        0.74,
+        1.14,
+        crownAo
+      );
     }
-    // 树脚 2 点散落花瓣/落叶
+    // 树脚散落花瓣与乳白细花点缀
     addBakeMesh(new THREE.SphereGeometry(0.028, 5, 4), palette.petal, 0.14, 0.014, 0.10, 0, 0, 0, 1.4, 0.35, 1.1);
-    addBakeMesh(new THREE.SphereGeometry(0.024, 5, 4), palette.top, -0.12, 0.012, -0.09, 0, 0, 0, 1.3, 0.35, 1.2);
+    addBakeMesh(new THREE.SphereGeometry(0.024, 5, 4), palette.cream, -0.12, 0.012, -0.09, 0, 0, 0, 1.3, 0.35, 1.2);
 
     dynamicRefs.trees.push({
       mesh: nGroup,
@@ -3789,8 +4030,9 @@ function buildNaturePart(gx, gz, tile, group, assets, dynamicRefs) {
     nGroup.rotation.y = ((seed % 11) / 11) * Math.PI * 2;
     addBakeMesh(new THREE.DodecahedronGeometry(0.082, 0), '#8d837a', -0.16, 0.036, 0.09, 0, 0, 0, 1.25, 0.58, 1.0);
     addBakeMesh(new THREE.DodecahedronGeometry(0.068, 0), '#5ca352', 0.15, 0.032, -0.11, 0, 0.5, 0, 1.3, 0.55, 1.1);
+    addGroundFern(0.04, 0.21, seed * 0.9, 0.9);
 
-    // 错落 3 株松林树群（主松 + 伴生中松 + 小松苗，深浅墨绿到嫩松绿丰富层次）
+    // 错落 3 株松林树群（冷青绿内层 AO → 翠绿 → 暖黄绿树梢高光）
     const pineCluster = [
       {
         ox: -0.08,
@@ -3825,13 +4067,40 @@ function buildNaturePart(gx, gz, tile, group, assets, dynamicRefs) {
       },
     ];
     for (const pc of pineCluster) {
+      const pineTrunkAo = {
+        mode: 'trunk',
+        shadowHex: '#42373f',
+        highlightHex: '#8d6c4e',
+        centerX: pc.ox,
+        centerZ: pc.oz,
+        centerY: 0.18 * pc.sc,
+        spanY: 0.36 * pc.sc,
+        maxR: 0.08 * pc.sc,
+      };
       addBakeMesh(
         new THREE.CylinderGeometry(0.034 * pc.sc, 0.056 * pc.sc, 0.36 * pc.sc, 7),
         '#614335',
         pc.ox,
         0.18 * pc.sc,
-        pc.oz
+        pc.oz,
+        0,
+        0,
+        0,
+        1,
+        1,
+        1,
+        pineTrunkAo
       );
+      const pineAo = {
+        mode: 'pine',
+        shadowHex: '#255d53',
+        highlightHex: '#b2d984',
+        centerX: pc.ox,
+        centerZ: pc.oz,
+        centerY: 0.44 * pc.sc,
+        spanY: 0.54 * pc.sc,
+        maxR: 0.30 * pc.sc,
+      };
       for (const pt of pc.tiers) {
         addBakeMesh(
           new THREE.ConeGeometry(pt.r * pc.sc, pt.h * pc.sc, 7),
@@ -3841,35 +4110,49 @@ function buildNaturePart(gx, gz, tile, group, assets, dynamicRefs) {
           pc.oz,
           0,
           pt.rot,
-          0
+          0,
+          1,
+          1,
+          1,
+          pineAo
         );
       }
     }
   } else {
-    // 水彩柔和翠绿灌木丘 + 错落带花萼野花簇
+    // 扁平水彩翠绿灌木丘（冷青绿底阴 AO → 暖黄绿受光顶）+ 贴地蕨类与乳白/浅金野花簇
+    const bushAo = {
+      mode: 'crown',
+      shadowHex: '#316e5a',
+      highlightHex: '#bfd982',
+      centerY: 0.10,
+      spanY: 0.22,
+      maxR: 0.32,
+    };
     const bushSpecs = [
       [-0.14, 0.11, 0.13, '#59945d'],
       [0.14, -0.10, 0.12, '#72ad6b'],
-      [0.04, 0.16, 0.14, '#94c97e'],
+      [0.04, 0.16, 0.14, '#8ec278'],
       [-0.11, -0.14, 0.11, '#72ad6b'],
       [0.01, -0.01, 0.15, '#659f64'],
     ];
     for (const [bx, bz, r, hex] of bushSpecs) {
-      addBakeMesh(new THREE.IcosahedronGeometry(r, 1), hex, bx, r * 0.62, bz, 0, bx * 3, 0, 1.15, 0.78, 1.08);
+      addBakeMesh(new THREE.IcosahedronGeometry(r, 1), hex, bx, r * 0.58, bz, 0, bx * 3, 0, 1.24, 0.70, 1.14, bushAo);
     }
+    addGroundFern(-0.24, -0.04, 0.5, 1.0);
+    addGroundFern(0.22, 0.14, 2.3, 0.92);
     const flowerSpecs = [
-      [-0.15, 0.14, 0.15, '#ff85b3'],
-      [-0.08, 0.19, 0.12, '#fffaf0'],
-      [0.13, -0.09, 0.15, '#ffd84a'],
-      [0.06, 0.18, 0.18, '#6eb8fa'],
-      [-0.12, -0.15, 0.14, '#ff7a59'],
-      [0.02, -0.02, 0.19, '#fffaf0'],
-      [0.18, 0.05, 0.10, '#ffd84a'],
-      [-0.02, -0.20, 0.11, '#6eb8fa'],
+      [-0.15, 0.14, 0.145, '#f5efe0'],
+      [-0.08, 0.19, 0.12, '#ff8cb8'],
+      [0.13, -0.09, 0.145, '#f2d36b'],
+      [0.06, 0.18, 0.175, '#f5efe0'],
+      [-0.12, -0.15, 0.135, '#ff8566'],
+      [0.02, -0.02, 0.18, '#f2d36b'],
+      [0.18, 0.05, 0.10, '#f5efe0'],
+      [-0.02, -0.20, 0.11, '#78bdf5'],
     ];
     for (const [fx, fz, fy, fHex] of flowerSpecs) {
       addBakeMesh(new THREE.CylinderGeometry(0.006, 0.008, fy * 0.4, 4), '#4c8044', fx, fy * 0.7, fz);
-      addBakeMesh(new THREE.SphereGeometry(0.028, 6, 5), fHex, fx, fy, fz, 0, 0, 0, 1.18, 0.65, 1.18);
+      addBakeMesh(new THREE.SphereGeometry(0.027, 6, 5), fHex, fx, fy, fz, 0, 0, 0, 1.22, 0.58, 1.22);
     }
   }
 
