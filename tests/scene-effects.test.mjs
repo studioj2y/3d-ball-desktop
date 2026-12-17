@@ -768,3 +768,66 @@ test('SceneEffectsSystem exposes pooled seagullInst, onsenSteamInst, capeFirefly
   assert.equal(gullDisposed, 1);
   assert.equal(steamDisposed, 1);
 });
+
+test('SceneEffectsSystem aligns active seagull world forward (+Z) with orbital horizontal displacement across consecutive updates', () => {
+  const scene = new THREE.Scene();
+  const sys = new SceneEffectsSystem(scene);
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+  for (let x = 4; x <= 6; x++) {
+    st.getTile(x, 6).level = 1;
+    st.getTile(x, 6).road = true;
+    st.getTile(x, 5).level = 1;
+    st.getTile(x, 5).building = { type: 'house', color: 'slate', floors: 1, variant: 0 };
+  }
+  const active = evaluateScenes(st);
+
+  // Step 1: initialize active gulls
+  sys.update(0.016, 'day', active, st, null, 'clear');
+  assert.equal(sys.seagullInst.count, 6);
+
+  const m0 = new THREE.Matrix4();
+  const p0List = [];
+  for (let i = 0; i < sys.seagullInst.count; i++) {
+    sys.seagullInst.getMatrixAt(i, m0);
+    p0List.push(new THREE.Vector3().setFromMatrixPosition(m0));
+  }
+
+  // Step 2: advance by small dt and check forward alignment + inward banking + dummy Euler order reset
+  sys.update(0.016, 'day', active, st, null, 'clear');
+  assert.equal(sys._dummy.rotation.order, 'XYZ', '_dummy.rotation.order must be reset to XYZ after gull updates');
+
+  const m1 = new THREE.Matrix4();
+  const p1 = new THREE.Vector3();
+  const q1 = new THREE.Quaternion();
+  const s1 = new THREE.Vector3();
+  const worldForward = new THREE.Vector3();
+  const worldUp = new THREE.Vector3();
+  const harborCenter = gridToWorld(5, 7);
+
+  for (let i = 0; i < sys.seagullInst.count; i++) {
+    sys.seagullInst.getMatrixAt(i, m1);
+    m1.decompose(p1, q1, s1);
+
+    const dx = p1.x - p0List[i].x;
+    const dz = p1.z - p0List[i].z;
+    const dispLen = Math.hypot(dx, dz);
+    assert.ok(dispLen > 1e-4, `gull ${i} must move horizontally over dt`);
+
+    worldForward.set(0, 0, 1).applyQuaternion(q1);
+    const fwdLen = Math.hypot(worldForward.x, worldForward.z);
+    assert.ok(fwdLen > 0.5, `gull ${i} world forward should have strong horizontal component`);
+
+    const dotXZ = (worldForward.x / fwdLen) * (dx / dispLen) + (worldForward.z / fwdLen) * (dz / dispLen);
+    assert.ok(dotXZ > 0.9, `gull ${i} world forward XZ dot displacement = ${dotXZ.toFixed(4)} (expected > 0.9)`);
+
+    // Verify inward banking toward harbor orbit center
+    worldUp.set(0, 1, 0).applyQuaternion(q1);
+    const toCenterX = harborCenter.wx - p1.x;
+    const toCenterZ = harborCenter.wz - p1.z;
+    const bankInward = worldUp.x * toCenterX + worldUp.z * toCenterZ;
+    assert.ok(bankInward > 0, `gull ${i} should bank inward toward orbit center (got ${bankInward.toFixed(4)})`);
+  }
+
+  sys.dispose();
+});

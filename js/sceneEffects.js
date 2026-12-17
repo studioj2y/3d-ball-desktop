@@ -1053,16 +1053,17 @@ export class SceneEffectsSystem {
       g.z = g.centerZ + Math.sin(g.angle) * curRadius;
       g.y = Math.max(1.6, Math.min(2.8 + g.swoopY, g.baseY + g.swoopY + flapBob));
 
-      // 朝向切线方向，带倾斜滚转与拍翅俯仰/纵向微缩放
+      // 朝向切线方向（本地 +Z 机头对齐切线速度），使用 YXZ 欧拉序先内倾滚转、再俯仰、最后航向
       const dirSign = g.speed >= 0 ? 1 : -1;
-      const heading = Math.atan2(dirSign * Math.cos(g.angle), -dirSign * Math.sin(g.angle));
+      const heading = Math.atan2(-dirSign * Math.sin(g.angle), dirSign * Math.cos(g.angle));
       dummy.position.set(g.x, g.y, g.z);
-      dummy.rotation.set(Math.sin(g.flapPhase) * 0.14, heading, -dirSign * (isExcited ? 0.34 : 0.20));
+      dummy.rotation.set(Math.sin(g.flapPhase) * 0.14, heading, dirSign * (isExcited ? 0.34 : 0.20), 'YXZ');
       dummy.scale.set(1.0, 0.72 + 0.48 * Math.sin(g.flapPhase), 1.0);
       dummy.updateMatrix();
       this.seagullInst.setMatrixAt(gullActiveCount, dummy.matrix);
       gullActiveCount++;
     }
+    dummy.rotation.order = 'XYZ';
     this.seagullInst.count = gullActiveCount;
     this.seagullInst.visible = gullActiveCount > 0;
     if (gullActiveCount > 0) {
