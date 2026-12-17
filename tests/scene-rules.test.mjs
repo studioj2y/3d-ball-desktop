@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DIR_N, DIR_S, LEVEL_H } from '../js/constants.js';
 import { WorldState } from '../js/worldState.js';
+import { SCENE_ART_DATA } from '../js/travelerArtData.js';
 import {
   FESTIVAL_MIN_SHOPS,
   SAKURA_APPROACH_MIN_TREES,
@@ -488,4 +489,19 @@ test('starlight_cape activates with lighthouse + within Chebyshev <= 2: walkable
   st.getTile(10, 8).road = true;
   st.getTile(7, 7).nature = { type: 'sakura', seed: 3 };
   assert.equal((evaluateScenes(st).get('starlight_cape') || []).length, 0);
+});
+
+test('SCENE_ART_DATA provides valid embedded WebP 3d postcard art for every SCENE_RULES entry', () => {
+  assert.equal(SCENE_RULES.length, 5);
+  for (const rule of SCENE_RULES) {
+    const key = rule.postcardId || rule.id;
+    const entry = SCENE_ART_DATA[key];
+    assert.ok(entry, `missing SCENE_ART_DATA entry for ${key}`);
+    assert.equal(typeof entry['3d'], 'string', `${key} missing 3d art string`);
+    assert.ok(
+      entry['3d'].startsWith('data:image/webp;base64,'),
+      `${key} 3d art must be a data:image/webp;base64, URI`
+    );
+    assert.ok(entry['3d'].length > 500, `${key} 3d art data URI unexpectedly short (${entry['3d'].length})`);
+  }
 });

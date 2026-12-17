@@ -55,6 +55,9 @@ SOURCE_MAPPING = {
     "wish_summer_festival_3d_scene.jpg": "summer_festival_postcard_1796955033037.jpg",
     "scene_summer_festival_3d.jpg": "summer_festival_night_postcard_1796955030095.jpg",
     "scene_sakura_approach_3d.jpg": "sakura_shrine_steps_postcard_v2_1796955056865.jpg",
+    "scene_harbor_market_3d.jpg": "harbor_market_postcard_1797500493902.jpg",
+    "scene_snow_onsen_3d.jpg": "snow_onsen_postcard_1797500492334.jpg",
+    "scene_starlight_cape_3d.jpg": "starlight_cape_postcard_1797500495670.jpg",
     "wish_grand_town_3d_avatar.jpg": "wish_grand_town_3d_avatar_1796723544940.jpg",
     "wish_grand_town_3d_scene.jpg": "wish_grand_town_3d_scene_1796723561068.jpg",
     "wish_grand_town_ss_avatar.jpg": "wish_grand_town_ss_avatar_1795170573422.jpg",
@@ -77,6 +80,9 @@ WISH_IDS = [
 SCENE_IDS = [
     "summer_festival",
     "sakura_approach",
+    "harbor_market",
+    "snow_onsen",
+    "starlight_cape",
 ]
 
 
