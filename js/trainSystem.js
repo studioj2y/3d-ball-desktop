@@ -27,8 +27,9 @@ import {
 } from './railGraph.js';
 import { createVolumetricBeamMaterial, applyWatercolorToon } from './meshBuilder.js';
 import { onTwos, MOTION_EASE } from './motionAndQuality.js';
-import { isWalkableRoadTile, sampleRoadSurfaceY } from './sceneRules.js';
+import { isWalkableRoadTile, getRoadWalkLevel, canStepBetweenRoadTiles, sampleRoadSurfaceY } from './sceneRules.js';
 import {
+  STATION_WAIT_TIMEOUT_SEC,
   buildVillagerWalkPath,
   pickVillagerProfile,
   computeVillagerLaneOffset,
@@ -38,7 +39,39 @@ import {
   createPossessionState,
   buildWanderRoute,
   shouldYieldAtCrossing,
+  pickRideCarIndex,
+  computeStopsToRide,
+  findStationAlightRoadCell,
+  evaluateStationStopAction,
+  cycleRideAlightIntent,
+  toggleRideViewMode,
 } from './uxHelpers.js';
+import { TrainCabinRig } from './trainCabinRig.js';
+
+function _trWrapAngle(rad) {
+  if (!Number.isFinite(rad)) return 0;
+  return ((((rad + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI;
+}
+
+function _trCountRailStations(state) {
+  if (!state || !state.size || typeof state.getTile !== 'function') return 0;
+  let count = 0;
+  for (let z = 0; z < state.size; z++) {
+    for (let x = 0; x < state.size; x++) {
+      const tile = state.getTile(x, z);
+      if (tile?.building?.type !== 'station') continue;
+      for (const dir of DIRS) {
+        const info = DIR_INFO[dir];
+        const nb = state.getTile(x + info.dx, z + info.dz);
+        if (nb && nb.trackMask > 0) {
+          count++;
+          break;
+        }
+      }
+    }
+  }
+  return count;
+}
 
 const _TS_GATE_X = HALF_GRID + 0.5;
 const _TS_SKY_START_X = _TS_GATE_X + 3.2;
@@ -799,10 +832,14 @@ class TrainInstance {
     this.waitTimer = 0;
     this.stopTimer = 0;
     this.pendingStationStop = false;
+    this.pendingStationCell = null;
+    this.stoppedStationCell = null;
+    this.stationStopSeq = 0;
     this.lastStationKey = '';
     this.bounceTimer = 0;
     this.smokeTimer = 0;
     this.clackAccum = 0;
+    this._suppressedCar = null;
 
     // 弧长历史轨迹缓冲，用于多节车厢平滑滞后跟随与无穿透推拉折返
     this.leadIdx = 0;
@@ -818,6 +855,7 @@ class TrainInstance {
       this.root.remove(this.root.children[0]);
     }
     this.cars = [];
+    this._suppressedCar = null;
     const numCars = this.skin.cars || 1;
     const isSym2Car = numCars >= 2;
     const dualCab = numCars === 1;
@@ -879,6 +917,8 @@ class TrainInstance {
     this.singleFrontEnd = 0;
     this.stopTimer = 0;
     this.pendingStationStop = false;
+    this.pendingStationCell = null;
+    this.stoppedStationCell = null;
     this.lastStationKey = '';
     this.trail = [];
     this.totalDist = 0;
@@ -977,6 +1017,8 @@ class TrainInstance {
     this.singleFrontEnd = 0;
     this.stopTimer = 0;
     this.pendingStationStop = false;
+    this.pendingStationCell = null;
+    this.stoppedStationCell = null;
     this.lastStationKey = '';
     this.trail = [];
     this.totalDist = 0;
@@ -1110,6 +1152,8 @@ class TrainInstance {
         // 检查是否正从西或东玻璃球门环穿出天际
         if (this.gx === PORTAL_WEST.gx && this.gz === PORTAL_WEST.gz && this.exitDir === DIR_W) {
           this.phase = 'depart';
+          this.stoppedStationCell = null;
+          this.pendingStationCell = null;
           this.headPos.set(-_TS_GATE_X, RAIL_Y, _TS_PORTAL_Z);
           this.headYaw = Math.atan2(-1, 0);
           this.recordTrailPoint();
@@ -1117,6 +1161,8 @@ class TrainInstance {
         }
         if (this.gx === PORTAL_EAST.gx && this.gz === PORTAL_EAST.gz && this.exitDir === DIR_E) {
           this.phase = 'depart';
+          this.stoppedStationCell = null;
+          this.pendingStationCell = null;
           this.headPos.set(_TS_GATE_X, RAIL_Y, _TS_PORTAL_Z);
           this.headYaw = Math.atan2(1, 0);
           this.recordTrailPoint();
@@ -1136,6 +1182,7 @@ class TrainInstance {
           this.reversePushPull(state, 0.85);
           return;
         }
+        this.stoppedStationCell = null;
         this.gx = nx;
         this.gz = nz;
         this.entryDir = info.opp;
@@ -1155,13 +1202,17 @@ class TrainInstance {
     if (key === this.lastStationKey) return;
     for (const dir of DIRS) {
       const info = DIR_INFO[dir];
-      const nb = state.getTile(this.gx + info.dx, this.gz + info.dz);
+      const sx = this.gx + info.dx;
+      const sz = this.gz + info.dz;
+      const nb = state.getTile(sx, sz);
       if (nb && nb.building && nb.building.type === 'station') {
         this.pendingStationStop = true;
+        this.pendingStationCell = { x: sx, z: sz };
         this.lastStationKey = key;
         return;
       }
     }
+    this.pendingStationCell = null;
     this.lastStationKey = '';
   }
 
@@ -1200,6 +1251,8 @@ class TrainInstance {
         this.totalDist = 0;
         this.stopTimer = stopSec;
         this.pendingStationStop = false;
+        this.pendingStationCell = null;
+        this.stoppedStationCell = null;
         this.lastStationKey = '';
         return;
       }
@@ -1233,6 +1286,8 @@ class TrainInstance {
     }
     this.stopTimer = stopSec;
     this.pendingStationStop = false;
+    this.pendingStationCell = null;
+    this.stoppedStationCell = null;
     this.lastStationKey = '';
   }
 
@@ -1298,6 +1353,9 @@ class TrainInstance {
       const outsideDist = Math.max(0, Math.abs(c.group.position.x) - 6.95);
       const carAlpha = outsideDist > 0 ? Math.max(0, 1 - outsideDist / 3.0) : 1;
       setCarAlpha(c, carAlpha);
+      if (c === this._suppressedCar) {
+        c.group.visible = false;
+      }
       c.winMat.emissiveIntensity = 0.22 + lightGain * 1.45;
       if (this.cars.length === 1) {
         const frontIsLead = this.singleFrontEnd === 0;
@@ -1319,6 +1377,8 @@ class TrainInstance {
     const bounceY = this.bounceTimer > 0 ? Math.sin((this.bounceTimer / 0.35) * Math.PI) * 0.14 : 0;
 
     if (this.phase === 'wait') {
+      this.stoppedStationCell = null;
+      this.pendingStationCell = null;
       this.waitTimer -= dt * Math.max(0.4, speedMult);
       if (this.waitTimer <= 0) {
         if (this.canEnterPortal(state, 'west')) this.startFromPortal(state, 'west', 0);
@@ -1332,6 +1392,11 @@ class TrainInstance {
     if (this.phase === 'inside' && this.pendingStationStop && this.t >= 0.42) {
       this.pendingStationStop = false;
       this.stopTimer = 2.0;
+      this.stationStopSeq += 1;
+      this.stoppedStationCell = this.pendingStationCell
+        ? { x: this.pendingStationCell.x, z: this.pendingStationCell.z }
+        : null;
+      this.pendingStationCell = null;
       if (callbacks?.onStationStop) callbacks.onStationStop(this.headPos);
     }
 
@@ -1398,6 +1463,46 @@ export class TrainAndLifeSystem {
     this.possessState = null;
     this._possessActiveScenes = null;
     this._possessedPose = null;
+    this._possessInvalidReason = null;
+    this.cabinRig = new TrainCabinRig();
+    this._hiddenRideCar = null;
+    this._hiddenRideTrain = null;
+    this._smoothedRideYaw = null;
+    this._lastRideCarPos = null;
+    this._ridePoseCache = null;
+  }
+
+  dispose() {
+    this._restoreHiddenRideCar();
+    this.cabinRig?.dispose?.();
+  }
+
+  _setHiddenRideCar(train, car) {
+    if (!car) return;
+    if (this._hiddenRideCar && this._hiddenRideCar !== car) {
+      this._restoreHiddenRideCar();
+    }
+    this._hiddenRideTrain = train || null;
+    this._hiddenRideCar = car;
+    if (train) {
+      train._suppressedCar = car;
+    }
+    if (car.group) {
+      car.group.visible = false;
+    }
+  }
+
+  _restoreHiddenRideCar() {
+    const prevTrain = this._hiddenRideTrain;
+    const prevCar = this._hiddenRideCar;
+    if (prevTrain) {
+      prevTrain._suppressedCar = null;
+    }
+    if (prevCar && prevCar.group) {
+      prevCar.group.visible = !(prevTrain && prevTrain.phase === 'wait');
+    }
+    this._hiddenRideCar = null;
+    this._hiddenRideTrain = null;
   }
 
   ensureTrainCount(state, count, skinId) {
@@ -1408,6 +1513,9 @@ export class TrainAndLifeSystem {
     }
     while (this.trains.length > count) {
       const rem = this.trains.pop();
+      if (rem === this._hiddenRideTrain) {
+        this._restoreHiddenRideCar();
+      }
       rem.destroy();
     }
     if (this.activeTrainIdx >= this.trains.length) {
@@ -1415,10 +1523,37 @@ export class TrainAndLifeSystem {
     }
   }
 
-  setAllTrainsSkin(skinId) {
+  setAllTrainsSkin(skinId, state = null) {
+    const ps = this.possessState;
+    const wasRiding = Boolean(this.possessedVillager && ps && ps.phase === 'ride');
+    if (wasRiding) {
+      this._restoreHiddenRideCar();
+    }
     for (const tr of this.trains) {
       tr.setSkin(skinId);
+      tr.syncCars(0, 0);
     }
+    if (wasRiding) {
+      const newTrain =
+        this.trains.find(t => t.id === ps.rideTrainId && t.active) ||
+        this.trains.find(t => t.active) ||
+        this.trains[0] ||
+        null;
+      if (newTrain) {
+        ps.rideTrainId = newTrain.id;
+        ps.rideCarIdx = pickRideCarIndex(newTrain);
+        this.cabinRig?.setSkin(newTrain.skin);
+        this._syncRideState(this.possessedVillager, ps, newTrain, 0, true);
+        this._syncPossessedPose(0);
+      } else {
+        this.cabinRig?.setVisible(false);
+      }
+    }
+    void state;
+  }
+
+  setTrainSkin(skinId, state = null) {
+    return this.setAllTrainsSkin(skinId, state);
   }
 
   flipTrains(state) {
@@ -1534,8 +1669,9 @@ export class TrainAndLifeSystem {
         const prof = pickVillagerProfile(i);
         const cellKey = `${cell.x},${cell.z}`;
         const inFestival = Boolean(sceneContext?.festivalRoads?.has(cellKey));
+        const inSnowOnsen = Boolean(sceneContext?.snowOnsenRoads?.has(cellKey));
         const inSakuraApproach = Boolean(sceneContext?.sakuraApproachRoads?.has(cellKey));
-        const archIdx = inFestival ? (prof.isChild ? 7 : 5 + (i % 2)) : prof.archIdx;
+        const archIdx = (inFestival || inSnowOnsen) ? (prof.isChild ? 7 : 5 + (i % 2)) : prof.archIdx;
         const desc = {
           id: i,
           archIdx,
@@ -1796,6 +1932,7 @@ export class TrainAndLifeSystem {
     const res = buildWanderRoute(state, cell.gx, cell.gz, {
       activeScenes: this._possessActiveScenes || null,
       recentPois: ps.recentPois,
+      preferStations: this.trains.some(t => t.active),
     });
     ps.route = Array.isArray(res.path) ? res.path : [];
     ps.routePoi = res.poi || null;
@@ -1803,12 +1940,120 @@ export class TrainAndLifeSystem {
     ps.segFrac = 0;
     ps.yieldAtCrossing = false;
     if (res.key) {
-      ps.recentPois.push(res.key);
-      if (ps.recentPois.length > 3) {
-        ps.recentPois.splice(0, ps.recentPois.length - 3);
-      }
+      this._pushRecentPoi(ps, res.key);
     }
     return ps.route.length > 0;
+  }
+
+  _pushRecentPoi(ps, key) {
+    if (!ps || !key) return;
+    if (!Array.isArray(ps.recentPois)) ps.recentPois = [];
+    ps.recentPois.push(key);
+    if (ps.recentPois.length > 3) {
+      ps.recentPois.splice(0, ps.recentPois.length - 3);
+    }
+  }
+
+  _computeTrainCarPose(tr, carIdx) {
+    if (!tr) return null;
+    if (tr.phase === 'wait') {
+      const heldPos = this._lastRideCarPos
+        ? { ...this._lastRideCarPos }
+        : { x: tr.headPos.x, y: tr.headPos.y, z: tr.headPos.z };
+      const heldYaw = Number.isFinite(this._smoothedRideYaw) ? this._smoothedRideYaw : tr.headYaw;
+      return { carPos: heldPos, travelYaw: heldYaw, isWait: true };
+    }
+    const maxIdx = Math.max(0, (tr.cars?.length || 1) - 1);
+    const idx = Math.max(0, Math.min(maxIdx, carIdx | 0));
+    const carGrp = tr.cars?.[idx]?.group;
+    if (tr.cars.length > 1) {
+      if (idx === tr.leadIdx) {
+        return {
+          carPos: {
+            x: tr.headPos.x,
+            y: carGrp ? carGrp.position.y : tr.headPos.y,
+            z: tr.headPos.z,
+          },
+          travelYaw: tr.headYaw,
+          isWait: false,
+        };
+      }
+      const p2 = tr.sampleTrailAt(tr.totalDist - 0.82);
+      return {
+        carPos: {
+          x: p2.x,
+          y: carGrp ? carGrp.position.y : p2.y,
+          z: p2.z,
+        },
+        travelYaw: p2.yaw,
+        isWait: false,
+      };
+    }
+    return {
+      carPos: {
+        x: tr.headPos.x,
+        y: carGrp ? carGrp.position.y : tr.headPos.y,
+        z: tr.headPos.z,
+      },
+      travelYaw: tr.headYaw,
+      isWait: false,
+    };
+  }
+
+  _syncRideState(v, ps, tr, stepDt, snap = false) {
+    if (!v || !ps || !tr) return null;
+    const maxIdx = Math.max(0, (tr.cars?.length || 1) - 1);
+    ps.rideCarIdx = Math.max(0, Math.min(maxIdx, ps.rideCarIdx | 0));
+
+    const sampled = this._computeTrainCarPose(tr, ps.rideCarIdx);
+    if (!sampled) return null;
+    const { carPos, travelYaw, isWait } = sampled;
+    if (!isWait) {
+      this._lastRideCarPos = { ...carPos };
+    }
+
+    let yawRate = 0;
+    if (snap || !Number.isFinite(this._smoothedRideYaw)) {
+      this._smoothedRideYaw = _trWrapAngle(travelYaw);
+      yawRate = 0;
+    } else if (!isWait) {
+      const dYaw = _trWrapAngle(travelYaw - this._smoothedRideYaw);
+      const stepYaw = dYaw * Math.min(1, Math.max(0, stepDt) * 6.5);
+      this._smoothedRideYaw = _trWrapAngle(this._smoothedRideYaw + stepYaw);
+      yawRate = stepDt > 1e-4 ? stepYaw / stepDt : 0;
+    }
+
+    const smoothedYaw = this._smoothedRideYaw;
+    const speed = (isWait || tr.stopTimer > 0) ? 0 : (1.45 * this.speedMultiplier);
+
+    v.rawX = carPos.x;
+    v.rawZ = carPos.z;
+    v.py = carPos.y;
+    v.px = carPos.x;
+    v.pz = carPos.z;
+    v.sepX = 0;
+    v.sepZ = 0;
+    v.curYaw = smoothedYaw;
+
+    if (ps.rideViewMode === 'cabin') {
+      const targetCar = tr.cars[ps.rideCarIdx];
+      if (targetCar) {
+        this._setHiddenRideCar(tr, targetCar);
+      }
+      this.cabinRig?.setVisible(true);
+      this.cabinRig?.updatePose(carPos, smoothedYaw, yawRate, speed, isWait ? 0 : stepDt);
+    } else {
+      this._restoreHiddenRideCar();
+      this.cabinRig?.setVisible(false);
+    }
+
+    this._ridePoseCache = {
+      rideTrain: tr,
+      rideCarIdx: ps.rideCarIdx,
+      carPos: { ...carPos },
+      travelYaw: smoothedYaw,
+    };
+    return this._ridePoseCache;
   }
 
   _samplePossessRoadY(state, curNode, nextNode, frac) {
@@ -1845,7 +2090,7 @@ export class TrainAndLifeSystem {
   _syncPossessedPose(hop = 0) {
     const v = this.possessedVillager;
     const ps = this.possessState;
-    if (!v || !ps) {
+    if (!v || !ps || ps._poseInvalid) {
       this._possessedPose = null;
       return null;
     }
@@ -1853,15 +2098,24 @@ export class TrainAndLifeSystem {
     const pz = Number.isFinite(v.pz) ? v.pz : (v.rawZ ?? v.cz ?? 0);
     const py = Number.isFinite(v.py) ? v.py : (v.baseY ?? 0);
     const scaleY = Number.isFinite(v.scaleY) ? v.scaleY : 0.84;
+    const isRiding = ps.phase === 'ride';
+    const rideCache = isRiding ? this._ridePoseCache : null;
+    const baseYaw = Number.isFinite(v.curYaw) ? v.curYaw : (v.phase || 0);
     this._possessedPose = {
       eyeX: px,
       eyeY: py + 0.195 * scaleY + hop * 0.35,
       eyeZ: pz,
-      yaw: Number.isFinite(v.curYaw) ? v.curYaw : (v.phase || 0),
+      yaw: baseYaw,
       action: v.action || 'walk',
       isChild: Boolean(v.isChild),
       phase: ps.phase,
       yieldAtCrossing: Boolean(ps.yieldAtCrossing),
+      rideViewMode: ps.rideViewMode || 'cabin',
+      alightIntent: ps.alightIntent || 'auto',
+      rideTrain: rideCache?.rideTrain || null,
+      rideCarIdx: isRiding ? (ps.rideCarIdx | 0) : 0,
+      carPos: rideCache?.carPos ? { ...rideCache.carPos } : null,
+      travelYaw: (isRiding && Number.isFinite(rideCache?.travelYaw)) ? rideCache.travelYaw : baseYaw,
     };
     return this._possessedPose;
   }
@@ -1871,6 +2125,13 @@ export class TrainAndLifeSystem {
    */
   setPossessedVillager(villager, state, activeScenes = null) {
     if (!villager || !this.villagers.includes(villager)) return false;
+    this._restoreHiddenRideCar();
+    this.cabinRig?.setVisible(false);
+    this._smoothedRideYaw = null;
+    this._lastRideCarPos = null;
+    this._ridePoseCache = null;
+    this._possessInvalidReason = null;
+
     if (this.possessedVillager && this.possessedVillager !== villager) {
       this.possessedVillager.isPossessed = false;
     }
@@ -1915,9 +2176,11 @@ export class TrainAndLifeSystem {
   }
 
   /**
-   * 退出游客附身状态并清理第一人称位姿缓存
+   * 退出游客附身状态并清理第一人称位姿缓存与车厢前景状态
    */
   clearPossessedVillager() {
+    this._restoreHiddenRideCar();
+    this.cabinRig?.setVisible(false);
     if (this.possessedVillager) {
       this.possessedVillager.isPossessed = false;
     }
@@ -1925,6 +2188,9 @@ export class TrainAndLifeSystem {
     this.possessState = null;
     this._possessActiveScenes = null;
     this._possessedPose = null;
+    this._smoothedRideYaw = null;
+    this._lastRideCarPos = null;
+    this._ridePoseCache = null;
   }
 
   /**
@@ -1934,12 +2200,69 @@ export class TrainAndLifeSystem {
     return this._possessedPose || null;
   }
 
+  consumePossessInvalidReason() {
+    const r = this._possessInvalidReason;
+    this._possessInvalidReason = null;
+    return r;
+  }
+
   /**
-   * 召唤距离指定夏日祭摊位最近的一位游客，沿着邻接道路走向摊位前并弹出开心表情
+   * 获取当前随车车厢前景场景（仅在乘车 + 车内视角且前景可见时返回 THREE.Scene）
    */
-  summonNearestFestivalVillagerToStall(gx, gz, state) {
+  getPossessedCabinScene() {
+    if (
+      this.possessedVillager &&
+      this.possessState?.phase === 'ride' &&
+      this.possessState.rideViewMode === 'cabin' &&
+      this.cabinRig?.visible
+    ) {
+      return this.cabinRig.scene;
+    }
+    return null;
+  }
+
+  /**
+   * 切换附身乘车视角（车内 <-> 车外），并立即隐藏或恢复对应车厢网格
+   */
+  togglePossessedRideViewMode() {
+    const ps = this.possessState;
+    if (!this.possessedVillager || !ps || ps.phase !== 'ride') return null;
+    ps.rideViewMode = toggleRideViewMode(ps.rideViewMode);
+    const tr = this.trains.find(t => t.id === ps.rideTrainId && t.active) || null;
+    if (ps.rideViewMode === 'cabin' && tr) {
+      const carIdx = Math.max(0, Math.min(Math.max(0, tr.cars.length - 1), ps.rideCarIdx | 0));
+      const targetCar = tr.cars[carIdx];
+      if (targetCar) this._setHiddenRideCar(tr, targetCar);
+      this.cabinRig?.setSkin(tr.skin);
+      this.cabinRig?.setVisible(true);
+      if (this._ridePoseCache?.carPos) {
+        this.cabinRig?.updatePose(this._ridePoseCache.carPos, this._ridePoseCache.travelYaw, 0, 0, 0);
+      }
+    } else {
+      this._restoreHiddenRideCar();
+      this.cabinRig?.setVisible(false);
+    }
+    this._syncPossessedPose(0);
+    return ps.rideViewMode;
+  }
+
+  /**
+   * 循环切换乘车下车意图（auto -> next -> stay -> auto）
+   */
+  cyclePossessedAlightIntent() {
+    const ps = this.possessState;
+    if (!this.possessedVillager || !ps || ps.phase !== 'ride') return null;
+    ps.alightIntent = cycleRideAlightIntent(ps.alightIntent);
+    this._syncPossessedPose(0);
+    return ps.alightIntent;
+  }
+
+  /**
+   * 召唤距离指定目标格最近的一位非附身游客，沿邻接可步行道路走近并弹出开心表情
+   */
+  summonNearestVillagerToCell(gx, gz, state, emojis = null) {
     if (!state || !this.villagers || this.villagers.length === 0) return false;
-    const stallTile = state.getTile?.(gx, gz);
+    const targetTile = state.getTile?.(gx, gz);
     const { wx: stallWx, wz: stallWz } = gridToWorld(gx, gz);
 
     const adjRoads = [];
@@ -1948,14 +2271,17 @@ export class TrainAndLifeSystem {
       const rx = gx + info.dx;
       const rz = gz + info.dz;
       const nb = state.getTile?.(rx, rz);
-      if (nb && nb.road && nb.level >= 1 && (!stallTile || nb.level === stallTile.level)) {
+      if (
+        isWalkableRoadTile(nb) &&
+        (!targetTile || Math.abs(getRoadWalkLevel(nb) - targetTile.level) <= 1)
+      ) {
         const w = gridToWorld(rx, rz);
         adjRoads.push({
           rx,
           rz,
           wx: w.wx,
           wz: w.wz,
-          y: nb.level * LEVEL_H + 0.015,
+          y: sampleRoadSurfaceY(nb, 0.5),
           hasTrack: Boolean(nb.trackMask),
         });
       }
@@ -1990,7 +2316,7 @@ export class TrainAndLifeSystem {
     const goalWx = roadTarget.wx + (toStallDx / toStallLen) * 0.18;
     const goalWz = roadTarget.wz + (toStallDz / toStallLen) * 0.18;
 
-    // 尝试沿可步行陆地道路规划折返点，避开直线穿过建筑
+    // 尝试沿可步行道路规划折返点，避开直线穿过建筑
     let waypoints = null;
     if (typeof state.inBounds === 'function') {
       let bestStart = null;
@@ -2003,12 +2329,12 @@ export class TrainAndLifeSystem {
           const cz = startGz + dz;
           if (!state.inBounds(cx, cz)) continue;
           const t = state.getTile(cx, cz);
-          if (t && t.road && t.level >= 1) {
+          if (isWalkableRoadTile(t)) {
             const cw = gridToWorld(cx, cz);
             const d2 = (cw.wx - vx) ** 2 + (cw.wz - vz) ** 2;
             if (d2 < bestStartDist) {
               bestStartDist = d2;
-              bestStart = { x: cx, z: cz, level: t.level };
+              bestStart = { x: cx, z: cz, tile: t };
             }
           }
         }
@@ -2035,9 +2361,9 @@ export class TrainAndLifeSystem {
             const nk = `${nx},${nz}`;
             if (visited.has(nk)) continue;
             const nb = state.getTile(nx, nz);
-            if (!nb || !nb.road || nb.level < 1 || Math.abs(nb.level - cur.level) > 1) continue;
+            if (!canStepBetweenRoadTiles(cur.tile, nb)) continue;
             visited.set(nk, ck);
-            q.push({ x: nx, z: nz, level: nb.level });
+            q.push({ x: nx, z: nz, tile: nb });
           }
         }
         if (found) {
@@ -2050,7 +2376,7 @@ export class TrainAndLifeSystem {
             rev.push({
               wx: curK === goalKey ? goalWx : cw.wx,
               wz: curK === goalKey ? goalWz : cw.wz,
-              y: (ct?.level || 1) * LEVEL_H + 0.015,
+              y: sampleRoadSurfaceY(ct, 0.5),
             });
             curK = visited.get(curK);
           }
@@ -2073,6 +2399,7 @@ export class TrainAndLifeSystem {
       timer: 2.8,
       arrived: false,
       emoteShown: false,
+      emojis: Array.isArray(emojis) && emojis.length > 0 ? emojis : null,
       waypoints,
       wpIdx: 0,
     };
@@ -2080,6 +2407,13 @@ export class TrainAndLifeSystem {
     bestV.actionAge = 0;
     bestV.actionTimer = 4.5;
     return true;
+  }
+
+  /**
+   * 召唤距离指定夏日祭摊位最近的一位游客，沿着邻接道路走向摊位前并弹出开心表情
+   */
+  summonNearestFestivalVillagerToStall(gx, gz, state) {
+    return this.summonNearestVillagerToCell(gx, gz, state, ['🍡', '🏮', '🍧']);
   }
 
   update(dt, time, state, dynamicRefs, nightAmt, callbacks) {
@@ -2189,10 +2523,243 @@ export class TrainAndLifeSystem {
         if (v === this.possessedVillager && this.possessState) {
           const ps = this.possessState;
           switch (ps.phase) {
-            // Phase 2 预留：候车 / 乘车 / 下车状态机分支
-            case 'waitStation':
-            case 'ride':
-            case 'alight':
+            case 'waitStation': {
+              ps.stationWaitElapsed += dt;
+              ps.yieldAtCrossing = false;
+              v.action = 'wait';
+              v.actionAge += dt;
+
+              if (ps.stationRoadCell && Number.isFinite(ps.stationRoadCell.x) && Number.isFinite(ps.stationRoadCell.z)) {
+                const rTile = state?.getTile?.(ps.stationRoadCell.x, ps.stationRoadCell.z);
+                const rw = gridToWorld(ps.stationRoadCell.x, ps.stationRoadCell.z);
+                v.rawX = rw.wx;
+                v.rawZ = rw.wz;
+                v.py = rTile ? sampleRoadSurfaceY(rTile, 0.5) : (v.py ?? v.baseY ?? 0.565);
+              }
+              if (ps.stationCell && Number.isFinite(ps.stationCell.x) && Number.isFinite(ps.stationCell.z)) {
+                const stW = gridToWorld(ps.stationCell.x, ps.stationCell.z);
+                const ldx = stW.wx - (v.rawX ?? 0);
+                const ldz = stW.wz - (v.rawZ ?? 0);
+                if (Math.hypot(ldx, ldz) > 0.05) {
+                  targetYaw = Math.atan2(ldx, ldz);
+                }
+              }
+
+              const boardedTrain = this.trains.find(t => {
+                if (!t || !t.active || t.phase !== 'inside' || t.stopTimer <= 0) return false;
+                if (!ps.stationCell) return false;
+                const sc = t.stoppedStationCell;
+                if (sc && sc.x === ps.stationCell.x && sc.z === ps.stationCell.z) return true;
+                return Math.abs(t.gx - ps.stationCell.x) + Math.abs(t.gz - ps.stationCell.z) === 1;
+              });
+
+              if (boardedTrain) {
+                ps.phase = 'ride';
+                ps.rideTrainId = boardedTrain.id;
+                ps.rideCarIdx = pickRideCarIndex(boardedTrain);
+                ps.rideViewMode = 'cabin';
+                ps.alightIntent = 'auto';
+                ps.stopsRemaining = computeStopsToRide(_trCountRailStations(state));
+                ps.boardedStopSeq = boardedTrain.stationStopSeq;
+                ps.lastStopSeqSeen = boardedTrain.stationStopSeq;
+                ps.stationWaitElapsed = 0;
+                ps._warnedNoRoadStopSeq = -1;
+                v.action = 'ride';
+                v.actionAge = 0;
+                this.cabinRig?.setSkin(boardedTrain.skin);
+                this._syncRideState(v, ps, boardedTrain, 0, true);
+                targetYaw = v.curYaw;
+                callbacks?.onBoardTrain?.(boardedTrain);
+              } else {
+                const hasActiveTrain = this.trains.some(t => t.active);
+                if (ps.stationWaitElapsed >= STATION_WAIT_TIMEOUT_SEC || !hasActiveTrain) {
+                  const timedOut = ps.stationWaitElapsed >= STATION_WAIT_TIMEOUT_SEC;
+                  if (ps.stationRoadCell) {
+                    this._pushRecentPoi(ps, `station:${ps.stationRoadCell.x},${ps.stationRoadCell.z}`);
+                  } else if (ps.routePoi?.key) {
+                    this._pushRecentPoi(ps, ps.routePoi.key);
+                  }
+                  ps.stationCell = null;
+                  ps.stationRoadCell = null;
+                  ps.stationWaitElapsed = 0;
+                  ps.phase = 'walk';
+                  ps.waitTimer = 0;
+                  v.action = 'walk';
+                  v.actionAge = 0;
+                  this._planNextPossessRoute(v, state);
+                  if (timedOut) {
+                    callbacks?.onStationWaitTimeout?.();
+                  }
+                }
+              }
+              break;
+            }
+            case 'ride': {
+              ps.yieldAtCrossing = false;
+              v.action = 'ride';
+              v.actionAge += dt;
+              const tr = this.trains.find(t => t.id === ps.rideTrainId && t.active) || null;
+              if (!tr) {
+                this._restoreHiddenRideCar();
+                this.cabinRig?.setVisible(false);
+                ps.rideTrainId = null;
+                ps.rideCarIdx = 0;
+                ps.alightFrom = null;
+                ps.alightTo = null;
+                this._smoothedRideYaw = null;
+                this._lastRideCarPos = null;
+                this._ridePoseCache = null;
+
+                const dropCell = this._findWalkableCellNear(state, v.px ?? v.rawX ?? 0, v.pz ?? v.rawZ ?? 0);
+                if (dropCell) {
+                  const dtile = state.getTile(dropCell.gx, dropCell.gz);
+                  const dw = gridToWorld(dropCell.gx, dropCell.gz);
+                  v.rawX = dw.wx;
+                  v.rawZ = dw.wz;
+                  v.px = dw.wx;
+                  v.pz = dw.wz;
+                  v.py = sampleRoadSurfaceY(dtile, 0.5);
+                  v.curOffX = 0;
+                  v.curOffZ = 0;
+                  ps.phase = 'walk';
+                  ps.waitTimer = 0;
+                  v.action = 'walk';
+                  v.actionAge = 0;
+                  this._planNextPossessRoute(v, state);
+                  callbacks?.onRideTrainLost?.(true);
+                } else {
+                  ps._poseInvalid = true;
+                  this._possessInvalidReason = '列车变动，已回到俯瞰视角';
+                  this._possessedPose = null;
+                  callbacks?.onRideTrainLost?.(false);
+                }
+                break;
+              }
+
+              const rideCache = this._syncRideState(v, ps, tr, stepDt, false);
+              targetYaw = v.curYaw;
+
+              if (tr.phase === 'inside' && tr.stopTimer > 0 && tr.stoppedStationCell) {
+                const alightRoad = findStationAlightRoadCell(state, tr.stoppedStationCell);
+                const res = evaluateStationStopAction(ps, tr.stationStopSeq, Boolean(alightRoad));
+                ps.stopsRemaining = res.nextStopsRemaining;
+                ps.lastStopSeqSeen = res.nextLastStopSeqSeen;
+
+                if (
+                  ps.alightIntent === 'next' &&
+                  !alightRoad &&
+                  tr.stationStopSeq !== ps.boardedStopSeq &&
+                  ps._warnedNoRoadStopSeq !== tr.stationStopSeq
+                ) {
+                  ps._warnedNoRoadStopSeq = tr.stationStopSeq;
+                  callbacks?.onAlightSkippedNoRoad?.();
+                }
+
+                if (res.shouldAlight && alightRoad && rideCache?.carPos) {
+                  this._restoreHiddenRideCar();
+                  this.cabinRig?.setVisible(false);
+                  const scaleY = Number.isFinite(v.scaleY) ? v.scaleY : 0.84;
+                  const eyeOffset = 0.195 * scaleY;
+                  const stW = gridToWorld(tr.stoppedStationCell.x, tr.stoppedStationCell.z);
+                  const adx = alightRoad.wx - stW.wx;
+                  const adz = alightRoad.wz - stW.wz;
+                  const faceAwayYaw = Math.hypot(adx, adz) > 1e-4
+                    ? Math.atan2(adx, adz)
+                    : rideCache.travelYaw;
+
+                  ps.phase = 'alight';
+                  ps.alightElapsed = 0;
+                  ps.alightFrom = {
+                    x: rideCache.carPos.x,
+                    y: rideCache.carPos.y + 0.275,
+                    z: rideCache.carPos.z,
+                    yaw: rideCache.travelYaw,
+                  };
+                  ps.alightTo = {
+                    x: alightRoad.wx,
+                    y: alightRoad.y + eyeOffset,
+                    z: alightRoad.wz,
+                    yaw: faceAwayYaw,
+                    roadCell: alightRoad,
+                    stationCell: { x: tr.stoppedStationCell.x, z: tr.stoppedStationCell.z },
+                  };
+                  v.action = 'alight';
+                  v.actionAge = 0;
+                  v.rawX = ps.alightFrom.x;
+                  v.rawZ = ps.alightFrom.z;
+                  v.px = ps.alightFrom.x;
+                  v.pz = ps.alightFrom.z;
+                  v.py = ps.alightFrom.y - eyeOffset;
+                  v.curYaw = ps.alightFrom.yaw;
+                  targetYaw = ps.alightFrom.yaw;
+                  callbacks?.onAlightTrain?.(tr);
+                }
+              }
+              break;
+            }
+            case 'alight': {
+              ps.yieldAtCrossing = false;
+              v.action = 'alight';
+              v.actionAge += dt;
+              ps.alightElapsed += dt;
+              const from = ps.alightFrom;
+              const to = ps.alightTo;
+              const scaleY = Number.isFinite(v.scaleY) ? v.scaleY : 0.84;
+              const eyeOffset = 0.195 * scaleY;
+
+              if (!from || !to || ps.alightElapsed >= 0.6) {
+                const rc = to?.roadCell;
+                if (rc) {
+                  v.rawX = rc.wx;
+                  v.rawZ = rc.wz;
+                  v.px = rc.wx;
+                  v.pz = rc.wz;
+                  v.py = rc.y;
+                  v.curOffX = 0;
+                  v.curOffZ = 0;
+                  v.curYaw = Number.isFinite(to.yaw) ? to.yaw : (v.curYaw || 0);
+                  targetYaw = v.curYaw;
+                  this._pushRecentPoi(ps, `station:${rc.x},${rc.z}`);
+                }
+                ps.stationCell = null;
+                ps.stationRoadCell = null;
+                ps.stationWaitElapsed = 0;
+                ps.rideTrainId = null;
+                ps.rideCarIdx = 0;
+                ps.rideViewMode = 'cabin';
+                ps.alightIntent = 'auto';
+                ps.stopsRemaining = 0;
+                ps.boardedStopSeq = -1;
+                ps.lastStopSeqSeen = -1;
+                ps.alightElapsed = 0;
+                ps.alightFrom = null;
+                ps.alightTo = null;
+                this._smoothedRideYaw = null;
+                this._lastRideCarPos = null;
+                this._ridePoseCache = null;
+                ps.phase = 'walk';
+                ps.waitTimer = 0;
+                v.action = 'walk';
+                v.actionAge = 0;
+                this._planNextPossessRoute(v, state);
+              } else {
+                const rawT = Math.max(0, Math.min(1, ps.alightElapsed / 0.6));
+                const s = rawT * rawT * (3 - 2 * rawT);
+                const eyeX = from.x + (to.x - from.x) * s;
+                const eyeY = from.y + (to.y - from.y) * s;
+                const eyeZ = from.z + (to.z - from.z) * s;
+                const dYaw = _trWrapAngle(to.yaw - from.yaw);
+                const curYaw = _trWrapAngle(from.yaw + dYaw * s);
+                v.rawX = eyeX;
+                v.rawZ = eyeZ;
+                v.px = eyeX;
+                v.pz = eyeZ;
+                v.py = eyeY - eyeOffset;
+                v.curYaw = curYaw;
+                targetYaw = curYaw;
+              }
+              break;
+            }
             case 'walk':
             default: {
               if (ps.waitTimer > 0) {
@@ -2275,30 +2842,57 @@ export class TrainAndLifeSystem {
                       ps.routeIdx = ps.route.length - 1;
                       ps.segFrac = 0;
                       ps.yieldAtCrossing = false;
-                      ps.waitTimer = 3.0 + Math.random() * 2.0;
                       const poiKind = ps.routePoi?.kind || null;
-                      let arrAction = 'emote';
-                      if (poiKind === 'shrine' || poiKind === 'sakura_approach' || poiKind === 'coast' || poiKind === 'lighthouse') {
-                        arrAction = 'photo';
-                      } else if (poiKind === 'stall') {
-                        arrAction = v.lastAction === 'photo' ? 'drink' : 'photo';
+                      if (poiKind === 'station' && this.trains.some(t => t.active)) {
+                        ps.phase = 'waitStation';
+                        ps.waitTimer = 0;
+                        ps.stationCell = { x: ps.routePoi.lookX, z: ps.routePoi.lookZ };
+                        ps.stationRoadCell = { x: ps.routePoi.x, z: ps.routePoi.z };
+                        ps.stationWaitElapsed = 0;
+                        v.action = 'wait';
+                        v.actionAge = 0;
+                        v.rawX = arrNode.wx;
+                        v.rawZ = arrNode.wz;
+                        v.py = this._samplePossessRoadY(state, arrNode, null, 0);
+                        if (Number.isFinite(ps.stationCell.x) && Number.isFinite(ps.stationCell.z)) {
+                          const stW = gridToWorld(ps.stationCell.x, ps.stationCell.z);
+                          const ldx = stW.wx - v.rawX;
+                          const ldz = stW.wz - v.rawZ;
+                          if (Math.hypot(ldx, ldz) > 0.05) {
+                            targetYaw = Math.atan2(ldx, ldz);
+                          }
+                        }
                       } else {
-                        arrAction = v.lastAction === 'drink' ? 'emote' : 'drink';
-                      }
-                      v.action = arrAction;
-                      v.lastAction = arrAction;
-                      v.actionAge = 0;
-                      v.actionDur = ps.waitTimer;
-                      v.actionTimer = ps.waitTimer;
-                      v.rawX = arrNode.wx + (v.curOffX || 0);
-                      v.rawZ = arrNode.wz + (v.curOffZ || 0);
-                      v.py = this._samplePossessRoadY(state, arrNode, null, 0);
-                      if (ps.routePoi && Number.isFinite(ps.routePoi.lookX) && Number.isFinite(ps.routePoi.lookZ)) {
-                        const lookW = gridToWorld(ps.routePoi.lookX, ps.routePoi.lookZ);
-                        const ldx = lookW.wx - v.rawX;
-                        const ldz = lookW.wz - v.rawZ;
-                        if (Math.hypot(ldx, ldz) > 0.05) {
-                          targetYaw = Math.atan2(ldx, ldz);
+                        ps.waitTimer = 3.0 + Math.random() * 2.0;
+                        let arrAction = 'emote';
+                        if (
+                          poiKind === 'shrine' ||
+                          poiKind === 'sakura_approach' ||
+                          poiKind === 'coast' ||
+                          poiKind === 'lighthouse' ||
+                          poiKind === 'starlight_cape'
+                        ) {
+                          arrAction = 'photo';
+                        } else if (poiKind === 'stall' || poiKind === 'harbor_market' || poiKind === 'snow_onsen') {
+                          arrAction = v.lastAction === 'photo' ? 'drink' : 'photo';
+                        } else {
+                          arrAction = v.lastAction === 'drink' ? 'emote' : 'drink';
+                        }
+                        v.action = arrAction;
+                        v.lastAction = arrAction;
+                        v.actionAge = 0;
+                        v.actionDur = ps.waitTimer;
+                        v.actionTimer = ps.waitTimer;
+                        v.rawX = arrNode.wx + (v.curOffX || 0);
+                        v.rawZ = arrNode.wz + (v.curOffZ || 0);
+                        v.py = this._samplePossessRoadY(state, arrNode, null, 0);
+                        if (ps.routePoi && Number.isFinite(ps.routePoi.lookX) && Number.isFinite(ps.routePoi.lookZ)) {
+                          const lookW = gridToWorld(ps.routePoi.lookX, ps.routePoi.lookZ);
+                          const ldx = lookW.wx - v.rawX;
+                          const ldz = lookW.wz - v.rawZ;
+                          if (Math.hypot(ldx, ldz) > 0.05) {
+                            targetYaw = Math.atan2(ldx, ldz);
+                          }
                         }
                       }
                     } else {
@@ -2410,8 +3004,8 @@ export class TrainAndLifeSystem {
 
             if (!fg.emoteShown) {
               fg.emoteShown = true;
-              const stallEmojis = ['🍡', '🏮', '🍧'];
-              const pickEmoji = stallEmojis[((fg.stallGx * 37 + fg.stallGz * 73) % 3 + 3) % 3];
+              const stallEmojis = Array.isArray(fg.emojis) && fg.emojis.length > 0 ? fg.emojis : ['🍡', '🏮', '🍧'];
+              const pickEmoji = stallEmojis[((fg.stallGx * 37 + fg.stallGz * 73) % stallEmojis.length + stallEmojis.length) % stallEmojis.length];
               beh = { flashTriggered: false, emoteEmoji: pickEmoji };
               if (callbacks?.onVillagerEmote) {
                 this._lastGlobalEmoteTime = time;
@@ -2518,11 +3112,16 @@ export class TrainAndLifeSystem {
           }
         }
 
-        if (firstFrame) {
-          v.curYaw = targetYaw;
-        } else {
-          const diff = ((targetYaw - v.curYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
-          v.curYaw += diff * yawLerp;
+        const skipYawLerp =
+          v === this.possessedVillager &&
+          (this.possessState?.phase === 'ride' || this.possessState?.phase === 'alight');
+        if (!skipYawLerp) {
+          if (firstFrame) {
+            v.curYaw = targetYaw;
+          } else {
+            const diff = ((targetYaw - v.curYaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+            v.curYaw += diff * yawLerp;
+          }
         }
         v._beh = beh;
         v._pitchX = pitchX;
@@ -2537,6 +3136,12 @@ export class TrainAndLifeSystem {
       for (const v of this.villagers) {
         if (!v.inst) continue;
         if (v === this.possessedVillager) {
+          if (this.possessState?.phase === 'ride' || this.possessState?.phase === 'alight') {
+            v.sepX = 0;
+            v.sepZ = 0;
+            v.px = v.rawX;
+            v.pz = v.rawZ;
+          }
           this._syncPossessedPose(v._hop || 0);
           this._dummy.position.set(0, -10, 0);
           this._dummy.rotation.set(0, 0, 0);

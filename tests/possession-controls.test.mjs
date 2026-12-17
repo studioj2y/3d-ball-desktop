@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clampPossessLookOffsets,
+  clampCabinLookOffsets,
   stepPossessLookReturn,
   clampPossessFov,
   pickNextPossessionVillager,
@@ -131,4 +132,27 @@ test('advancePossessLookDrag suppresses tap when touch <=12px or mouse 5-6px loo
   assert.equal(at58.rotated, true);
   assert.equal(at58.suppressTap, true);
   assert.ok(at58.yaw > 0);
+});
+
+test('advancePossessLookDrag supports custom clampCabinLookOffsets (±2.6 yaw, -0.38..0.60 pitch)', () => {
+  const drag = {
+    pointerType: 'mouse',
+    button: 2,
+    startX: 100,
+    startY: 100,
+    lastX: 100,
+    lastY: 100,
+    active: true,
+    activated: true,
+    rotated: false,
+  };
+  // Drag far right & far up -> cabin clamp permits yaw up to 2.6 and caps pitch at 0.60
+  const res = advancePossessLookDrag(drag, 900, 500, 0, 0, clampCabinLookOffsets);
+  assert.equal(res.yaw, 2.6);
+  assert.equal(res.pitch, 0.60);
+
+  // Drag far left & far down -> cabin clamp caps yaw at -2.6 and pitch at -0.38
+  const res2 = advancePossessLookDrag(drag, -1000, -500, res.yaw, res.pitch, clampCabinLookOffsets);
+  assert.equal(res2.yaw, -2.6);
+  assert.equal(res2.pitch, -0.38);
 });

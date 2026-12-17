@@ -1217,7 +1217,7 @@ export function clampPossessLookOffsets(yaw, pitch) {
 /**
  * 推进附身态拖拽环视状态，并在激活或实际旋转镜头时通知上层抑制抬手误触
  */
-export function advancePossessLookDrag(drag, clientX, clientY, yaw, pitch) {
+export function advancePossessLookDrag(drag, clientX, clientY, yaw, pitch, clampFn = clampPossessLookOffsets) {
   if (!drag) {
     return { active: false, rotated: false, suppressTap: false, yaw, pitch };
   }
@@ -1245,7 +1245,8 @@ export function advancePossessLookDrag(drag, clientX, clientY, yaw, pitch) {
   if (dx !== 0 || dy !== 0) {
     drag.rotated = true;
     const sens = drag.pointerType === 'touch' ? 0.0055 : 0.0045;
-    const clamped = clampPossessLookOffsets(yaw + dx * sens, pitch + dy * sens);
+    const clamp = typeof clampFn === 'function' ? clampFn : clampPossessLookOffsets;
+    const clamped = clamp(yaw + dx * sens, pitch + dy * sens);
     nextYaw = clamped.yaw;
     nextPitch = clamped.pitch;
   }

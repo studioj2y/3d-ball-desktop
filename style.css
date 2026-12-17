@@ -774,6 +774,23 @@ body.ui-hidden .hidden-ui-restore {
   background: rgba(38, 28, 22, 0.92);
   border: 1px solid rgba(255, 232, 198, 0.28);
   box-shadow: 0 8px 24px rgba(18, 12, 8, 0.32);
+  max-width: calc(100vw - 24px);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+#btn-possess-alight.alight-scheduled {
+  background: linear-gradient(135deg, #4f9b63, #3b7f4f);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 0 1.5px rgba(206, 245, 214, 0.7);
+}
+
+#btn-possess-alight.alight-stay {
+  background: linear-gradient(135deg, #4b7bb5, #375d8f);
+  color: #fff;
+  font-weight: 700;
+  box-shadow: 0 0 0 1.5px rgba(198, 224, 255, 0.65);
 }
 
 #btn-possess-photo.photo-prompt {
@@ -3361,6 +3378,18 @@ body.onboarding #tool-list .tool-btn[data-tool="track"] {
   .wish-row-avatar {
     width: 52px;
     height: 52px;
+  }
+  #possess-banner {
+    top: 56px;
+    padding: 6px 10px;
+    gap: 5px;
+    border-radius: 16px;
+    font-size: 11.5px;
+    white-space: normal;
+  }
+  #possess-banner .mini-pill {
+    padding: 3px 8px;
+    font-size: 11px;
   }
 }
 

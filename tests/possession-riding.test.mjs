@@ -38,6 +38,8 @@ const {
 } = await import('../js/trainCabinRig.js');
 
 const { InkPostPipeline } = await import('../js/inkRenderer.js');
+const { TrainAndLifeSystem } = await import('../js/trainSystem.js');
+const { buildSceneContext, evaluateScenes } = await import('../js/sceneRules.js');
 
 function makeBlankWorld() {
   const st = new WorldState('test_possession_riding');
@@ -504,4 +506,425 @@ test('InkPostPipeline.render overlays opts.foregroundScene with clearDepth and r
   assert.throws(() => throwPipe.render(worldScene, cam, { foregroundScene: fgScene }), /boom/);
   assert.equal(throwRenderer.autoClear, true, 'autoClear must be restored in finally on throw');
   rtPipe.dispose();
+});
+
+function makeOvalRailAndStationsWorld() {
+  const st = makeBlankWorld();
+  // Build flat island x=4..12, z=5..10
+  for (let z = 5; z <= 10; z++) {
+    for (let x = 4; x <= 12; x++) {
+      st.getTile(x, z).level = 1;
+    }
+  }
+  // Straight horizontal rail on z=7 from x=5..11
+  for (let x = 5; x < 11; x++) {
+    st.connectTrack(x, 7, x + 1, 7);
+  }
+  // Station A at (6, 6) with road at (6, 5) and (5, 5)
+  st.getTile(6, 6).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
+  st.getTile(6, 5).road = true;
+  st.getTile(5, 5).road = true;
+  st.getTile(7, 5).road = true;
+
+  // Station B at (10, 6) with road at (10, 5) and (11, 5)
+  st.getTile(10, 6).building = { type: 'station', color: 'wood', floors: 1, variant: 0 };
+  st.getTile(10, 5).road = true;
+  st.getTile(11, 5).road = true;
+
+  return st;
+}
+
+const _EMPTY_DYN_REFS = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+
+test('Train station stop tracks pendingStationCell, stoppedStationCell, and increments stationStopSeq', () => {
+  const st = makeOvalRailAndStationsWorld();
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.ensureTrainCount(st, 1, 'enoden');
+  const tr = trainSys.trains[0];
+  assert.ok(tr && tr.active);
+  assert.equal(tr.stationStopSeq, 0);
+  assert.equal(tr.stoppedStationCell, null);
+
+  // Place train entering rail cell (6, 7) adjacent to station (6, 6)
+  tr.phase = 'inside';
+  tr.gx = 6;
+  tr.gz = 7;
+  tr.entryDir = DIR_W;
+  tr.exitDir = DIR_E;
+  tr.t = 0.2;
+  tr.stopTimer = 0;
+  tr.lastStationKey = '';
+  tr.checkStationArrival(st);
+
+  assert.equal(tr.pendingStationStop, true);
+  assert.deepEqual(tr.pendingStationCell, { x: 6, z: 6 });
+
+  // Advance until t >= 0.42 triggers station stop
+  for (let i = 0; i < 20 && tr.stopTimer <= 0; i++) {
+    tr.update(0.05, st, 1.0, 0, null);
+  }
+  assert.ok(tr.stopTimer > 0, 'train should stop at station');
+  assert.equal(tr.stationStopSeq, 1, 'stationStopSeq should increment on stop');
+  assert.deepEqual(tr.stoppedStationCell, { x: 6, z: 6 });
+
+  // Wait out stopTimer and advance off the station tile -> stoppedStationCell clears
+  for (let i = 0; i < 80; i++) {
+    tr.update(0.05, st, 1.0, 0, null);
+    if (tr.gx !== 6) break;
+  }
+  assert.notEqual(tr.gx, 6, 'train should have moved off tile (6,7)');
+  assert.equal(tr.stoppedStationCell, null, 'stoppedStationCell should clear after leaving tile');
+
+  trainSys.dispose?.();
+});
+
+test('TrainAndLifeSystem full riding lifecycle: waitStation -> board (ride+cabin) -> stay on boardedStopSeq -> alight -> walk', () => {
+  const st = makeOvalRailAndStationsWorld();
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.ensureTrainCount(st, 1, 'enoden');
+  trainSys.rebuildCritters(st, null);
+
+  assert.ok(trainSys.villagers.length >= 2);
+  const v = trainSys.villagers[0];
+  assert.equal(trainSys.setPossessedVillager(v, st, null), true);
+
+  // Put possessed villager into waitStation at Station A (6, 6)
+  const ps = trainSys.possessState;
+  ps.phase = 'waitStation';
+  ps.stationCell = { x: 6, z: 6 };
+  ps.stationRoadCell = { x: 6, z: 5 };
+  ps.stationWaitElapsed = 0;
+
+  // Position train stopped at Station A (6, 6)
+  const tr = trainSys.trains[0];
+  tr.phase = 'inside';
+  tr.gx = 6;
+  tr.gz = 7;
+  tr.entryDir = DIR_W;
+  tr.exitDir = DIR_E;
+  tr.t = 0.5;
+  tr.stopTimer = 2.0;
+  tr.stationStopSeq = 3;
+  tr.stoppedStationCell = { x: 6, z: 6 };
+  tr.syncCars(0, 0);
+
+  let boardedCount = 0;
+  let alightedCount = 0;
+  const cbs = {
+    onBoardTrain: () => { boardedCount++; },
+    onAlightTrain: () => { alightedCount++; },
+  };
+
+  // Step 1: should board immediately on matching stoppedStationCell
+  trainSys.update(0.05, 1.0, st, _EMPTY_DYN_REFS, 0, cbs);
+  assert.equal(boardedCount, 1, 'onBoardTrain should fire on boarding');
+  assert.equal(ps.phase, 'ride');
+  assert.equal(ps.rideTrainId, tr.id);
+  assert.equal(ps.rideViewMode, 'cabin');
+  assert.equal(ps.boardedStopSeq, 3);
+  assert.equal(tr.cars[ps.rideCarIdx].group.visible, false, 'ridden car must be hidden in cabin view');
+  assert.notEqual(trainSys.getPossessedCabinScene(), null, 'cabin scene must be exposed in ride+cabin');
+
+  // Verify syncCars does NOT un-hide the ridden car while in cabin mode
+  tr.syncCars(0, 0);
+  assert.equal(tr.cars[ps.rideCarIdx].group.visible, false, 'syncCars must keep ridden car hidden in cabin view');
+
+  // Step 2: staying stopped at boardedStopSeq === 3 must NOT alight even if intent is next
+  ps.alightIntent = 'next';
+  trainSys.update(0.05, 1.05, st, _EMPTY_DYN_REFS, 0, cbs);
+  assert.equal(ps.phase, 'ride', 'must not alight at the boarding stop');
+  assert.equal(alightedCount, 0);
+
+  // Step 3: arrive at Station B (10, 6) with road at (10, 5), new stationStopSeq === 4
+  tr.gx = 10;
+  tr.gz = 7;
+  tr.t = 0.5;
+  tr.stopTimer = 2.0;
+  tr.stationStopSeq = 4;
+  tr.stoppedStationCell = { x: 10, z: 6 };
+  trainSys.update(0.05, 2.0, st, _EMPTY_DYN_REFS, 0, cbs);
+
+  assert.equal(alightedCount, 1, 'onAlightTrain should fire when alighting');
+  assert.equal(ps.phase, 'alight', 'should transition to alight phase');
+  assert.equal(tr.cars[0].group.visible, true, 'car must be restored visible immediately on alight');
+  assert.equal(trainSys.getPossessedCabinScene(), null, 'cabin scene must be null once alighting');
+
+  // Step 4: advance 0.65s through alight transition -> walk
+  for (let i = 0; i < 14; i++) {
+    trainSys.update(0.05, 2.05 + i * 0.05, st, _EMPTY_DYN_REFS, 0, cbs);
+  }
+  assert.equal(ps.phase, 'walk', 'should return to walk after 0.6s alight');
+  assert.equal(trainSys.getPossessedCabinScene(), null);
+  assert.ok(ps.recentPois.some(k => k.startsWith('station:')), 'alighted station should be added to recentPois');
+
+  trainSys.dispose?.();
+});
+
+test('Review Focus #4: toggling view, switching villagers, clearing possession, or rebuildCritters restores ghost car immediately', () => {
+  const st = makeOvalRailAndStationsWorld();
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.ensureTrainCount(st, 1, 'enoden');
+  trainSys.rebuildCritters(st, null);
+
+  const enterCabinRide = (villager) => {
+    assert.equal(trainSys.setPossessedVillager(villager, st, null), true);
+    const ps = trainSys.possessState;
+    ps.phase = 'waitStation';
+    ps.stationCell = { x: 6, z: 6 };
+    ps.stationRoadCell = { x: 6, z: 5 };
+    const tr = trainSys.trains[0];
+    tr.phase = 'inside';
+    tr.gx = 6;
+    tr.gz = 7;
+    tr.entryDir = DIR_W;
+    tr.exitDir = DIR_E;
+    tr.t = 0.5;
+    tr.stopTimer = 2.0;
+    tr.stationStopSeq += 1;
+    tr.stoppedStationCell = { x: 6, z: 6 };
+    trainSys.update(0.05, 1.0, st, _EMPTY_DYN_REFS, 0, null);
+    assert.equal(ps.phase, 'ride');
+    assert.equal(tr.cars[ps.rideCarIdx].group.visible, false);
+    assert.notEqual(trainSys.getPossessedCabinScene(), null);
+    return { tr, carIdx: ps.rideCarIdx };
+  };
+
+  // Case 1: togglePossessedRideViewMode() cabin -> exterior -> cabin
+  {
+    const { tr, carIdx } = enterCabinRide(trainSys.villagers[0]);
+    assert.equal(trainSys.togglePossessedRideViewMode(), 'exterior');
+    assert.equal(tr.cars[carIdx].group.visible, true, 'car visible immediately on switch to exterior');
+    assert.equal(trainSys.getPossessedCabinScene(), null);
+    tr.syncCars(0, 0);
+    assert.equal(tr.cars[carIdx].group.visible, true, 'syncCars keeps car visible in exterior');
+
+    assert.equal(trainSys.togglePossessedRideViewMode(), 'cabin');
+    assert.equal(tr.cars[carIdx].group.visible, false, 'car hidden again on switch back to cabin');
+    assert.notEqual(trainSys.getPossessedCabinScene(), null);
+  }
+
+  // Case 2: switching villagers via setPossessedVillager
+  {
+    const { tr, carIdx } = enterCabinRide(trainSys.villagers[0]);
+    const other = trainSys.villagers[1];
+    assert.ok(other && other !== trainSys.villagers[0]);
+    assert.equal(trainSys.setPossessedVillager(other, st, null), true);
+    assert.equal(tr.cars[carIdx].group.visible, true, 'car restored immediately when switching villager');
+    assert.equal(trainSys.getPossessedCabinScene(), null);
+  }
+
+  // Case 3: clearPossessedVillager (Esc)
+  {
+    const { tr, carIdx } = enterCabinRide(trainSys.villagers[0]);
+    trainSys.clearPossessedVillager();
+    assert.equal(tr.cars[carIdx].group.visible, true, 'car restored immediately on clearPossessedVillager');
+    assert.equal(trainSys.getPossessedCabinScene(), null);
+    tr.syncCars(0, 0);
+    assert.equal(tr.cars[carIdx].group.visible, true);
+  }
+
+  // Case 4: rebuildCritters
+  {
+    const { tr, carIdx } = enterCabinRide(trainSys.villagers[0]);
+    trainSys.rebuildCritters(st, null);
+    assert.equal(tr.cars[carIdx].group.visible, true, 'car restored immediately on rebuildCritters');
+    assert.equal(trainSys.getPossessedCabinScene(), null);
+  }
+
+  trainSys.dispose?.();
+});
+
+test('Review Focus #2: reversePushPull while riding keeps rideCarIdx valid and travelYaw finite & smoothly aligned', () => {
+  const st = makeOvalRailAndStationsWorld();
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.ensureTrainCount(st, 1, 'steam');
+  trainSys.rebuildCritters(st, null);
+
+  const tr = trainSys.trains[0];
+  assert.equal(tr.cars.length, 2);
+  // Move train slightly forward along straight East track to populate trail cleanly
+  for (let i = 0; i < 12; i++) {
+    tr.update(0.05, st, 1.0, 0, null);
+  }
+
+  assert.equal(trainSys.setPossessedVillager(trainSys.villagers[0], st, null), true);
+  const ps = trainSys.possessState;
+  ps.phase = 'waitStation';
+  ps.stationCell = { x: 6, z: 6 };
+  ps.stationRoadCell = { x: 6, z: 5 };
+  tr.phase = 'inside';
+  tr.gx = 6;
+  tr.gz = 7;
+  tr.stopTimer = 1.5;
+  tr.stationStopSeq = 1;
+  tr.stoppedStationCell = { x: 6, z: 6 };
+  trainSys.update(0.05, 1.0, st, _EMPTY_DYN_REFS, 0, null);
+
+  // Steam train picks passenger coach index 1
+  assert.equal(ps.phase, 'ride');
+  assert.equal(ps.rideCarIdx, 1);
+  const poseBefore = trainSys.getPossessedPose();
+  assert.ok(poseBefore && Number.isFinite(poseBefore.travelYaw));
+  const yawBefore = poseBefore.travelYaw;
+
+  // Trigger push-pull reversal (leadIdx flips 0 -> 1)
+  const leadBefore = tr.leadIdx;
+  tr.reversePushPull(st, 0.85);
+  assert.equal(tr.leadIdx, 1 - leadBefore, 'leadIdx should flip on push-pull reversal');
+  assert.equal(ps.rideCarIdx, 1, 'rideCarIdx stays bound to passenger coach');
+
+  // First frame after reversal: travelYaw stays finite and does NOT snap 180° instantly
+  trainSys.update(0.05, 1.05, st, _EMPTY_DYN_REFS, 0, null);
+  const poseFirst = trainSys.getPossessedPose();
+  assert.ok(poseFirst && Number.isFinite(poseFirst.travelYaw));
+  const firstDelta = Math.abs(Math.atan2(Math.sin(poseFirst.travelYaw - yawBefore), Math.cos(poseFirst.travelYaw - yawBefore)));
+  assert.ok(firstDelta < Math.PI * 0.85, `expected smooth yaw slerp instead of instant 180° snap, got delta=${firstDelta}`);
+
+  // After ~1s of updates, travelYaw aligns smoothly with new train travel direction (tr.headYaw)
+  for (let i = 0; i < 30; i++) {
+    trainSys.update(0.05, 1.1 + i * 0.05, st, _EMPTY_DYN_REFS, 0, null);
+  }
+  const poseAfter = trainSys.getPossessedPose();
+  assert.ok(poseAfter && Number.isFinite(poseAfter.travelYaw));
+  const targetYaw = ps.rideCarIdx === tr.leadIdx ? tr.headYaw : tr.sampleTrailAt(tr.totalDist - 0.82).yaw;
+  const alignedErr = Math.abs(Math.atan2(Math.sin(poseAfter.travelYaw - targetYaw), Math.cos(poseAfter.travelYaw - targetYaw)));
+  assert.ok(alignedErr < 0.12, `expected travelYaw aligned with new motion direction, err=${alignedErr}`);
+
+  trainSys.dispose?.();
+});
+
+test('setTrainSkin during ride rebinds cleanly, updates rideCarIdx/cabinRig skin, and keeps riding', () => {
+  const st = makeOvalRailAndStationsWorld();
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.ensureTrainCount(st, 1, 'enoden');
+  trainSys.rebuildCritters(st, null);
+
+  const tr = trainSys.trains[0];
+  assert.equal(trainSys.setPossessedVillager(trainSys.villagers[0], st, null), true);
+  const ps = trainSys.possessState;
+  ps.phase = 'waitStation';
+  ps.stationCell = { x: 6, z: 6 };
+  ps.stationRoadCell = { x: 6, z: 5 };
+  tr.phase = 'inside';
+  tr.gx = 6;
+  tr.gz = 7;
+  tr.stopTimer = 1.5;
+  tr.stationStopSeq = 1;
+  tr.stoppedStationCell = { x: 6, z: 6 };
+  trainSys.update(0.05, 1.0, st, _EMPTY_DYN_REFS, 0, null);
+  assert.equal(ps.phase, 'ride');
+  assert.equal(ps.rideCarIdx, 0);
+
+  // Switch to steam (2 cars -> passenger coach 1)
+  trainSys.setTrainSkin('steam', st);
+  assert.equal(trainSys.possessedVillager, trainSys.villagers[0], 'possession must stay active');
+  assert.equal(ps.phase, 'ride');
+  assert.equal(ps.rideCarIdx, 1, 'steam skin must rebind rideCarIdx to coach 1');
+  assert.equal(trainSys.cabinRig._skinId, 'steam');
+  assert.equal(tr.cars[1].group.visible, false, 'new ridden car must be hidden in cabin view');
+  assert.equal(tr.cars[0].group.visible, true, 'locomotive car 0 stays visible');
+  assert.notEqual(trainSys.getPossessedCabinScene(), null);
+
+  // Switch to sakura (1 car -> index 0)
+  trainSys.setTrainSkin('sakura', st);
+  assert.equal(ps.phase, 'ride');
+  assert.equal(ps.rideCarIdx, 0, 'single-car sakura must rebind rideCarIdx to 0');
+  assert.equal(trainSys.cabinRig._skinId, 'sakura');
+  assert.equal(tr.cars[0].group.visible, false);
+
+  trainSys.dispose?.();
+});
+
+test('waitStation timeout returns to walk with callback, and no-road station skip notifies callback', () => {
+  const st = makeOvalRailAndStationsWorld();
+  // Remove road around Station B (10, 6)
+  st.getTile(10, 5).road = false;
+  st.getTile(11, 5).road = false;
+
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.ensureTrainCount(st, 1, 'enoden');
+  trainSys.rebuildCritters(st, null);
+
+  assert.equal(trainSys.setPossessedVillager(trainSys.villagers[0], st, null), true);
+  const ps = trainSys.possessState;
+  ps.phase = 'waitStation';
+  ps.stationCell = { x: 6, z: 6 };
+  ps.stationRoadCell = { x: 6, z: 5 };
+  ps.stationWaitElapsed = 0;
+
+  // Keep train away from Station A and not stopped
+  const tr = trainSys.trains[0];
+  tr.gx = 9;
+  tr.gz = 7;
+  tr.stopTimer = 0;
+  tr.stoppedStationCell = null;
+
+  let timedOut = 0;
+  trainSys.update(STATION_WAIT_TIMEOUT_SEC + 0.1, 20.0, st, _EMPTY_DYN_REFS, 0, {
+    onStationWaitTimeout: () => { timedOut++; },
+  });
+  assert.equal(timedOut, 1, 'onStationWaitTimeout should fire after 18s');
+  assert.equal(ps.phase, 'walk', 'should return to walk on timeout');
+
+  // Now board at Station A and stop at roadless Station B with alightIntent='next'
+  ps.phase = 'waitStation';
+  ps.stationCell = { x: 6, z: 6 };
+  ps.stationRoadCell = { x: 6, z: 5 };
+  ps.stationWaitElapsed = 0;
+  tr.gx = 6;
+  tr.gz = 7;
+  tr.stopTimer = 2.0;
+  tr.stationStopSeq = 10;
+  tr.stoppedStationCell = { x: 6, z: 6 };
+  trainSys.update(0.05, 21.0, st, _EMPTY_DYN_REFS, 0, null);
+  assert.equal(ps.phase, 'ride');
+
+  assert.equal(trainSys.cyclePossessedAlightIntent(), 'next');
+  tr.gx = 10;
+  tr.gz = 7;
+  tr.stopTimer = 2.0;
+  tr.stationStopSeq = 11;
+  tr.stoppedStationCell = { x: 10, z: 6 };
+  let skippedNoRoad = 0;
+  trainSys.update(0.05, 22.0, st, _EMPTY_DYN_REFS, 0, {
+    onAlightSkippedNoRoad: () => { skippedNoRoad++; },
+  });
+  assert.equal(skippedNoRoad, 1, 'onAlightSkippedNoRoad should fire when station lacks road');
+  assert.equal(ps.phase, 'ride', 'passenger stays aboard when station has no adjacent road');
+
+  trainSys.dispose?.();
+});
+
+test('rebuildCritters applies yukata themes on snowOnsenRoads and summonNearestVillagerToCell works', () => {
+  const st = makeBlankWorld();
+  for (let z = 6; z <= 10; z++) {
+    for (let x = 6; x <= 10; x++) {
+      st.getTile(x, z).level = 1;
+    }
+  }
+  st.getTile(8, 8).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+  st.getTile(8, 9).road = true;
+  st.getTile(7, 9).road = true;
+  st.getTile(9, 9).road = true;
+  st.getTile(7, 7).nature = { type: 'pine', seed: 1 };
+  st.getTile(8, 7).nature = { type: 'pine', seed: 2 };
+  st.getTile(9, 7).nature = { type: 'maple', seed: 3 };
+  st.scenesUnlocked = true;
+
+  const active = evaluateScenes(st);
+  const ctx = buildSceneContext(active);
+  assert.ok(ctx.snowOnsenRoads.has('8,9'));
+
+  const scene = new THREE.Scene();
+  const trainSys = new TrainAndLifeSystem(scene);
+  trainSys.rebuildCritters(st, ctx);
+  assert.ok(trainSys.villagers.some(v => v.archIdx >= 5 && v.archIdx <= 7), 'snow_onsen road villager should use yukata theme');
+  assert.equal(trainSys.summonNearestVillagerToCell(8, 8, st), true, 'summonNearestVillagerToCell should summon villager to onsen');
+  trainSys.dispose?.();
 });

@@ -39,6 +39,7 @@ import {
   disposeTileGroup,
 } from './meshBuilder.js';
 import { TrainAndLifeSystem } from './trainSystem.js';
+import { computeCabinCameraPose } from './trainCabinRig.js';
 import { AtmosphereSystem } from './atmosphere.js';
 import { InteractiveWaterSystem } from './waterSystem.js';
 import { InkPostPipeline } from './inkRenderer.js';
@@ -53,6 +54,7 @@ import {
   createIdlePowerLimiter,
   syncTopBannerBodyClass,
   clampPossessLookOffsets,
+  clampCabinLookOffsets,
   advancePossessLookDrag,
   stepPossessLookReturn,
   clampPossessFov,
@@ -358,6 +360,10 @@ class DioramaApp {
       possessing: Boolean(this.possessedVillager),
       tier,
     });
+    const cabinScene = this.trainSys?.getPossessedCabinScene?.() || null;
+    if (cabinScene) {
+      this.trainSys.cabinRig.syncLighting(this.atmosphere, this.tunnelCamBlend);
+    }
     this.inkPipeline.render(this.scene, this.camera, {
       nightAmt,
       sunsetAmt,
@@ -372,6 +378,7 @@ class DioramaApp {
       bandOuterX: dof.bandOuterX,
       edgeBlurX: dof.edgeBlurX,
       blurSpread: dof.blurSpread,
+      foregroundScene: cabinScene,
     });
   }
 
@@ -843,13 +850,11 @@ class DioramaApp {
         discoveredAny = true;
       }
       if (!silent) {
-        if (id === 'summer_festival') {
-          this.showToast('🏮', '夏日祭开始了');
-        } else if (id === 'sakura_approach') {
-          this.showToast('🌸', '落樱参道悄然盛开');
-        } else {
-          const rule = SCENE_RULES.find(r => r.id === id);
-          if (rule) this.showToast(rule.icon, `${rule.title}开始了`);
+        const rule = SCENE_RULES.find(r => r.id === id);
+        if (rule) {
+          const rawMsg = rule.startToast || `${rule.title}开始了`;
+          const msg = rawMsg.startsWith(rule.icon) ? rawMsg.slice(rule.icon.length).trim() : rawMsg;
+          this.showToast(rule.icon, msg);
         }
         if (isNew) {
           this.audio.playDiscoveryChime();
@@ -859,13 +864,11 @@ class DioramaApp {
 
     for (const id of diff.ended) {
       if (!silent) {
-        if (id === 'summer_festival') {
-          this.showToast('🏮', '祭典散场了');
-        } else if (id === 'sakura_approach') {
-          this.showToast('🌸', '樱花参道归于宁静');
-        } else {
-          const rule = SCENE_RULES.find(r => r.id === id);
-          if (rule) this.showToast(rule.icon, `${rule.title}散场了`);
+        const rule = SCENE_RULES.find(r => r.id === id);
+        if (rule) {
+          const rawMsg = rule.endToast || `${rule.title}散场了`;
+          const msg = rawMsg.startsWith(rule.icon) ? rawMsg.slice(rule.icon.length).trim() : rawMsg;
+          this.showToast(rule.icon, msg);
         }
       }
     }
@@ -884,6 +887,7 @@ class DioramaApp {
 
   dispose() {
     this._stopped = true;
+    this.trainSys?.dispose?.();
     this.sceneEffects?.dispose?.();
     this.travelerSys?.dispose?.();
     this.audio?.dispose?.();
@@ -1578,6 +1582,22 @@ class DioramaApp {
         this.enterPossessionMode(target);
       }
     });
+    document.getElementById('btn-possess-view')?.addEventListener('click', () => {
+      const nextMode = this.trainSys?.togglePossessedRideViewMode?.();
+      if (!nextMode) return;
+      this._possessLookYaw = 0;
+      this._possessLookPitch = 0;
+      this._possessLookIdleSec = 0;
+      const pose = this.trainSys.getPossessedPose();
+      if (pose) this._syncPossessBannerUi(pose);
+      this.updatePossessedCamera(0, true);
+    });
+    document.getElementById('btn-possess-alight')?.addEventListener('click', () => {
+      const nextIntent = this.trainSys?.cyclePossessedAlightIntent?.();
+      if (!nextIntent) return;
+      const pose = this.trainSys.getPossessedPose();
+      if (pose) this._syncPossessBannerUi(pose);
+    });
     document.getElementById('btn-possess-exit')?.addEventListener('click', () => this.exitPossessionMode());
     document.getElementById('btn-possess-switch')?.addEventListener('click', () => this.switchPossessedVillager());
     document.getElementById('btn-possess-photo')?.addEventListener('click', () => {
@@ -2036,8 +2056,21 @@ class DioramaApp {
         if (ud.interactType === 'building' && cellKey && this.sceneContext?.festivalStalls?.has(cellKey)) {
           return { userData: { interactType: 'festival_stall', gx: ud.gx, gz: ud.gz }, point: h.point };
         }
+        if (ud.interactType === 'building' && cellKey && this.sceneContext?.harborStalls?.has(cellKey)) {
+          return { userData: { interactType: 'harbor_market', gx: ud.gx, gz: ud.gz }, point: h.point };
+        }
+        if (ud.interactType === 'onsen' && cellKey && this.sceneContext?.snowOnsenCells?.has(cellKey)) {
+          return { userData: { interactType: 'snow_onsen', gx: ud.gx, gz: ud.gz }, point: h.point };
+        }
         if (ud.interactType === 'sakura' && cellKey && this.sceneContext?.sakuraApproachTrees?.has(cellKey)) {
           return { userData: { interactType: 'sakura_approach', gx: ud.gx, gz: ud.gz }, point: h.point };
+        }
+        if (
+          (ud.interactType === 'building' || ud.interactType === 'sakura') &&
+          cellKey &&
+          (this.sceneContext?.starlightCapeFlora?.has(cellKey) || this.sceneContext?.starlightCapeRoads?.has(cellKey))
+        ) {
+          return { userData: { interactType: 'starlight_cape', gx: ud.gx, gz: ud.gz }, point: h.point };
         }
         return { userData: ud, point: h.point };
       }
@@ -2048,6 +2081,9 @@ class DioramaApp {
         if (!tile) continue;
         const cellKey = `${gx},${gz}`;
         if (tile.building?.type === 'onsen') {
+          if (this.sceneContext?.snowOnsenCells?.has(cellKey)) {
+            return { userData: { interactType: 'snow_onsen', gx, gz }, point: h.point };
+          }
           return { userData: { interactType: 'onsen', gx, gz }, point: h.point };
         }
         if (isSwitchTile(tile)) {
@@ -2058,6 +2094,19 @@ class DioramaApp {
         }
         if (this.sceneContext?.festivalStalls?.has(cellKey)) {
           return { userData: { interactType: 'festival_stall', gx, gz }, point: h.point };
+        }
+        if (this.sceneContext?.harborStalls?.has(cellKey) || this.sceneContext?.harborCoastRoads?.has(cellKey)) {
+          return { userData: { interactType: 'harbor_market', gx, gz }, point: h.point };
+        }
+        if (this.sceneContext?.snowOnsenCells?.has(cellKey) || this.sceneContext?.snowOnsenRoads?.has(cellKey)) {
+          return { userData: { interactType: 'snow_onsen', gx, gz }, point: h.point };
+        }
+        if (
+          this.sceneContext?.starlightCapeFlora?.has(cellKey) ||
+          this.sceneContext?.starlightCapeRoads?.has(cellKey) ||
+          (tile.building?.type === 'lighthouse' && (this.activeScenes?.get('starlight_cape')?.length || 0) > 0)
+        ) {
+          return { userData: { interactType: 'starlight_cape', gx, gz }, point: h.point };
         }
         if (this.sceneContext?.sakuraApproachRoads?.has(cellKey) || this.sceneContext?.sakuraApproachTrees?.has(cellKey)) {
           return { userData: { interactType: 'sakura_approach', gx, gz }, point: h.point };
@@ -2417,12 +2466,17 @@ class DioramaApp {
     }
 
     if (this.possessedVillager && this._possessLookDrag && e.pointerId === this._possessLookDrag.pointerId) {
+      const curPose = this.trainSys?.getPossessedPose?.();
+      const clampFn = (curPose?.phase === 'ride' && curPose?.rideViewMode === 'cabin')
+        ? clampCabinLookOffsets
+        : clampPossessLookOffsets;
       const lookRes = advancePossessLookDrag(
         this._possessLookDrag,
         e.clientX,
         e.clientY,
         this._possessLookYaw,
-        this._possessLookPitch
+        this._possessLookPitch,
+        clampFn
       );
       if (lookRes.active) {
         this._possessLookDragging = true;
@@ -2536,6 +2590,9 @@ class DioramaApp {
           if (waterTile && waterTile.level === 0) {
             this.waterSys?.addDropWorld(hit.point.x, hit.point.z, 0.034, 0.28);
             this.audio.playWaterDrop(1.0);
+            if ((this.activeScenes?.get('harbor_market')?.length || 0) > 0) {
+              this.sceneEffects?.scatterHarborGulls?.(hit.point.x, hit.point.z, this.audio);
+            }
           }
           this._launchManualFireworkAtPointer(e, hit.point);
         } else {
@@ -2618,6 +2675,26 @@ class DioramaApp {
       this.trainSys?.summonNearestFestivalVillagerToStall?.(ud.gx, ud.gz, this.state);
       this.audio.playBuildPop('build');
       this.showToast('🏮', '摊位飘香，游客凑过来逛啦！');
+    } else if (t === 'harbor_market') {
+      this.trainSys?.summonNearestVillagerToCell?.(ud.gx, ud.gz, this.state, ['🐟', '⚓', '🌊']);
+      this.sceneEffects?.scatterHarborGulls?.(point.x, point.z, this.audio);
+      this.audio.playBuildPop('build');
+      this.showToast('🐟', '渔港早市热闹起来，海鸥扑棱棱飞起！');
+    } else if (t === 'snow_onsen') {
+      this.sceneEffects?.burstOnsenSteam?.(point.x, point.y + 0.12, point.z, 14);
+      this.atmosphere.spawnSteam(point.x, point.y + 0.1, point.z, 1.35);
+      this.trainSys?.summonNearestVillagerToCell?.(ud.gx, ud.gz, this.state, ['♨️', '❄️', '🍵']);
+      this.audio.playWaterDrop(0.85);
+      this.showToast('♨️', '温热汤烟袅袅升起，游客围向汤池～');
+    } else if (t === 'starlight_cape') {
+      const timeMode = this.atmosphere?.timeMode || 'day';
+      const bursted = this.sceneEffects?.burstCapeFireflies?.(point.x, point.y + 0.12, point.z, this.audio, timeMode);
+      if (bursted) {
+        this.showToast('✨', '海岬萤火随风旋舞起来～');
+      } else {
+        this.audio.playBuildPop('build');
+        this.showToast('✨', '黄昏或夜晚再来海岬，就能唤醒萤火与星芒哦');
+      }
     } else if (t === 'sakura_approach') {
       this.sceneEffects?.burstApproachPetals?.(point.x, point.y + 0.3, point.z);
       this.audio.playBuildPop('build');
@@ -3281,6 +3358,13 @@ class DioramaApp {
     this._possessPinchDist = null;
     this._possessBannerPhotoPrompt = null;
     this._possessBannerTextCache = '';
+    this.tunnelCamBlend = 0;
+    this._lastBannerInTunnel = false;
+    this.audio?.setTunnelMuffle?.(0);
+    if (this.tunnelLight) {
+      this.tunnelLight.intensity = 0;
+      this.tunnelLight.visible = false;
+    }
 
     this.camera.near = this._savedPossessNear ?? 0.1;
     this._savedPossessNear = null;
@@ -3289,6 +3373,18 @@ class DioramaApp {
     document.body.classList.remove('possessing-mode');
     document.getElementById('possess-banner')?.classList.add('hidden');
     document.getElementById('btn-possess-photo')?.classList.remove('photo-prompt');
+    const viewBtn = document.getElementById('btn-possess-view');
+    if (viewBtn) {
+      viewBtn.classList.add('hidden');
+      viewBtn.classList.remove('active');
+      viewBtn.textContent = '🚂 车外视角';
+    }
+    const alightBtn = document.getElementById('btn-possess-alight');
+    if (alightBtn) {
+      alightBtn.classList.add('hidden');
+      alightBtn.classList.remove('alight-scheduled', 'alight-stay');
+      alightBtn.textContent = '🚉 下一站下车';
+    }
     const txtEl = document.getElementById('possess-banner-text');
     if (txtEl) txtEl.textContent = '🚶 正在跟随 · 一位游客';
     document.getElementById('traveler-bubbles')?.classList.remove('hidden');
@@ -3334,6 +3430,13 @@ class DioramaApp {
     this._possessLookDrag = null;
     this._possessBannerPhotoPrompt = null;
     this._possessBannerTextCache = '';
+    this.tunnelCamBlend = 0;
+    this._lastBannerInTunnel = false;
+    this.audio?.setTunnelMuffle?.(0);
+    if (this.tunnelLight) {
+      this.tunnelLight.intensity = 0;
+      this.tunnelLight.visible = false;
+    }
     const pose = this.trainSys.getPossessedPose();
     if (pose) {
       this._syncPossessBannerUi(pose);
@@ -3347,13 +3450,30 @@ class DioramaApp {
     if (!pose) return;
     const textEl = document.getElementById('possess-banner-text');
     const photoBtn = document.getElementById('btn-possess-photo');
-    const isPhoto = pose.action === 'photo';
+    const viewBtn = document.getElementById('btn-possess-view');
+    const alightBtn = document.getElementById('btn-possess-alight');
+
+    const isRiding = pose.phase === 'ride';
+    const isPhoto = pose.phase === 'walk' && pose.action === 'photo';
     let nextText = '🚶 正在跟随 · 一位游客';
-    if (isPhoto) {
+    if (isRiding) {
+      if (this.tunnelCamBlend > 0.55) {
+        nextText = '🚇 正在穿越山腹红砖隧道…';
+      } else {
+        nextText = pose.rideViewMode === 'exterior'
+          ? '🚃 正在乘车巡游（车外）'
+          : '🚃 正在乘车巡游（车内）';
+      }
+    } else if (pose.phase === 'waitStation') {
+      nextText = '🚉 正在站台候车…';
+    } else if (pose.phase === 'alight') {
+      nextText = '🚉 正在下车…';
+    } else if (isPhoto) {
       nextText = '📷 TA 在拍照，你也来一张？';
     } else if (pose.yieldAtCrossing) {
       nextText = '道口栏杆已放下，正在等电车…';
     }
+
     if (textEl && this._possessBannerTextCache !== nextText) {
       this._possessBannerTextCache = nextText;
       textEl.textContent = nextText;
@@ -3362,13 +3482,71 @@ class DioramaApp {
       this._possessBannerPhotoPrompt = isPhoto;
       photoBtn.classList.toggle('photo-prompt', isPhoto);
     }
+    if (viewBtn) {
+      viewBtn.classList.toggle('hidden', !isRiding);
+      if (isRiding) {
+        const isExt = pose.rideViewMode === 'exterior';
+        const vLabel = isExt ? '🪟 车厢视角' : '🚂 车外视角';
+        if (viewBtn.textContent !== vLabel) viewBtn.textContent = vLabel;
+        viewBtn.classList.toggle('active', isExt);
+      }
+    }
+    if (alightBtn) {
+      alightBtn.classList.toggle('hidden', !isRiding);
+      if (isRiding) {
+        const intent = pose.alightIntent || 'auto';
+        const aLabel = intent === 'next'
+          ? '✅ 将在下一站下车'
+          : (intent === 'stay' ? '🔁 继续坐车' : '🚉 下一站下车');
+        if (alightBtn.textContent !== aLabel) alightBtn.textContent = aLabel;
+        alightBtn.classList.toggle('alight-scheduled', intent === 'next');
+        alightBtn.classList.toggle('alight-stay', intent === 'stay');
+      }
+    }
+  }
+
+  _syncPossessTunnelFx(tr, dt, snap = false) {
+    if (tr && tr.active && tr.phase !== 'wait') {
+      const targetTunnel = this._sampleTunnelFactor(tr);
+      const blendRate = targetTunnel > this.tunnelCamBlend ? 7.5 : 4.2;
+      this.tunnelCamBlend = snap
+        ? targetTunnel
+        : this.tunnelCamBlend + (targetTunnel - this.tunnelCamBlend) * Math.min(1, dt * blendRate);
+
+      const clampedX = Math.max(-9.2, Math.min(9.2, tr.headPos.x));
+      const fwdX = Math.sin(tr.headYaw);
+      const fwdZ = Math.cos(tr.headYaw);
+      if (this.tunnelLight) {
+        this.tunnelLight.position.set(clampedX + fwdX * 0.65, tr.headPos.y + 0.34, tr.headPos.z + fwdZ * 0.65);
+        const tInt = this.tunnelCamBlend * 2.4;
+        this.tunnelLight.intensity = tInt;
+        this.tunnelLight.visible = tInt > 0.03;
+      }
+      const inTunnelNow = this.tunnelCamBlend > 0.55;
+      if (inTunnelNow !== this._lastBannerInTunnel) {
+        this._lastBannerInTunnel = inTunnelNow;
+        this.audio?.setTunnelMuffle?.(inTunnelNow ? 1 : 0);
+      }
+    } else {
+      this.tunnelCamBlend = snap ? 0 : Math.max(0, this.tunnelCamBlend - dt * 5.0);
+      if (this.tunnelLight) {
+        const tInt = this.tunnelCamBlend * 2.4;
+        this.tunnelLight.intensity = tInt;
+        this.tunnelLight.visible = tInt > 0.03;
+      }
+      if (this._lastBannerInTunnel && this.tunnelCamBlend <= 0.25) {
+        this._lastBannerInTunnel = false;
+        this.audio?.setTunnelMuffle?.(0);
+      }
+    }
   }
 
   updatePossessedCamera(dt, snap = false) {
     if (!this.possessedVillager) return;
     const pose = this.trainSys?.getPossessedPose?.();
     if (!pose || !this.trainSys?.villagers?.includes(this.possessedVillager)) {
-      this.exitPossessionMode('布局变化，已回到俯瞰视角');
+      const reason = this.trainSys?.consumePossessInvalidReason?.() || '布局变化，已回到俯瞰视角';
+      this.exitPossessionMode(reason);
       return;
     }
 
@@ -3383,6 +3561,49 @@ class DioramaApp {
       this._possessLookYaw = nextLook.yaw;
       this._possessLookPitch = nextLook.pitch;
     }
+
+    const desiredNear = (pose.phase === 'ride' && pose.rideViewMode === 'cabin') ? 0.025 : 0.04;
+    if (Math.abs(this.camera.near - desiredNear) > 1e-5) {
+      this.camera.near = desiredNear;
+      this.camera.updateProjectionMatrix();
+    }
+
+    if (pose.phase === 'ride' && pose.rideViewMode === 'cabin' && pose.carPos) {
+      this._syncPossessTunnelFx(pose.rideTrain, dt, snap);
+      const cab = computeCabinCameraPose(
+        pose.carPos,
+        pose.travelYaw,
+        this._possessLookYaw,
+        this._possessLookPitch
+      );
+      this.camera.position.set(cab.eyeX, cab.eyeY, cab.eyeZ);
+      this.controls.target.set(cab.lookX, cab.lookY, cab.lookZ);
+      this.camera.lookAt(this.controls.target);
+      this.atmosphere.setShadowFocus(pose.carPos.x, pose.carPos.z, 5.2);
+      this._syncPossessBannerUi(pose);
+      return;
+    }
+
+    if (pose.phase === 'ride' && pose.rideViewMode === 'exterior' && pose.rideTrain) {
+      this._syncPossessTunnelFx(pose.rideTrain, dt, snap);
+      if (pose.rideTrain.phase !== 'wait') {
+        const extPose = this._computeFollowPose(pose.rideTrain, this.tunnelCamBlend, true);
+        if (snap) {
+          this.camera.position.copy(extPose.pos);
+          this.controls.target.copy(extPose.look);
+        } else {
+          const lerpK = Math.min(1, dt * extPose.lerpRate);
+          this.camera.position.lerp(extPose.pos, lerpK);
+          this.controls.target.lerp(extPose.look, lerpK);
+        }
+        this.camera.lookAt(this.controls.target);
+        this.atmosphere.setShadowFocus(this.controls.target.x, this.controls.target.z, 5.2);
+      }
+      this._syncPossessBannerUi(pose);
+      return;
+    }
+
+    this._syncPossessTunnelFx(null, dt, snap);
 
     const eyePos = this._possessTmpEye || (this._possessTmpEye = new THREE.Vector3());
     eyePos.set(pose.eyeX, pose.eyeY, pose.eyeZ);
@@ -3784,6 +4005,10 @@ class DioramaApp {
 
   _renderClueTravelerModalContent(clueEntry) {
     if (!clueEntry) return;
+    const rule = clueEntry.sceneId ? SCENE_RULES.find(r => r.id === clueEntry.sceneId) : null;
+    const speaker = clueEntry.clueSpeaker || rule?.clueSpeaker || '过路旅人';
+    const dialog = clueEntry.clueDialog || rule?.clueDialog || clueEntry.hintLine || rule?.clearHint || '';
+
     const avEl = document.getElementById('trv-avatar-img');
     const cluePortrait = document.getElementById('trv-clue-portrait');
     avEl?.classList.add('hidden');
@@ -3792,7 +4017,7 @@ class DioramaApp {
     const chEl = document.getElementById('trv-chapter');
     if (chEl) chEl.textContent = '✨ 小镇传闻';
     const nameEl = document.getElementById('trv-name');
-    if (nameEl) nameEl.textContent = '过路旅人';
+    if (nameEl) nameEl.textContent = speaker;
     const titleEl = document.getElementById('trv-title');
     if (titleEl) {
       titleEl.textContent = clueEntry.title
@@ -3800,7 +4025,7 @@ class DioramaApp {
         : '听说小镇的传闻…';
     }
     const greetEl = document.getElementById('trv-greeting');
-    if (greetEl) greetEl.textContent = clueEntry.hintLine || '';
+    if (greetEl) greetEl.textContent = dialog;
 
     document.getElementById('trv-page-tabs')?.classList.add('hidden');
     document.getElementById('trv-page-greeting')?.classList.remove('hidden');
@@ -4268,7 +4493,7 @@ class DioramaApp {
         btn.type = 'button';
         btn.className = 'traveler-pill-btn clue';
         btn.dataset.wishId = entry.wishId;
-        btn.title = `过路旅人：${entry.title || '小镇传闻'}`;
+        btn.title = `${entry.clueSpeaker || '过路旅人'}：${entry.title || '小镇传闻'}`;
 
         const ico = document.createElement('span');
         ico.className = 'traveler-pill-clue-icon';
@@ -4739,17 +4964,18 @@ class DioramaApp {
     return w;
   }
 
-  _computeFollowPose(tr, tunnelT = 0) {
+  _computeFollowPose(tr, tunnelT = 0, forceExterior = false) {
     const clampedX = Math.max(-9.2, Math.min(9.2, tr.headPos.x));
     const fwdX = Math.sin(tr.headYaw);
     const fwdZ = Math.cos(tr.headYaw);
-    const openPos = this.followCabView
+    const useCab = !forceExterior && this.followCabView;
+    const openPos = useCab
       ? new THREE.Vector3(clampedX + fwdX * 0.46, tr.headPos.y + 0.58, tr.headPos.z + fwdZ * 0.46)
       : new THREE.Vector3(clampedX - fwdX * 2.15, tr.headPos.y + 1.25, tr.headPos.z - fwdZ * 2.15);
-    const openLook = this.followCabView
+    const openLook = useCab
       ? new THREE.Vector3(clampedX + fwdX * 4.2, tr.headPos.y + 0.46, tr.headPos.z + fwdZ * 4.2)
       : new THREE.Vector3(clampedX + fwdX * 1.4, tr.headPos.y + 0.35, tr.headPos.z + fwdZ * 1.4);
-    const baseRate = this.followCabView ? 8.5 : 4.5;
+    const baseRate = useCab ? 8.5 : 4.5;
 
     const s = tunnelT * tunnelT * (3 - 2 * tunnelT);
     if (s > 0.001) {
@@ -4893,7 +5119,8 @@ class DioramaApp {
       this.atmosphere?.timeMode || 'day',
       this.activeScenes,
       this.state,
-      this.audio
+      this.audio,
+      this.atmosphere?.weatherMode || 'clear'
     );
     this.baseRig.updateBottleAmbient(
       this.elapsedTime,
@@ -4920,6 +5147,23 @@ class DioramaApp {
           this.travelerSys?.notifyStationStop(headPos, this.state);
           this.renderTravelerPill();
           this.scheduleAutoSave();
+        },
+        onBoardTrain: () => {
+          this.audio.playStationChime();
+        },
+        onAlightTrain: () => {
+          this.audio.playStationChime();
+        },
+        onStationWaitTimeout: () => {
+          this.showToast('🚉', '这班车还没来，先去别处逛逛吧');
+        },
+        onAlightSkippedNoRoad: () => {
+          this.showToast('🛤️', '本站周围还没有铺石板路，继续坐到下一站吧');
+        },
+        onRideTrainLost: recovered => {
+          if (!recovered && this.possessedVillager) {
+            this.exitPossessionMode('列车变动，已回到俯瞰视角');
+          }
         },
         onSteamPuff: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 0.85),
         onOnsenSteam: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 1.0),
