@@ -272,7 +272,7 @@ function _srDetectHarborMarket(state) {
               waterMap.set(wk, { x: nx, z: nz, level: nb.level });
             }
           }
-          if (ct.level >= 1 && nb.building?.type === 'house' && nb.level === ct.level) {
+          if (nb.building?.type === 'house' && nb.level === getRoadWalkLevel(ct)) {
             const hk = _srCellKey(nx, nz);
             if (!houseMap.has(hk)) {
               houseMap.set(hk, { x: nx, z: nz, level: nb.level });

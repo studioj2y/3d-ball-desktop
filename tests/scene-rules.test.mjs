@@ -362,27 +362,22 @@ test('harbor_market activates with 2+ coastal roads/Taiko bridges + 3 same-level
   }
   assert.equal((evaluateScenes(stInland).get('harbor_market') || []).length, 0);
 
-  // 4) Taiko bridges count as coastal roads: 2 Taiko bridges + land road + 3 houses (1 adjacent to bridge/coastal road) -> activates
+  // 4) Taiko bridges count as walk-level-1 coastal roads: 3 level-1 houses adjacent ONLY to Taiko bridges (no land road) -> activates
   const stTaiko = makeBlankWorld();
   stTaiko.scenesUnlocked = true;
-  for (let z = 5; z <= 10; z++) {
-    for (let x = 6; x <= 10; x++) {
-      stTaiko.getTile(x, z).level = 1;
-    }
-  }
-  // Two Taiko bridges on sea at (4,8), (5,8), connecting to inland land roads (6,8)-(8,8) & (6,7)
-  // House at (5,7) is adjacent to land road (6,7) and Taiko bridge (5,8), with houses at (7,7) and (8,7)
-  stTaiko.getTile(4, 8).road = true;
-  stTaiko.getTile(5, 8).road = true;
-  for (const x of [6, 7, 8]) {
+  for (const x of [5, 6, 7]) {
+    stTaiko.getTile(x, 8).level = 0;
     stTaiko.getTile(x, 8).road = true;
+    stTaiko.getTile(x, 7).level = 1;
+    stTaiko.getTile(x, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
   }
-  stTaiko.getTile(6, 7).road = true;
-  stTaiko.getTile(5, 7).level = 1;
-  stTaiko.getTile(5, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
-  stTaiko.getTile(7, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
-  stTaiko.getTile(8, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
-  assert.equal((evaluateScenes(stTaiko).get('harbor_market') || []).length, 1);
+  const taikoHarbors = evaluateScenes(stTaiko).get('harbor_market') || [];
+  assert.equal(taikoHarbors.length, 1);
+  assert.equal(taikoHarbors[0].marketHouseCells.length, 3);
+  assert.equal(taikoHarbors[0].coastRoadCells.length, 3);
+  // Level-2 house next to Taiko bridge (walkLevel 1) does not match -> drops to 2 houses -> 0
+  stTaiko.getTile(7, 7).level = 2;
+  assert.equal((evaluateScenes(stTaiko).get('harbor_market') || []).length, 0);
 
   // 5) 4 coastal houses activates BOTH summer_festival and harbor_market
   const stBoth = makeBlankWorld();
