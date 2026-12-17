@@ -79,8 +79,10 @@ export function mergeStaticGroupByMaterial(rootGroup, tileMeta = null) {
   const buckets = new Map();
   for (const m of meshes) {
     const it = m.userData?.interactType || '';
+    const hs = m.userData?.harborStall ? '1' : '0';
+    const fs = m.userData?.festivalStall ? '1' : '0';
     const noRay = m.raycast !== THREE.Mesh.prototype.raycast ? '1' : '0';
-    const key = `${m.material.uuid}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${it}|${noRay}`;
+    const key = `${m.material.uuid}|${m.castShadow ? 1 : 0}|${m.receiveShadow ? 1 : 0}|${it}|${hs}|${fs}|${noRay}`;
     let arr = buckets.get(key);
     if (!arr) {
       arr = [];
@@ -147,7 +149,9 @@ export function mergeStaticGroupByMaterial(rootGroup, tileMeta = null) {
     const it = sample.userData?.interactType;
     const keepNoCast = Boolean(sample.userData?.noCastShadow);
     const keepNoShadow = Boolean(sample.userData?.noShadow);
-    if (it || keepNoCast || keepNoShadow) {
+    const keepHarborStall = Boolean(sample.userData?.harborStall);
+    const keepFestivalStall = Boolean(sample.userData?.festivalStall);
+    if (it || keepNoCast || keepNoShadow || keepHarborStall || keepFestivalStall) {
       const nextUd = {};
       if (it) {
         nextUd.interactType = it;
@@ -158,6 +162,8 @@ export function mergeStaticGroupByMaterial(rootGroup, tileMeta = null) {
       }
       if (keepNoCast) nextUd.noCastShadow = true;
       if (keepNoShadow) nextUd.noShadow = true;
+      if (keepHarborStall) nextUd.harborStall = true;
+      if (keepFestivalStall) nextUd.festivalStall = true;
       mergedMesh.userData = nextUd;
     }
     rootGroup.add(mergedMesh);
@@ -587,6 +593,7 @@ const _WC_STONE_KEYS = new Set([
 ]);
 const _WC_WOOD_KEYS = new Set([
   'woodDark', 'woodWarm', 'woodLight', 'sleeper', 'trunk', 'brick', 'charcoal',
+  'harborBlue', 'harborCream', 'harborFish', 'harborBasket',
 ]);
 
 export function resolveMaterialToneProfile(key) {
@@ -880,6 +887,10 @@ export class SceneAssets {
     this.mat('paperWhite', () => new THREE.MeshLambertMaterial({ color: '#faf6ed', side: THREE.DoubleSide }));
     this.mat('onsenWater', () => new THREE.MeshStandardMaterial({ color: '#75ccd6', roughness: 0.22, metalness: 0.1 }));
     this.mat('catOrange', () => new THREE.MeshLambertMaterial({ color: '#f29b42' }));
+    this.mat('harborBlue', () => new THREE.MeshLambertMaterial({ color: '#4d7ea8' }));
+    this.mat('harborCream', () => new THREE.MeshLambertMaterial({ color: '#f5f1e6' }));
+    this.mat('harborFish', () => new THREE.MeshLambertMaterial({ color: '#b4c6d4' }));
+    this.mat('harborBasket', () => new THREE.MeshLambertMaterial({ color: '#c9a36a' }));
 
     this.mat('stationSignMat', () => new THREE.MeshStandardMaterial({ map: createStationSignTexture(), roughness: 0.58, metalness: 0.1 }));
     this.mat('onsenNorenMat', () => new THREE.MeshLambertMaterial({ map: createOnsenNorenTexture('#e24c3b'), side: THREE.DoubleSide }));
@@ -2747,6 +2758,194 @@ function _mbAttachApproachLanterns(group, y, isNS, gx, gz, assets, offsetForFest
   group.add(appGroup);
 }
 
+function _mbDirToYaw(dir) {
+  if (dir === DIR_S) return 0;
+  if (dir === DIR_E) return Math.PI / 2;
+  if (dir === DIR_N) return Math.PI;
+  return -Math.PI / 2;
+}
+
+function _mbPickWaterSideDir(state, gx, gz, isNS, excludeDir = null) {
+  let fallbackWater = null;
+  for (const dir of DIRS) {
+    const info = DIR_INFO[dir];
+    const nb = state.getTile(gx + info.dx, gz + info.dz);
+    if (nb && nb.level === 0 && !nb.road && !nb.building) {
+      if (dir !== excludeDir) return dir;
+      fallbackWater = dir;
+    }
+  }
+  if (fallbackWater) return fallbackWater;
+
+  // 次优先：非道路/非建筑的临空一侧，按距离最近水面的方向排序
+  let bestDir = null;
+  let bestDist = Infinity;
+  let fallbackOpen = null;
+  for (const dir of DIRS) {
+    const info = DIR_INFO[dir];
+    const nb = state.getTile(gx + info.dx, gz + info.dz);
+    if (!nb || nb.road || nb.building) continue;
+    if (dir === excludeDir) {
+      if (!fallbackOpen) fallbackOpen = dir;
+      continue;
+    }
+    let minWaterD2 = 99;
+    for (let dz = -2; dz <= 2; dz++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const wt = state.getTile(gx + dx, gz + dz);
+        if (wt && wt.level === 0 && !wt.road && !wt.building) {
+          const tx = dx - info.dx;
+          const tz = dz - info.dz;
+          const d2 = tx * tx + tz * tz;
+          if (d2 < minWaterD2) minWaterD2 = d2;
+        }
+      }
+    }
+    if (minWaterD2 < bestDist) {
+      bestDist = minWaterD2;
+      bestDir = dir;
+    }
+  }
+  if (bestDir) return bestDir;
+  if (fallbackOpen) return fallbackOpen;
+
+  const perpPrimary = isNS ? DIR_E : DIR_S;
+  const perpAlt = isNS ? DIR_W : DIR_N;
+  return excludeDir === perpPrimary ? perpAlt : perpPrimary;
+}
+
+function _mbAttachHarborCoastRoadProps(group, y, edgeDir, gx, gz, assets, shiftX = 0) {
+  const dockGroup = new THREE.Group();
+  dockGroup.rotation.y = _mbDirToYaw(edgeDir);
+
+  // 临海边缘木渔箱 + 银鱼 + 编织鱼篓（保持道路中心 |z| < 0.25 畅通）
+  const crateX = shiftX !== 0 ? shiftX - 0.06 : -0.24;
+  const basketX = shiftX !== 0 ? shiftX + 0.09 : -0.08;
+  const edgeZ = 0.42;
+
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.085, 0.10), assets.mat('woodWarm'));
+  crate.position.set(crateX, y + 0.056, edgeZ);
+  dockGroup.add(crate);
+
+  const crateRim = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.016, 0.11), assets.mat('woodDark'));
+  crateRim.position.set(crateX, y + 0.096, edgeZ);
+  dockGroup.add(crateRim);
+
+  for (const fx of [-0.032, 0.028]) {
+    const fish = new THREE.Mesh(new THREE.SphereGeometry(0.016, 6, 5), assets.mat('harborFish'));
+    fish.scale.set(1.6, 0.55, 0.72);
+    fish.position.set(crateX + fx, y + 0.106, edgeZ);
+    fish.rotation.y = fx < 0 ? 0.28 : -0.22;
+    dockGroup.add(fish);
+  }
+
+  const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.042, 0.072, 8), assets.mat('harborBasket'));
+  basket.position.set(basketX, y + 0.050, edgeZ + 0.01);
+  dockGroup.add(basket);
+
+  const basketRim = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.054, 0.014, 8), assets.mat('woodDark'));
+  basketRim.position.set(basketX, y + 0.086, edgeZ + 0.01);
+  dockGroup.add(basketRim);
+
+  dockGroup.traverse(o => {
+    if (o.isMesh) {
+      o.userData = { interactType: 'harbor_market', gx, gz, noCastShadow: true };
+    }
+  });
+  group.add(dockGroup);
+}
+
+function _mbAttachStarlightCapeRoadProps(group, y, edgeDir, gx, gz, assets, shareEdgeWithHarbor = false, hasPoleConflict = false) {
+  const capeGroup = new THREE.Group();
+  capeGroup.rotation.y = _mbDirToYaw(edgeDir);
+
+  // 低矮木制观景护栏立柱与横木（沿临海边缘 z = 0.455）
+  const railZ = 0.455;
+  const postXs = shareEdgeWithHarbor ? [0.02, 0.19, 0.36] : [-0.34, 0.0, 0.34];
+  const railSpan = shareEdgeWithHarbor ? 0.38 : 0.74;
+  const railCenterX = shareEdgeWithHarbor ? 0.19 : 0.0;
+
+  for (const px of postXs) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.16, 0.026), assets.mat('woodDark'));
+    post.position.set(px, y + 0.095, railZ);
+    capeGroup.add(post);
+  }
+  const topRail = new THREE.Mesh(new THREE.BoxGeometry(railSpan, 0.022, 0.028), assets.mat('woodWarm'));
+  topRail.position.set(railCenterX, y + 0.165, railZ);
+  capeGroup.add(topRail);
+
+  const midRail = new THREE.Mesh(new THREE.BoxGeometry(railSpan, 0.014, 0.020), assets.mat('woodLight'));
+  midRail.position.set(railCenterX, y + 0.10, railZ);
+  capeGroup.add(midRail);
+
+  // 小巧海岬观景木长椅（避开道路中央与祭典/樱花石灯柱）
+  const benchX = shareEdgeWithHarbor ? 0.21 : (hasPoleConflict ? 0.23 : 0.14);
+  const benchZ = 0.345;
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.020, 0.092), assets.mat('woodWarm'));
+  seat.position.set(benchX, y + 0.072, benchZ);
+  capeGroup.add(seat);
+
+  const backrest = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.056, 0.016), assets.mat('woodLight'));
+  backrest.position.set(benchX, y + 0.112, benchZ - 0.042);
+  capeGroup.add(backrest);
+
+  for (const lx of [-0.085, 0.085]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.020, 0.058, 0.076), assets.mat('woodDark'));
+    leg.position.set(benchX + lx, y + 0.042, benchZ);
+    capeGroup.add(leg);
+  }
+
+  capeGroup.traverse(o => {
+    if (o.isMesh) {
+      o.userData = { interactType: 'starlight_cape', gx, gz, noCastShadow: true };
+    }
+  });
+  group.add(capeGroup);
+}
+
+function _mbAttachBridgeSceneProps(bridge, deckY, gx, gz, assets, hasHarborCoast, hasStarlightCape) {
+  if (hasHarborCoast) {
+    const hGroup = new THREE.Group();
+    const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.024, 0.24), assets.mat('woodDark'));
+    shelf.position.set(0.33, deckY + 0.05, 0);
+    hGroup.add(shelf);
+    const crate = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.068, 0.10), assets.mat('woodWarm'));
+    crate.position.set(0.335, deckY + 0.095, -0.05);
+    hGroup.add(crate);
+    const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.036, 0.060, 8), assets.mat('harborBasket'));
+    basket.position.set(0.335, deckY + 0.092, 0.065);
+    hGroup.add(basket);
+    hGroup.traverse(o => {
+      if (o.isMesh) {
+        o.userData = { interactType: 'harbor_market', gx, gz, noCastShadow: true };
+      }
+    });
+    bridge.add(hGroup);
+  }
+
+  if (hasStarlightCape) {
+    const cGroup = new THREE.Group();
+    const sideX = hasHarborCoast ? -0.33 : 0.33;
+    const ledge = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.022, 0.28), assets.mat('woodDark'));
+    ledge.position.set(sideX, deckY + 0.05, 0);
+    cGroup.add(ledge);
+    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.020, 0.20), assets.mat('woodWarm'));
+    bench.position.set(sideX, deckY + 0.095, 0);
+    cGroup.add(bench);
+    for (const pz of [-0.11, 0.11]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.13, 0.022), assets.mat('woodDark'));
+      post.position.set(sideX + (sideX > 0 ? 0.035 : -0.035), deckY + 0.115, pz);
+      cGroup.add(post);
+    }
+    cGroup.traverse(o => {
+      if (o.isMesh) {
+        o.userData = { interactType: 'starlight_cape', gx, gz, noCastShadow: true };
+      }
+    });
+    bridge.add(cGroup);
+  }
+}
+
 function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) {
   const cellKey = `${gx},${gz}`;
   // 有铁轨时地面铺石板底即可，不抢铁道造型；无铁轨且 level=0 则升起朱红太鼓水桥！
@@ -2796,6 +2995,11 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
         }
       }
     }
+    const bridgeHarbor = Boolean(sceneContext?.harborCoastRoads?.has(cellKey));
+    const bridgeCape = Boolean(sceneContext?.starlightCapeRoads?.has(cellKey));
+    if (bridgeHarbor || bridgeCape) {
+      _mbAttachBridgeSceneProps(bridge, deckY, gx, gz, assets, bridgeHarbor, bridgeCape);
+    }
     group.add(bridge);
     return;
   }
@@ -2844,12 +3048,34 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
   const isNS = (nConn || sConn) && !(eConn || wConn);
 
   const hasFestival = Boolean(sceneContext?.festivalRoads?.has(cellKey));
+  const hasSakuraApproach = Boolean(sceneContext?.sakuraApproachRoads?.has(cellKey));
   if (hasFestival) {
     _mbAttachFestivalRoadLanterns(group, y, isNS, gx, gz, tile.trackMask > 0, assets);
   }
-  if (sceneContext?.sakuraApproachRoads?.has(cellKey)) {
+  if (hasSakuraApproach) {
     const offsetForFestivalPole = hasFestival && (gx + gz) % 2 === 0;
     _mbAttachApproachLanterns(group, y, isNS, gx, gz, assets, offsetForFestivalPole);
+  }
+
+  const hasHarborCoast = Boolean(sceneContext?.harborCoastRoads?.has(cellKey));
+  const hasStarlightCape = Boolean(sceneContext?.starlightCapeRoads?.has(cellKey));
+  if (hasHarborCoast || hasStarlightCape) {
+    const hasPoleConflict = hasFestival || hasSakuraApproach;
+    let harborDir = null;
+    let capeDir = null;
+    if (hasHarborCoast) {
+      harborDir = _mbPickWaterSideDir(state, gx, gz, isNS, null);
+    }
+    if (hasStarlightCape) {
+      capeDir = _mbPickWaterSideDir(state, gx, gz, isNS, harborDir);
+    }
+    const sharedEdge = Boolean(hasHarborCoast && hasStarlightCape && harborDir === capeDir);
+    if (hasHarborCoast) {
+      _mbAttachHarborCoastRoadProps(group, y, harborDir, gx, gz, assets, sharedEdge ? -0.22 : (hasPoleConflict ? -0.24 : 0));
+    }
+    if (hasStarlightCape) {
+      _mbAttachStarlightCapeRoadProps(group, y, capeDir, gx, gz, assets, sharedEdge, hasPoleConflict);
+    }
   }
 }
 
@@ -2894,7 +3120,7 @@ function buildBuildingPart(state, gx, gz, tile, group, assets, dynamicRefs, scen
   } else if (b.type === 'house') {
     buildHouseMesh(state, gx, gz, b, bGroup, roofMat, assets, dynamicRefs, tile.level, sceneContext);
   } else if (b.type === 'onsen') {
-    buildOnsenMesh(bGroup, roofMat, assets, gx, gz, baseY, dynamicRefs);
+    buildOnsenMesh(state, bGroup, roofMat, assets, gx, gz, baseY, dynamicRefs, sceneContext);
   } else if (b.type === 'shrine') {
     buildShrineMesh(bGroup, assets, gx, gz);
   } else if (b.type === 'lighthouse') {
@@ -3336,7 +3562,100 @@ function _mbAttachFestivalStallFacade(state, gx, gz, tileLevel, bGroup, assets, 
 
   stallGroup.traverse(o => {
     if (o.isMesh) {
-      o.userData = { interactType: 'festival_stall', gx, gz, noCastShadow: true };
+      o.userData = { interactType: 'festival_stall', festivalStall: true, gx, gz, noCastShadow: true };
+    }
+  });
+  bGroup.add(stallGroup);
+}
+
+function _mbAttachHarborStallFacade(state, gx, gz, tileLevel, bGroup, assets, sceneContext) {
+  let roadYaw = bGroup.rotation.y;
+  let foundCoastRoad = false;
+  for (const dir of DIRS) {
+    const info = DIR_INFO[dir];
+    const nx = gx + info.dx;
+    const nz = gz + info.dz;
+    const nb = state.getTile(nx, nz);
+    const matchingLevel = nb && nb.road && (nb.level === tileLevel || (nb.level === 0 && !nb.trackMask && tileLevel === 1));
+    if (matchingLevel && sceneContext?.harborCoastRoads?.has(`${nx},${nz}`)) {
+      roadYaw = _mbDirToYaw(dir);
+      foundCoastRoad = true;
+      break;
+    }
+  }
+  if (!foundCoastRoad) {
+    for (const dir of DIRS) {
+      const info = DIR_INFO[dir];
+      const nx = gx + info.dx;
+      const nz = gz + info.dz;
+      const nb = state.getTile(nx, nz);
+      const matchingLevel = nb && nb.road && (nb.level === tileLevel || (nb.level === 0 && !nb.trackMask && tileLevel === 1));
+      if (matchingLevel) {
+        roadYaw = _mbDirToYaw(dir);
+        break;
+      }
+    }
+  }
+
+  const stallGroup = new THREE.Group();
+  stallGroup.rotation.y = roadYaw - bGroup.rotation.y;
+  const yBase = 0.045;
+
+  // 木制鲜鱼摊台与台面
+  const counterBody = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.11, 0.12), assets.mat('woodWarm'));
+  counterBody.position.set(0, yBase + 0.055, 0.42);
+  stallGroup.add(counterBody);
+
+  const counterTop = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.022, 0.15), assets.mat('woodLight'));
+  counterTop.position.set(0, yBase + 0.12, 0.43);
+  stallGroup.add(counterTop);
+
+  for (const px of [-0.26, 0.26]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.24, 6), assets.mat('woodDark'));
+    post.position.set(px, yBase + 0.18, 0.47);
+    stallGroup.add(post);
+  }
+
+  // 蓝白条纹早市遮阳篷（#4d7ea8 / #f5f1e6）
+  for (let i = 0; i < 5; i++) {
+    const sx = -0.22 + i * 0.11;
+    const stripeMat = assets.mat(i % 2 === 0 ? 'harborBlue' : 'harborCream');
+    const canopyStripe = new THREE.Mesh(new THREE.BoxGeometry(0.108, 0.020, 0.165), stripeMat);
+    canopyStripe.position.set(sx, yBase + 0.285, 0.44);
+    canopyStripe.rotation.x = 0.24;
+    stallGroup.add(canopyStripe);
+
+    const valance = new THREE.Mesh(new THREE.BoxGeometry(0.104, 0.046, 0.014), stripeMat);
+    valance.position.set(sx, yBase + 0.236, 0.494);
+    stallGroup.add(valance);
+  }
+
+  // 冰鲜浅木盘 + 银鱼点缀
+  const fishTray = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.024, 0.10), assets.mat('woodLight'));
+  fishTray.position.set(-0.08, yBase + 0.142, 0.435);
+  stallGroup.add(fishTray);
+  const iceBed = new THREE.Mesh(new THREE.BoxGeometry(0.23, 0.012, 0.078), assets.mat('harborCream'));
+  iceBed.position.set(-0.08, yBase + 0.152, 0.435);
+  stallGroup.add(iceBed);
+  for (const [fx, fz] of [[-0.14, 0.425], [-0.08, 0.442], [-0.02, 0.428]]) {
+    const fish = new THREE.Mesh(new THREE.SphereGeometry(0.015, 6, 5), assets.mat('harborFish'));
+    fish.scale.set(1.65, 0.55, 0.72);
+    fish.position.set(fx, yBase + 0.163, fz);
+    fish.rotation.y = 0.18;
+    stallGroup.add(fish);
+  }
+
+  // 编织鱼篓与木框点缀
+  const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.050, 0.040, 0.068, 8), assets.mat('harborBasket'));
+  basket.position.set(0.17, yBase + 0.162, 0.435);
+  stallGroup.add(basket);
+  const basketRim = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.052, 0.012, 8), assets.mat('woodDark'));
+  basketRim.position.set(0.17, yBase + 0.196, 0.435);
+  stallGroup.add(basketRim);
+
+  stallGroup.traverse(o => {
+    if (o.isMesh) {
+      o.userData = { interactType: 'harbor_market', harborStall: true, gx, gz, noCastShadow: true };
     }
   });
   bGroup.add(stallGroup);
@@ -3532,12 +3851,111 @@ function buildHouseMesh(state, gx, gz, b, bGroup, roofMat, assets, dynamicRefs, 
     dynamicRefs.cats.push({ mesh: cat, baseY: cat.position.y, gx, gz, bounceTimer: 0 });
   }
 
-  if (sceneContext?.festivalStalls?.has(`${gx},${gz}`)) {
+  const cellKey = `${gx},${gz}`;
+  if (sceneContext?.festivalStalls?.has(cellKey)) {
     _mbAttachFestivalStallFacade(state, gx, gz, tileLevel, bGroup, assets, sceneContext);
+  } else if (sceneContext?.harborStalls?.has(cellKey)) {
+    _mbAttachHarborStallFacade(state, gx, gz, tileLevel, bGroup, assets, sceneContext);
   }
 }
 
-function buildOnsenMesh(bGroup, roofMat, assets, gx, gz, baseY, dynamicRefs) {
+function _mbAttachSnowOnsenDecor(state, gx, gz, bGroup, assets) {
+  // 1. 世界对齐外围低矮竹篱（仅在非道路侧布置，位于 0.465 外缘避免与既有汤屋/篱笆重面）
+  const fenceGroup = new THREE.Group();
+  fenceGroup.rotation.y = -bGroup.rotation.y;
+
+  const nonRoadDirs = [];
+  for (const dir of DIRS) {
+    const info = DIR_INFO[dir];
+    const nb = state.getTile(gx + info.dx, gz + info.dz);
+    if (!nb || !nb.road) {
+      nonRoadDirs.push(dir);
+    }
+  }
+
+  for (const dir of nonRoadDirs) {
+    const seg = new THREE.Group();
+    seg.rotation.y = _mbDirToYaw(dir);
+    for (let i = 0; i < 5; i++) {
+      const bx = -0.32 + i * 0.16;
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.23, 6), assets.mat('woodLight'));
+      stalk.position.set(bx, 0.115, 0.465);
+      seg.add(stalk);
+    }
+    for (const ry of [0.075, 0.185]) {
+      const tieRail = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.016, 0.016), assets.mat('woodWarm'));
+      tieRail.position.set(0, ry, 0.465);
+      seg.add(tieRail);
+    }
+    for (const px of [-0.36, 0.36]) {
+      const endPost = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.016, 0.26, 6), assets.mat('woodDark'));
+      endPost.position.set(px, 0.13, 0.465);
+      seg.add(endPost);
+    }
+    fenceGroup.add(seg);
+  }
+
+  fenceGroup.traverse(o => {
+    if (o.isMesh) {
+      o.userData = { interactType: 'snow_onsen', gx, gz, noCastShadow: true };
+    }
+  });
+  bGroup.add(fenceGroup);
+
+  // 2. 庭院暖光纸灯笼（置于露天庭院左侧空旷处，避开屋檐、石灯笼与汤池，复用 lanternWarm 接入昼夜暖光）
+  // 3. 露天汤池旁原木浴凳、桧木浴桶与折巾（置于 bGroup 局部 (-0.26, 0, 0.42)）
+  const bathProps = new THREE.Group();
+
+  const lanternPositions = [
+    [-0.43, 0.43],
+    [-0.43, 0.08],
+  ];
+  for (const [lx, lz] of lanternPositions) {
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.013, 0.017, 0.22, 6), assets.mat('woodDark'));
+    stand.position.set(lx, 0.11, lz);
+    bathProps.add(stand);
+
+    const paperGlow = new THREE.Mesh(new THREE.BoxGeometry(0.060, 0.078, 0.060), assets.mat('lanternWarm'));
+    paperGlow.position.set(lx, 0.258, lz);
+    bathProps.add(paperGlow);
+
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(0.058, 0.034, 4), assets.mat('woodDark'));
+    roof.position.set(lx, 0.314, lz);
+    roof.rotation.y = Math.PI / 4;
+    bathProps.add(roof);
+  }
+
+  const stoolTop = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.018, 0.072), assets.mat('woodWarm'));
+  stoolTop.position.set(-0.26, 0.062, 0.42);
+  bathProps.add(stoolTop);
+
+  for (const lx of [-0.04, 0.04]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.016, 0.056, 0.060), assets.mat('woodDark'));
+    leg.position.set(-0.26 + lx, 0.030, 0.42);
+    bathProps.add(leg);
+  }
+
+  const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.028, 0.042, 8), assets.mat('woodLight'));
+  bucket.position.set(-0.28, 0.092, 0.415);
+  bathProps.add(bucket);
+  const bucketHoop = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.033, 0.008, 8), assets.mat('woodDark'));
+  bucketHoop.position.set(-0.28, 0.096, 0.415);
+  bathProps.add(bucketHoop);
+
+  const towel = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.014, 0.036), assets.mat('harborCream'));
+  towel.position.set(-0.23, 0.078, 0.425);
+  towel.rotation.y = 0.25;
+  bathProps.add(towel);
+
+  bathProps.traverse(o => {
+    if (o.isMesh) {
+      o.userData = { interactType: 'snow_onsen', gx, gz, noCastShadow: true };
+    }
+  });
+  bGroup.add(bathProps);
+}
+
+function buildOnsenMesh(state, bGroup, roofMat, assets, gx, gz, baseY, dynamicRefs, sceneContext = null) {
   // 石砌台基 + 原木框架汤屋主楼
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.045, 0.44), assets.mat('stone'));
   plinth.position.set(0, 0.0225, -0.2);
@@ -3638,6 +4056,10 @@ function buildOnsenMesh(bGroup, roofMat, assets, gx, gz, baseY, dynamicRefs) {
   lanRoof.position.set(0.32, 0.235, 0.38);
   lanRoof.rotation.y = Math.PI / 4;
   bGroup.add(lanRoof);
+
+  if (sceneContext?.snowOnsenCells?.has(`${gx},${gz}`)) {
+    _mbAttachSnowOnsenDecor(state, gx, gz, bGroup, assets);
+  }
 
   const { wx, wz } = gridToWorld(gx, gz);
   dynamicRefs.onsens.push({ gx, gz, wx, wy: baseY + 0.18, wz, timer: Math.random() });

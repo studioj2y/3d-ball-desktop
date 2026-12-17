@@ -24,6 +24,9 @@ const {
   computeFireworkInterval,
   findNearestSeaWorldPos,
   canLaunchManualFirework,
+  computeSeagullCountForTime,
+  computeOnsenSteamRate,
+  shouldShowCapeFireflies,
   SceneEffectsSystem,
 } = await import('../js/sceneEffects.js');
 const { buildTileGroup, buildStaticWorldBatch, disposeStaticWorldBatch } = await import('../js/meshBuilder.js');
@@ -590,4 +593,178 @@ test('trainSystem adds 3 yukata themes, exposes raycastable villagerArchInsts, a
     emotes.some(e => e === '🍡' || e === '🏮' || e === '🍧'),
     `expected happy stall emote in ['🍡','🏮','🍧'], got ${JSON.stringify(emotes)}`
   );
+});
+
+test('Phase 2 scene effect helpers: computeSeagullCountForTime, computeOnsenSteamRate, shouldShowCapeFireflies', () => {
+  assert.equal(computeSeagullCountForTime('day'), 6);
+  assert.equal(computeSeagullCountForTime('sunset'), 3);
+  assert.equal(computeSeagullCountForTime('night'), 0);
+
+  const snowRate = computeOnsenSteamRate('snow');
+  const clearRate = computeOnsenSteamRate('clear');
+  const rainRate = computeOnsenSteamRate('rain');
+  assert.equal(snowRate, 12);
+  assert.equal(clearRate, 5.5);
+  assert.equal(rainRate, 5.5);
+  assert.ok(snowRate > clearRate && clearRate > 0);
+
+  assert.equal(shouldShowCapeFireflies('day'), false);
+  assert.equal(shouldShowCapeFireflies('sunset'), true);
+  assert.equal(shouldShowCapeFireflies('night'), true);
+});
+
+test('SceneEffectsSystem exposes pooled seagullInst, onsenSteamInst, capeFireflyPoints, capeStarPoints with render invariants, lifecycle, and interactions', () => {
+  const scene = new THREE.Scene();
+  const sys = new SceneEffectsSystem(scene);
+
+  // Verify render invariants on all 4 new dynamic pools
+  for (const [label, obj] of [
+    ['seagullInst', sys.seagullInst],
+    ['onsenSteamInst', sys.onsenSteamInst],
+    ['capeFireflyPoints', sys.capeFireflyPoints],
+    ['capeStarPoints', sys.capeStarPoints],
+  ]) {
+    assert.ok(obj, `${label} must exist on SceneEffectsSystem`);
+    assert.equal(obj.castShadow, false, `${label}.castShadow must be false`);
+    assert.equal(obj.receiveShadow, false, `${label}.receiveShadow must be false`);
+    assert.equal(obj.frustumCulled, false, `${label}.frustumCulled must be false`);
+    assert.equal(obj.material.depthWrite, false, `${label}.material.depthWrite must be false`);
+    assert.notEqual(obj.raycast, THREE.Mesh.prototype.raycast, `${label}.raycast must be disabled`);
+    assert.notEqual(obj.raycast, THREE.InstancedMesh.prototype.raycast, `${label}.raycast must be disabled`);
+    assert.notEqual(obj.raycast, THREE.Points.prototype.raycast, `${label}.raycast must be disabled`);
+  }
+
+  assert.ok(sys.seagullInst.isInstancedMesh && sys.seagullInst.instanceMatrix.count <= 12);
+  assert.ok(sys.onsenSteamInst.isInstancedMesh && sys.onsenSteamInst.instanceMatrix.count <= 48);
+  assert.ok(sys.capeFireflyPoints.isPoints && sys.capeFireflyPoints.geometry.attributes.position.count <= 80);
+  assert.equal(sys.capeFireflyPoints.material.blending, THREE.AdditiveBlending);
+  assert.ok(sys.capeStarPoints.isPoints && sys.capeStarPoints.geometry.attributes.position.count <= 60);
+  assert.equal(sys.capeStarPoints.material.blending, THREE.AdditiveBlending);
+
+  // Build world with harbor_market, snow_onsen, and starlight_cape
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+
+  // Harbor market at z=6 (road) / z=5 (houses), z=7 water
+  for (let x = 4; x <= 6; x++) {
+    st.getTile(x, 6).level = 1;
+    st.getTile(x, 6).road = true;
+    st.getTile(x, 5).level = 1;
+    st.getTile(x, 5).building = { type: 'house', color: 'slate', floors: 1, variant: 0 };
+  }
+  // Snow onsen at (10, 6)
+  st.getTile(10, 6).level = 1;
+  st.getTile(10, 6).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+  st.getTile(10, 7).level = 1;
+  st.getTile(10, 7).road = true;
+  for (const [px, pz] of [[9, 6], [11, 6], [10, 5]]) {
+    st.getTile(px, pz).level = 1;
+    st.getTile(px, pz).nature = { type: 'pine', seed: px + pz };
+  }
+  // Starlight cape at (13, 10)
+  st.getTile(13, 10).level = 1;
+  st.getTile(13, 10).building = { type: 'lighthouse', color: 'slate', floors: 1, variant: 0 };
+  st.getTile(12, 10).level = 1;
+  st.getTile(12, 10).road = true;
+  st.getTile(13, 9).level = 1;
+  st.getTile(13, 9).nature = { type: 'flowers', seed: 1 };
+  st.getTile(12, 9).level = 1;
+  st.getTile(12, 9).nature = { type: 'pine', seed: 2 };
+
+  const active = evaluateScenes(st);
+  assert.equal((active.get('harbor_market') || []).length, 1);
+  assert.equal((active.get('snow_onsen') || []).length, 1);
+  assert.equal((active.get('starlight_cape') || []).length, 1);
+
+  const audioCalls = { gull: 0, firefly: 0 };
+  const mockAudio = {
+    playSeagull() { audioCalls.gull++; },
+    playFireflyChime() { audioCalls.firefly++; },
+  };
+
+  // Daytime: seagulls = 6, cape fireflies & stars hidden, onsen steam rising
+  for (let i = 0; i < 12; i++) {
+    sys.update(0.08, 'day', active, st, mockAudio, 'clear');
+  }
+  assert.equal(sys.seagullInst.visible, true);
+  assert.equal(sys.seagullInst.count, 6);
+  assert.equal(sys.onsenSteamInst.visible, true);
+  assert.ok(sys.onsenSteamInst.count > 0);
+  const clearSteamCount = sys.onsenSteamInst.count;
+  assert.equal(sys.capeFireflyPoints.visible, false);
+  assert.equal(sys.capeStarPoints.visible, false);
+
+  // Sunset: seagulls = 3, cape fireflies & stars visible
+  sys.update(0.08, 'sunset', active, st, mockAudio, 'clear');
+  assert.equal(sys.seagullInst.visible, true);
+  assert.equal(sys.seagullInst.count, 3);
+  assert.equal(sys.capeFireflyPoints.visible, true);
+  assert.ok(sys.capeFireflyPoints.geometry.drawRange.count > 0);
+  assert.equal(sys.capeStarPoints.visible, true);
+  assert.ok(sys.capeStarPoints.geometry.drawRange.count > 0);
+
+  // Night + snow weather: seagulls hidden (0), snow steam denser, cape fireflies & stars active
+  for (let i = 0; i < 16; i++) {
+    sys.update(0.08, 'night', active, st, mockAudio, 'snow');
+  }
+  assert.equal(sys.seagullInst.visible, false);
+  assert.equal(sys.seagullInst.count, 0);
+  assert.ok(sys.onsenSteamInst.count >= clearSteamCount, 'snow steam should be at least as dense as clear');
+  assert.equal(sys.capeFireflyPoints.visible, true);
+  assert.equal(sys.capeStarPoints.visible, true);
+
+  // Interactive methods:
+  // 1. scatterHarborGulls during daytime excites gulls and triggers audio.playSeagull
+  sys.update(0.05, 'day', active, st, mockAudio, 'clear');
+  const harborCenter = gridToWorld(5, 7);
+  sys.scatterHarborGulls(harborCenter.wx, harborCenter.wz, mockAudio);
+  assert.equal(audioCalls.gull, 1);
+  sys.update(0.05, 'day', active, st, mockAudio, 'clear');
+  assert.equal(sys.seagullInst.visible, true);
+
+  // 2. burstOnsenSteam bursts puffs even when scene absent
+  sys.update(0.05, 'day', new Map(), st, mockAudio, 'clear');
+  const onsenPos = gridToWorld(10, 6);
+  sys.burstOnsenSteam(onsenPos.wx, 0.8, onsenPos.wz, 14);
+  sys.update(0.02, 'day', new Map(), st, mockAudio, 'clear');
+  assert.equal(sys.onsenSteamInst.visible, true);
+  assert.ok(sys.onsenSteamInst.count >= 12);
+
+  // 3. burstCapeFireflies returns false in day (no chime), true in night (chime + visible)
+  const capePos = gridToWorld(13, 10);
+  assert.equal(sys.burstCapeFireflies(capePos.wx, 0.8, capePos.wz, mockAudio, 'day'), false);
+  assert.equal(audioCalls.firefly, 0);
+  assert.equal(sys.burstCapeFireflies(capePos.wx, 0.8, capePos.wz, mockAudio, 'night'), true);
+  assert.equal(audioCalls.firefly, 1);
+  sys.update(0.02, 'night', new Map(), st, mockAudio, 'clear');
+  assert.equal(sys.capeFireflyPoints.visible, true);
+  assert.ok(sys.capeFireflyPoints.geometry.drawRange.count >= 10);
+
+  // Absence of scenes hides seagulls and cape stars immediately; switching to day hides fireflies
+  sys.update(0.05, 'day', new Map(), st, mockAudio, 'clear');
+  assert.equal(sys.seagullInst.visible, false);
+  assert.equal(sys.capeFireflyPoints.visible, false);
+  assert.equal(sys.capeStarPoints.visible, false);
+
+  // Pool cap check: 3 harbor_market instances in daytime clamp seagulls to max 12
+  const multiHarborMap = new Map([
+    ['harbor_market', [
+      { waterCells: [{ x: 4, z: 7, level: 0 }] },
+      { waterCells: [{ x: 8, z: 7, level: 0 }] },
+      { waterCells: [{ x: 12, z: 7, level: 0 }] },
+    ]],
+  ]);
+  sys.update(0.05, 'day', multiHarborMap, st, mockAudio, 'clear');
+  assert.equal(sys.seagullInst.count, 12, 'multiple harbor instances must clamp gull count to pool max 12');
+
+  // Dispose cleans up new InstancedMeshes as well
+  let gullDisposed = 0;
+  let steamDisposed = 0;
+  const origGullDisp = sys.seagullInst.dispose.bind(sys.seagullInst);
+  const origSteamDisp = sys.onsenSteamInst.dispose.bind(sys.onsenSteamInst);
+  sys.seagullInst.dispose = () => { gullDisposed++; origGullDisp(); };
+  sys.onsenSteamInst.dispose = () => { steamDisposed++; origSteamDisp(); };
+  sys.dispose();
+  assert.equal(gullDisposed, 1);
+  assert.equal(steamDisposed, 1);
 });

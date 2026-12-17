@@ -5,6 +5,9 @@
 
 const PENTA_FREQS = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33, 659.25, 783.99];
 const MUSIC_NOTES = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
+const _AE_SEAGULL_COOLDOWN_SEC = 1.2;
+const _AE_FIREFLY_COOLDOWN_SEC = 0.8;
+const _AE_FIREFLY_NOTES = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
 
 export class AudioEngine {
   constructor() {
@@ -43,6 +46,8 @@ export class AudioEngine {
     this.buildStep = 0;
     this.lastBuildTime = 0;
     this.lastBellAt = 0;
+    this._lastSeagullAt = -Infinity;
+    this._lastFireflyAt = -Infinity;
     this.musicTimer = null;
     this.weatherMode = 'sakura';
   }
@@ -601,23 +606,99 @@ export class AudioEngine {
     }
   }
 
+  /**
+   * 日系小站温柔两音到站钟声（E5 -> C5，柔和三角/正弦低音量）
+   */
   playStationChime() {
-    if (!this.ctx || !this.settings.sfxEnabled || this.ctx.state !== 'running') return;
+    if (this._disposed || !this.ctx || !this.settings.sfxEnabled) return;
+    if (this.ctx.state && this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
-    [523.25, 659.25, 783.99].forEach((freq, i) => {
+    const notes = [
+      { freq: 659.25, offset: 0, type: 'triangle', gain: 0.095, dur: 0.42 },
+      { freq: 523.25, offset: 0.16, type: 'sine', gain: 0.09, dur: 0.50 },
+    ];
+    for (const n of notes) {
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      osc.type = 'sine';
-      const t = now + i * 0.11;
-      osc.frequency.setValueAtTime(freq, t);
+      const t = now + n.offset;
+      osc.type = n.type;
+      osc.frequency.setValueAtTime(n.freq, t);
       g.gain.setValueAtTime(0.001, t);
-      g.gain.linearRampToValueAtTime(0.11, t + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+      g.gain.linearRampToValueAtTime(n.gain, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + n.dur);
       osc.connect(g);
       g.connect(this.sfxGain);
       osc.start(t);
-      osc.stop(t + 0.4);
-    });
+      osc.stop(t + n.dur + 0.02);
+    }
+  }
+
+  /**
+   * 远海轻柔海鸥鸣叫（约 1.2s 冷却防刷屏）
+   */
+  playSeagull() {
+    if (this._disposed || !this.ctx || !this.settings.sfxEnabled) return;
+    if (this.ctx.state && this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (now - this._lastSeagullAt < _AE_SEAGULL_COOLDOWN_SEC) return;
+    this._lastSeagullAt = now;
+
+    const calls = [
+      { offset: 0, f0: 1260, fPeak: 1580, fEnd: 920, dur: 0.28, gain: 0.075 },
+      { offset: 0.25, f0: 1160, fPeak: 1360, fEnd: 850, dur: 0.24, gain: 0.055 },
+    ];
+    for (const c of calls) {
+      const t = now + c.offset;
+      const osc = this.ctx.createOscillator();
+      const filter = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(c.f0, t);
+      osc.frequency.linearRampToValueAtTime(c.fPeak, t + c.dur * 0.35);
+      osc.frequency.exponentialRampToValueAtTime(c.fEnd, t + c.dur);
+
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1850, t);
+
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(c.gain, t + 0.035);
+      g.gain.exponentialRampToValueAtTime(0.001, t + c.dur);
+
+      osc.connect(filter);
+      filter.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + c.dur + 0.02);
+    }
+  }
+
+  /**
+   * 轻盈五声萤火微光风铃音（约 0.8s 冷却防刷屏）
+   */
+  playFireflyChime() {
+    if (this._disposed || !this.ctx || !this.settings.sfxEnabled) return;
+    if (this.ctx.state && this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    if (now - this._lastFireflyAt < _AE_FIREFLY_COOLDOWN_SEC) return;
+    this._lastFireflyAt = now;
+
+    const baseIdx = Math.floor(Math.random() * 3);
+    for (let i = 0; i < 3; i++) {
+      const freq = _AE_FIREFLY_NOTES[(baseIdx + i) % _AE_FIREFLY_NOTES.length];
+      const t = now + i * 0.075;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.055 - i * 0.008, t + 0.014);
+      g.gain.exponentialRampToValueAtTime(0.0008, t + 0.42);
+      osc.connect(g);
+      g.connect(this.sfxGain);
+      osc.start(t);
+      osc.stop(t + 0.45);
+    }
   }
 
   playSwitchClick() {
