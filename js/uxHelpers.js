@@ -866,6 +866,7 @@ export function resolveVillagerCollisions(villagers, dt = 0.016) {
 }
 
 export const POSSESSION_PHASES = Object.freeze(['walk', 'waitStation', 'ride', 'alight']);
+export const STATION_WAIT_TIMEOUT_SEC = 18;
 
 const _LANDMARK_POI_KINDS = new Set(['shrine', 'onsen', 'lighthouse', 'station']);
 const _EXTENDED_POI_KINDS = new Set(['lighthouse', 'onsen']);
@@ -875,7 +876,7 @@ function _uxExtractCellXY(cell) {
 }
 
 /**
- * 创建游客第一人称附身状态（预留二期候车/乘车/下车阶段字段）
+ * 创建游客第一人称附身状态（含二期候车/乘车/下车阶段字段）
  */
 export function createPossessionState(villagerId) {
   return {
@@ -887,6 +888,19 @@ export function createPossessionState(villagerId) {
     segFrac: 0,
     waitTimer: 0,
     yieldAtCrossing: false,
+    stationCell: null,
+    stationRoadCell: null,
+    stationWaitElapsed: 0,
+    rideTrainId: null,
+    rideCarIdx: 0,
+    rideViewMode: 'cabin',
+    alightIntent: 'auto',
+    stopsRemaining: 0,
+    boardedStopSeq: -1,
+    lastStopSeqSeen: -1,
+    alightElapsed: 0,
+    alightFrom: null,
+    alightTo: null,
   };
 }
 
@@ -1130,7 +1144,14 @@ export function buildWanderRoute(state, startX, startZ, opts = {}) {
       const poolAll = nonStartPois.length > 0 ? nonStartPois : reachablePois;
       const recentSet = new Set(Array.isArray(opts?.recentPois) ? opts.recentPois : []);
       const freshPois = poolAll.filter(p => !recentSet.has(p.key));
-      const candidates = freshPois.length > 0 ? freshPois : poolAll;
+      const baseCandidates = freshPois.length > 0 ? freshPois : poolAll;
+      let candidates = baseCandidates;
+      if (opts?.preferStations === true && freshPois.length > 0) {
+        candidates = baseCandidates.slice();
+        for (const p of baseCandidates) {
+          if (p.kind === 'station') candidates.push(p);
+        }
+      }
       const rngFn = typeof opts?.rng === 'function' ? opts.rng : Math.random;
       const roll = Math.max(0, Math.min(0.999999, Number(rngFn()) || 0));
       chosenPoi = candidates[Math.floor(roll * candidates.length)];
@@ -1293,4 +1314,125 @@ export function pickNextPossessionVillager(villagers, current) {
     return valid[(curIdx + 1) % valid.length];
   }
   return others[0];
+}
+
+/**
+ * 选择附身乘车所在车厢索引：蒸汽双节车固定坐客厢(1)，其余电车按当前首车 leadIdx 限幅选取
+ */
+export function pickRideCarIndex(train) {
+  if (train?.skin?.isSteam && Array.isArray(train.cars) && train.cars.length > 1) {
+    return 1;
+  }
+  const maxIdx = Math.max(0, (train?.cars?.length || 1) - 1);
+  const rawIdx = Number.isFinite(train?.leadIdx) ? Math.trunc(train.leadIdx) : 0;
+  return Math.max(0, Math.min(maxIdx, rawIdx));
+}
+
+/**
+ * 计算随机乘车站数（全图仅 <=1 座站时乘 1 站，>=2 座站时等概率乘 1 或 2 站）
+ */
+export function computeStopsToRide(railStationCount, rng = Math.random) {
+  if (!(railStationCount > 1)) return 1;
+  const rngFn = typeof rng === 'function' ? rng : Math.random;
+  return (Number(rngFn()) || 0) < 0.5 ? 1 : 2;
+}
+
+/**
+ * 扫描车站四邻格，挑选高差 <=1 的可步行道路下车格（优先非道口普通道路）
+ */
+export function findStationAlightRoadCell(state, stationCell) {
+  if (!state || !stationCell || typeof state.inBounds !== 'function' || typeof state.getTile !== 'function') {
+    return null;
+  }
+  const sx = Array.isArray(stationCell) ? stationCell[0] : (stationCell.x ?? stationCell.gx);
+  const sz = Array.isArray(stationCell) ? stationCell[1] : (stationCell.z ?? stationCell.gz);
+  if (!Number.isInteger(sx) || !Number.isInteger(sz) || !state.inBounds(sx, sz)) {
+    return null;
+  }
+  const stationTile = state.getTile(sx, sz);
+  if (!stationTile) return null;
+
+  let bestCrossing = null;
+  for (const [dx, dz] of _UX_DIRS) {
+    const nx = sx + dx;
+    const nz = sz + dz;
+    if (!state.inBounds(nx, nz)) continue;
+    const nb = state.getTile(nx, nz);
+    if (!isWalkableRoadTile(nb)) continue;
+    if (Math.abs(getRoadWalkLevel(nb) - stationTile.level) > 1) continue;
+    const { wx, wz } = gridToWorld(nx, nz);
+    const cell = { x: nx, z: nz, wx, wz, y: sampleRoadSurfaceY(nb, 0.5) };
+    if (!nb.trackMask) {
+      return cell;
+    }
+    if (!bestCrossing) {
+      bestCrossing = cell;
+    }
+  }
+  return bestCrossing;
+}
+
+/**
+ * 列车停站时评估附身乘客的下车决策（免疫上车当次停站与重复 stopSeq 触发）
+ */
+export function evaluateStationStopAction(ps, stopSeq, hasRoad) {
+  const curRemaining = ps?.stopsRemaining ?? 0;
+  const curLastSeen = ps?.lastStopSeqSeen ?? -1;
+  if (
+    !ps ||
+    !Number.isFinite(stopSeq) ||
+    stopSeq < 0 ||
+    stopSeq === ps.boardedStopSeq ||
+    stopSeq === ps.lastStopSeqSeen
+  ) {
+    return {
+      shouldAlight: false,
+      nextStopsRemaining: curRemaining,
+      nextLastStopSeqSeen: curLastSeen,
+    };
+  }
+
+  const nextLastStopSeqSeen = stopSeq;
+  const nextStopsRemaining = ps.alightIntent === 'auto'
+    ? Math.max(0, curRemaining - 1)
+    : curRemaining;
+  const wantsAlight =
+    ps.alightIntent === 'next' ||
+    (ps.alightIntent === 'auto' && nextStopsRemaining <= 0);
+  const shouldAlight = Boolean(wantsAlight && hasRoad);
+
+  return {
+    shouldAlight,
+    nextStopsRemaining,
+    nextLastStopSeqSeen,
+  };
+}
+
+/**
+ * 循环切换乘车下车意图：auto -> next -> stay -> auto
+ */
+export function cycleRideAlightIntent(intent) {
+  if (intent === 'auto') return 'next';
+  if (intent === 'next') return 'stay';
+  if (intent === 'stay') return 'auto';
+  return 'next';
+}
+
+/**
+ * 切换乘车视角模式：cabin <-> exterior
+ */
+export function toggleRideViewMode(mode) {
+  return mode === 'cabin' ? 'exterior' : 'cabin';
+}
+
+/**
+ * 限幅车厢内第一人称环顾偏航角（±2.6 rad）与俯仰角（-0.38..+0.60 rad）
+ */
+export function clampCabinLookOffsets(yaw, pitch) {
+  const rawYaw = Number.isFinite(yaw) ? yaw : 0;
+  const rawPitch = Number.isFinite(pitch) ? pitch : 0;
+  return {
+    yaw: Math.max(-2.6, Math.min(2.6, rawYaw)),
+    pitch: Math.max(-0.38, Math.min(0.60, rawPitch)),
+  };
 }

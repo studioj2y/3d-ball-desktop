@@ -31,6 +31,19 @@ test('POSSESSION_PHASES and createPossessionState expose frozen phase enum and c
     segFrac: 0,
     waitTimer: 0,
     yieldAtCrossing: false,
+    stationCell: null,
+    stationRoadCell: null,
+    stationWaitElapsed: 0,
+    rideTrainId: null,
+    rideCarIdx: 0,
+    rideViewMode: 'cabin',
+    alightIntent: 'auto',
+    stopsRemaining: 0,
+    boardedStopSeq: -1,
+    lastStopSeqSeen: -1,
+    alightElapsed: 0,
+    alightFrom: null,
+    alightTo: null,
   });
 });
 

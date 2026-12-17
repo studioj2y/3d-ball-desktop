@@ -521,17 +521,31 @@ export class InkPostPipeline {
     this.quadMat.uniforms.uAspect.value = nextW / nextH;
   }
 
+  _renderForeground(foregroundScene, camera) {
+    if (!foregroundScene) return;
+    const prevAutoClear = this.renderer.autoClear;
+    try {
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(foregroundScene, camera);
+    } finally {
+      this.renderer.autoClear = prevAutoClear;
+    }
+  }
+
   render(scene, camera, opts = {}) {
+    const safeOpts = opts || {};
     if (!this.supported || !this.rt) {
       this.renderer.setRenderTarget(null);
       this.renderer.render(scene, camera);
+      this._renderForeground(safeOpts.foregroundScene, camera);
       return;
     }
 
-    const nightAmt = Number(opts.nightAmt) || 0;
-    const sunsetAmt = Number(opts.sunsetAmt) || 0;
-    const camDist = Number(opts.cameraDist) || 34;
-    const spread = Number.isFinite(opts.blurSpread) ? opts.blurSpread : 2.45;
+    const nightAmt = Number(safeOpts.nightAmt) || 0;
+    const sunsetAmt = Number(safeOpts.sunsetAmt) || 0;
+    const camDist = Number(safeOpts.cameraDist) || 34;
+    const spread = Number.isFinite(safeOpts.blurSpread) ? safeOpts.blurSpread : 2.45;
 
     const u = this.quadMat.uniforms;
     u.uNear.value = camera.near || 0.1;
@@ -545,15 +559,15 @@ export class InkPostPipeline {
     u.uUseFxaa.value = this.samples > 0 ? 0.0 : 1.0;
     u.uInkStrength.value = this.inkEnabled ? 0.62 : 0.0;
     u.uDofEnabled.value = this.dofEnabled ? 1.0 : 0.0;
-    if (Number.isFinite(opts.focalDist)) u.uFocalDist.value = opts.focalDist;
-    if (Number.isFinite(opts.radialInner)) u.uRadialInner.value = opts.radialInner;
-    if (Number.isFinite(opts.radialOuter)) u.uRadialOuter.value = opts.radialOuter;
-    if (Number.isFinite(opts.ellipseAspect)) u.uEllipseAspect.value = opts.ellipseAspect;
-    if (Number.isFinite(opts.bandInnerY)) u.uBandInnerY.value = opts.bandInnerY;
-    if (Number.isFinite(opts.bandOuterY)) u.uBandOuterY.value = opts.bandOuterY;
-    if (Number.isFinite(opts.bandInnerX)) u.uBandInnerX.value = opts.bandInnerX;
-    if (Number.isFinite(opts.bandOuterX)) u.uBandOuterX.value = opts.bandOuterX;
-    if (Number.isFinite(opts.edgeBlurX)) u.uEdgeBlurX.value = opts.edgeBlurX;
+    if (Number.isFinite(safeOpts.focalDist)) u.uFocalDist.value = safeOpts.focalDist;
+    if (Number.isFinite(safeOpts.radialInner)) u.uRadialInner.value = safeOpts.radialInner;
+    if (Number.isFinite(safeOpts.radialOuter)) u.uRadialOuter.value = safeOpts.radialOuter;
+    if (Number.isFinite(safeOpts.ellipseAspect)) u.uEllipseAspect.value = safeOpts.ellipseAspect;
+    if (Number.isFinite(safeOpts.bandInnerY)) u.uBandInnerY.value = safeOpts.bandInnerY;
+    if (Number.isFinite(safeOpts.bandOuterY)) u.uBandOuterY.value = safeOpts.bandOuterY;
+    if (Number.isFinite(safeOpts.bandInnerX)) u.uBandInnerX.value = safeOpts.bandInnerX;
+    if (Number.isFinite(safeOpts.bandOuterX)) u.uBandOuterX.value = safeOpts.bandOuterX;
+    if (Number.isFinite(safeOpts.edgeBlurX)) u.uEdgeBlurX.value = safeOpts.edgeBlurX;
 
     this.renderer.setRenderTarget(this.rt);
     this.renderer.clear();
@@ -588,6 +602,7 @@ export class InkPostPipeline {
       this.quadMesh.material = this.quadMat;
       this.renderer.setRenderTarget(null);
       this.renderer.render(this.quadScene, this.quadCam);
+      this._renderForeground(safeOpts.foregroundScene, camera);
     } finally {
       this.quadMesh.material = this.quadMat;
       this.renderer.shadowMap.enabled = prevShadowEnabled;

@@ -28,6 +28,7 @@ JS_ORDER_SS = [
     "js/waterSystem.js",
     "js/meshBuilder.js",
     "js/atmosphere.js",
+    "js/trainCabinRig.js",
     "js/trainSystem.js",
     "js/spriteStack/sliceAtlas.js",
     "js/spriteStack/renderer.js",
@@ -63,6 +64,7 @@ JS_ORDER_3D = [
     "js/atmosphere.js",
     "js/sceneEffects.js",
     "js/inkRenderer.js",
+    "js/trainCabinRig.js",
     "js/trainSystem.js",
     "js/main.js",
 ]
