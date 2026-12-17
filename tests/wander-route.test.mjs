@@ -237,3 +237,54 @@ test('collectWanderPois detects coast and sakura_approach POIs with valid look t
   assert.ok(kinds.has('sakura_approach'), 'expected sakura_approach POI');
   assert.ok(kinds.has('coast'), 'expected coast POI');
 });
+
+test('collectWanderPois emits harbor_market, snow_onsen, and starlight_cape POIs when active', () => {
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+
+  // 1) harbor_market around (3..5, 4) road with sea at z=5 and 3 houses at z=3
+  for (const x of [3, 4, 5]) {
+    st.getTile(x, 4).level = 1;
+    st.getTile(x, 4).road = true;
+    st.getTile(x, 3).level = 1;
+    st.getTile(x, 3).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  }
+
+  // 2) snow_onsen at (12, 4) with adjacent road (12, 5) and 3 pines within Chebyshev <= 2
+  st.getTile(12, 4).level = 2;
+  st.getTile(12, 4).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+  st.getTile(12, 5).level = 1;
+  st.getTile(12, 5).road = true;
+  for (const [x, z] of [[11, 3], [13, 3], [11, 5]]) {
+    st.getTile(x, z).level = 1;
+    st.getTile(x, z).nature = { type: 'pine', seed: x + z };
+  }
+
+  // 3) starlight_cape at (10, 12) with road (10, 11), flowers + pine, and open sea around z=13..14
+  st.getTile(10, 12).level = 1;
+  st.getTile(10, 12).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+  st.getTile(10, 11).level = 1;
+  st.getTile(10, 11).road = true;
+  st.getTile(9, 12).level = 1;
+  st.getTile(9, 12).nature = { type: 'flowers', seed: 11 };
+  st.getTile(11, 12).level = 1;
+  st.getTile(11, 12).nature = { type: 'pine', seed: 12 };
+
+  const activeScenes = evaluateScenes(st);
+  assert.equal((activeScenes.get('harbor_market') || []).length, 1);
+  assert.equal((activeScenes.get('snow_onsen') || []).length, 1);
+  assert.equal((activeScenes.get('starlight_cape') || []).length, 1);
+
+  const pois = collectWanderPois(st, activeScenes);
+  const harborPois = pois.filter(p => p.kind === 'harbor_market');
+  const onsenPois = pois.filter(p => p.kind === 'snow_onsen');
+  const capePois = pois.filter(p => p.kind === 'starlight_cape');
+
+  assert.ok(harborPois.length >= 1, 'expected harbor_market POI');
+  assert.ok(onsenPois.length >= 1, 'expected snow_onsen POI');
+  assert.equal(onsenPois[0].lookX, 12);
+  assert.equal(onsenPois[0].lookZ, 4);
+  assert.ok(capePois.length >= 1, 'expected starlight_cape POI');
+  assert.equal(capePois[0].lookX, 10);
+  assert.equal(capePois[0].lookZ, 12);
+});

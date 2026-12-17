@@ -954,6 +954,74 @@ export function collectWanderPois(state, activeScenes = null) {
     }
   }
 
+  for (const inst of activeScenes?.get?.('harbor_market') || []) {
+    for (const c of inst.marketHouseCells || []) {
+      if (!c) continue;
+      const [hx, hz] = _uxExtractCellXY(c);
+      const houseTile = state.getTile(hx, hz);
+      if (!houseTile) continue;
+      for (const [dx, dz] of _UX_DIRS) {
+        const nx = hx + dx;
+        const nz = hz + dz;
+        if (!state.inBounds(nx, nz)) continue;
+        const nb = state.getTile(nx, nz);
+        if (isWalkableRoadTile(nb) && getRoadWalkLevel(nb) === houseTile.level) {
+          addPoi('harbor_market', nx, nz, hx, hz);
+        }
+      }
+    }
+    for (const c of inst.coastRoadCells || []) {
+      if (!c) continue;
+      const [rx, rz] = _uxExtractCellXY(c);
+      if (!state.inBounds(rx, rz)) continue;
+      const rt = state.getTile(rx, rz);
+      if (!isWalkableRoadTile(rt)) continue;
+
+      let lookX = rx;
+      let lookZ = rz;
+      for (const [dx, dz] of _UX_DIRS) {
+        const nx = rx + dx;
+        const nz = rz + dz;
+        if (!state.inBounds(nx, nz)) continue;
+        const nb = state.getTile(nx, nz);
+        if (nb && nb.level === 0 && !nb.road && !nb.building) {
+          lookX = nx;
+          lookZ = nz;
+          break;
+        }
+      }
+      addPoi('harbor_market', rx, rz, lookX, lookZ);
+    }
+  }
+
+  for (const inst of activeScenes?.get?.('snow_onsen') || []) {
+    const onsenXY = inst.onsenCell ? _uxExtractCellXY(inst.onsenCell) : null;
+    for (const c of inst.roadCells || []) {
+      if (!c) continue;
+      const [rx, rz] = _uxExtractCellXY(c);
+      if (!state.inBounds(rx, rz)) continue;
+      const rt = state.getTile(rx, rz);
+      if (!isWalkableRoadTile(rt)) continue;
+      const lookX = onsenXY ? onsenXY[0] : rx;
+      const lookZ = onsenXY ? onsenXY[1] : rz;
+      addPoi('snow_onsen', rx, rz, lookX, lookZ);
+    }
+  }
+
+  for (const inst of activeScenes?.get?.('starlight_cape') || []) {
+    const lhXY = inst.lighthouseCell ? _uxExtractCellXY(inst.lighthouseCell) : null;
+    for (const c of inst.roadCells || []) {
+      if (!c) continue;
+      const [rx, rz] = _uxExtractCellXY(c);
+      if (!state.inBounds(rx, rz)) continue;
+      const rt = state.getTile(rx, rz);
+      if (!isWalkableRoadTile(rt)) continue;
+      const lookX = lhXY ? lhXY[0] : rx;
+      const lookZ = lhXY ? lhXY[1] : rz;
+      addPoi('starlight_cape', rx, rz, lookX, lookZ);
+    }
+  }
+
   for (let z = 0; z < state.size; z++) {
     for (let x = 0; x < state.size; x++) {
       const tile = state.getTile(x, z);

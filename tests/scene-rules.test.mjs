@@ -6,6 +6,11 @@ import {
   FESTIVAL_MIN_SHOPS,
   SAKURA_APPROACH_MIN_TREES,
   SAKURA_APPROACH_MAX_DEPTH,
+  HARBOR_MIN_HOUSES,
+  HARBOR_MIN_COAST_ROADS,
+  SNOW_ONSEN_MIN_TREES,
+  CAPE_MIN_FLORA,
+  CAPE_MIN_WATER,
   SCENE_RULES,
   isWalkableRoadTile,
   getRoadWalkLevel,
@@ -40,7 +45,12 @@ test('evaluateScenes locks all scenes before unlock and unlocks summer_festival 
   assert.equal(FESTIVAL_MIN_SHOPS, 4);
   assert.equal(SAKURA_APPROACH_MIN_TREES, 4);
   assert.equal(SAKURA_APPROACH_MAX_DEPTH, 4);
-  assert.equal(SCENE_RULES.length, 2);
+  assert.equal(HARBOR_MIN_HOUSES, 3);
+  assert.equal(HARBOR_MIN_COAST_ROADS, 2);
+  assert.equal(SNOW_ONSEN_MIN_TREES, 3);
+  assert.equal(CAPE_MIN_FLORA, 2);
+  assert.equal(CAPE_MIN_WATER, 2);
+  assert.equal(SCENE_RULES.length, 5);
 
   const st = makeBlankWorld();
   buildFestivalStreet(st, 4, 8, 7, 1, 4);
@@ -260,4 +270,227 @@ test('sampleRoadSurfaceY returns arched deck height > LEVEL_H for Taiko bridges'
   assert.ok(Math.abs(sampleRoadSurfaceY(taiko, 0) - (LEVEL_H + 0.02)) < 1e-6);
   assert.ok(Math.abs(sampleRoadSurfaceY(landRoad) - (LEVEL_H + 0.015)) < 1e-6);
   assert.ok(Math.abs(sampleRoadSurfaceY(hillRoad) - (2 * LEVEL_H + 0.015)) < 1e-6);
+});
+
+test('SCENE_RULES exposes 5 data-driven rules with complete toast and clue metadata', () => {
+  assert.equal(SCENE_RULES.length, 5);
+  assert.deepEqual(
+    SCENE_RULES.map(r => r.id),
+    ['summer_festival', 'sakura_approach', 'harbor_market', 'snow_onsen', 'starlight_cape']
+  );
+
+  for (const rule of SCENE_RULES) {
+    assert.ok(typeof rule.title === 'string' && rule.title.length > 0, `${rule.id} missing title`);
+    assert.ok(typeof rule.icon === 'string' && rule.icon.length > 0, `${rule.id} missing icon`);
+    assert.ok(typeof rule.vagueHint === 'string' && rule.vagueHint.length > 0, `${rule.id} missing vagueHint`);
+    assert.ok(typeof rule.clearHint === 'string' && rule.clearHint.length > 0, `${rule.id} missing clearHint`);
+    assert.ok(typeof rule.desc === 'string' && rule.desc.length > 0, `${rule.id} missing desc`);
+    assert.ok(typeof rule.postcardId === 'string' && rule.postcardId.length > 0, `${rule.id} missing postcardId`);
+    assert.ok(typeof rule.startToast === 'string' && rule.startToast.length > 0, `${rule.id} missing startToast`);
+    assert.ok(typeof rule.endToast === 'string' && rule.endToast.length > 0, `${rule.id} missing endToast`);
+    assert.ok(typeof rule.clueSpeaker === 'string' && rule.clueSpeaker.length > 0, `${rule.id} missing clueSpeaker`);
+    assert.ok(typeof rule.clueDialog === 'string' && rule.clueDialog.length > 0, `${rule.id} missing clueDialog`);
+    assert.equal(typeof rule.detect, 'function', `${rule.id} missing detect`);
+  }
+});
+
+test('harbor_market activates with 2+ coastal roads/Taiko bridges + 3 same-level houses (1+ coastal-adjacent), rejects inland stems, overlaps summer_festival, and clears on demolish', () => {
+  // 1) 2 coastal roads + 3 same-level houses (at least 1 adjacent to coastal road) -> activates
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+  // Road along z=8: (5,8), (6,8), (7,8) with open sea at z=9 (so all 3 are coastal roads)
+  for (const x of [5, 6, 7]) {
+    st.getTile(x, 8).level = 1;
+    st.getTile(x, 8).road = true;
+    st.getTile(x, 7).level = 1;
+    st.getTile(x, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  }
+  const active = evaluateScenes(st);
+  const harbors = active.get('harbor_market') || [];
+  assert.equal(harbors.length, 1);
+  assert.equal(harbors[0].marketHouseCells.length, 3);
+  assert.ok(harbors[0].coastRoadCells.length >= 2);
+  assert.ok(harbors[0].waterCells.length >= 2);
+  assert.equal((active.get('summer_festival') || []).length, 0);
+
+  const ctx = buildSceneContext(active);
+  assert.equal(ctx.harborStalls.size, 3);
+  assert.equal(ctx.harborCoastRoads.size, 3);
+
+  // Removing 1 house -> deactivates harbor_market and populates diffActiveScenes().ended & dirtyCells
+  st.getTile(7, 7).building = null;
+  const afterRemove = evaluateScenes(st);
+  assert.equal((afterRemove.get('harbor_market') || []).length, 0);
+  const diff = diffActiveScenes(active, afterRemove);
+  assert.deepEqual(diff.started, []);
+  assert.ok(diff.ended.includes('harbor_market'));
+  assert.ok(diff.dirtyCells.some(([x, z]) => x === 7 && z === 7));
+
+  // 2) Only 1 coastal road with 3 houses -> does NOT activate
+  const stOneCoast = makeBlankWorld();
+  stOneCoast.scenesUnlocked = true;
+  // Fill surrounding land so only (5,8) touches sea at (4,8)
+  for (let z = 6; z <= 10; z++) {
+    for (let x = 5; x <= 9; x++) {
+      stOneCoast.getTile(x, z).level = 1;
+    }
+  }
+  for (const x of [5, 6, 7]) {
+    stOneCoast.getTile(x, 8).road = true;
+    stOneCoast.getTile(x, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  }
+  assert.equal((evaluateScenes(stOneCoast).get('harbor_market') || []).length, 0);
+
+  // 3) Pure inland 3 houses connected via a long non-coastal stem with NO house adjacent to coastal road -> does NOT activate
+  const stInland = makeBlankWorld();
+  stInland.scenesUnlocked = true;
+  for (let z = 4; z <= 10; z++) {
+    for (let x = 4; x <= 12; x++) {
+      stInland.getTile(x, z).level = 1;
+    }
+  }
+  // Coastal roads at z=10: (6,10) and (7,10) touch sea at z=11
+  stInland.getTile(6, 10).road = true;
+  stInland.getTile(7, 10).road = true;
+  // Non-coastal stem north: (6,9) -> (6,8) -> (6,7) -> (6,6) -> (7,6) -> (8,6)
+  for (const [x, z] of [[6, 9], [6, 8], [6, 7], [6, 6], [7, 6], [8, 6]]) {
+    stInland.getTile(x, z).road = true;
+  }
+  // 3 inland houses along z=5, far from coastal roads (6,10)/(7,10)
+  for (const x of [6, 7, 8]) {
+    stInland.getTile(x, 5).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  }
+  assert.equal((evaluateScenes(stInland).get('harbor_market') || []).length, 0);
+
+  // 4) Taiko bridges count as coastal roads: 2 Taiko bridges + land road + 3 houses (1 adjacent to bridge/coastal road) -> activates
+  const stTaiko = makeBlankWorld();
+  stTaiko.scenesUnlocked = true;
+  for (let z = 5; z <= 10; z++) {
+    for (let x = 6; x <= 10; x++) {
+      stTaiko.getTile(x, z).level = 1;
+    }
+  }
+  // Two Taiko bridges on sea at (4,8), (5,8), connecting to inland land roads (6,8)-(8,8) & (6,7)
+  // House at (5,7) is adjacent to land road (6,7) and Taiko bridge (5,8), with houses at (7,7) and (8,7)
+  stTaiko.getTile(4, 8).road = true;
+  stTaiko.getTile(5, 8).road = true;
+  for (const x of [6, 7, 8]) {
+    stTaiko.getTile(x, 8).road = true;
+  }
+  stTaiko.getTile(6, 7).road = true;
+  stTaiko.getTile(5, 7).level = 1;
+  stTaiko.getTile(5, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  stTaiko.getTile(7, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  stTaiko.getTile(8, 7).building = { type: 'house', color: 'wood', floors: 1, variant: 0 };
+  assert.equal((evaluateScenes(stTaiko).get('harbor_market') || []).length, 1);
+
+  // 5) 4 coastal houses activates BOTH summer_festival and harbor_market
+  const stBoth = makeBlankWorld();
+  stBoth.scenesUnlocked = true;
+  buildFestivalStreet(stBoth, 4, 8, 7, 1, 4);
+  const bothActive = evaluateScenes(stBoth);
+  assert.equal((bothActive.get('summer_festival') || []).length, 1);
+  assert.equal((bothActive.get('harbor_market') || []).length, 1);
+});
+
+test('snow_onsen activates with onsen + adjacent walkable road (|Δlevel| <= 1) + >=3 pine/maple within Chebyshev <= 2', () => {
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+
+  // Onsen at (8,8) lv2
+  st.getTile(8, 8).level = 2;
+  st.getTile(8, 8).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+
+  // 3 pine/maple within Chebyshev distance <= 2 (no road yet -> 0)
+  st.getTile(6, 6).level = 1;
+  st.getTile(6, 6).nature = { type: 'pine', seed: 1 };
+  st.getTile(10, 7).level = 2;
+  st.getTile(10, 7).nature = { type: 'maple', seed: 2 };
+  st.getTile(8, 10).level = 3;
+  st.getTile(8, 10).nature = { type: 'pine', seed: 3 };
+  assert.equal((evaluateScenes(st).get('snow_onsen') || []).length, 0);
+
+  // Add adjacent walkable road at (8,7) lv1 (|Δlevel| = 1 <= 1) -> activates!
+  st.getTile(8, 7).level = 1;
+  st.getTile(8, 7).road = true;
+  const active = evaluateScenes(st);
+  const onsens = active.get('snow_onsen') || [];
+  assert.equal(onsens.length, 1);
+  assert.deepEqual(onsens[0].onsenCell, { x: 8, z: 8, level: 2 });
+  assert.equal(onsens[0].roadCells.length, 1);
+  assert.equal(onsens[0].treeCells.length, 3);
+
+  const ctx = buildSceneContext(active);
+  assert.equal(ctx.snowOnsenCells.has('8,8'), true);
+  assert.equal(ctx.snowOnsenRoads.has('8,7'), true);
+
+  // Replace 1 pine with sakura -> only 2 pine/maple -> does NOT activate
+  st.getTile(8, 10).nature = { type: 'sakura', seed: 4 };
+  assert.equal((evaluateScenes(st).get('snow_onsen') || []).length, 0);
+
+  // Pine at Chebyshev distance 3 does NOT count
+  st.getTile(8, 11).level = 1;
+  st.getTile(8, 11).nature = { type: 'pine', seed: 5 };
+  assert.equal((evaluateScenes(st).get('snow_onsen') || []).length, 0);
+
+  // Restore 3rd pine, test locked state -> 0
+  st.getTile(8, 10).nature = { type: 'pine', seed: 6 };
+  st.scenesUnlocked = false;
+  st.heardWishes.add('wish_summer_festival');
+  assert.equal((evaluateScenes(st).get('snow_onsen') || []).length, 0);
+});
+
+test('starlight_cape activates with lighthouse + within Chebyshev <= 2: walkable road, >=2 flowers/pine, >=2 open water', () => {
+  const st = makeBlankWorld();
+  st.scenesUnlocked = true;
+
+  // Fill 5x5 around (8,8) with land first so we control open water precisely
+  for (let z = 6; z <= 10; z++) {
+    for (let x = 6; x <= 10; x++) {
+      st.getTile(x, z).level = 1;
+    }
+  }
+  st.getTile(8, 8).level = 2;
+  st.getTile(8, 8).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+
+  // Add walkable road (10,8), 2 flora: flowers at (7,7) and pine at (9,7)
+  st.getTile(10, 8).road = true;
+  st.getTile(7, 7).nature = { type: 'flowers', seed: 1 };
+  st.getTile(9, 7).nature = { type: 'pine', seed: 2 };
+
+  // 0 open water -> does NOT activate
+  assert.equal((evaluateScenes(st).get('starlight_cape') || []).length, 0);
+
+  // 1 open water -> does NOT activate
+  st.getTile(6, 10).level = 0;
+  assert.equal((evaluateScenes(st).get('starlight_cape') || []).length, 0);
+
+  // 2nd water cell has a Taiko road -> NOT open water -> still 0
+  st.getTile(7, 10).level = 0;
+  st.getTile(7, 10).road = true;
+  assert.equal((evaluateScenes(st).get('starlight_cape') || []).length, 0);
+
+  // Clear road on (7,10) so it's open water -> activates!
+  st.getTile(7, 10).road = false;
+  const active = evaluateScenes(st);
+  const capes = active.get('starlight_cape') || [];
+  assert.equal(capes.length, 1);
+  assert.deepEqual(capes[0].lighthouseCell, { x: 8, z: 8, level: 2 });
+  assert.equal(capes[0].roadCells.length, 1);
+  assert.equal(capes[0].floraCells.length, 2);
+  assert.equal(capes[0].waterCells.length, 2);
+
+  const ctx = buildSceneContext(active);
+  assert.equal(ctx.starlightCapeRoads.has('10,8'), true);
+  assert.equal(ctx.starlightCapeFlora.has('7,7'), true);
+  assert.equal(ctx.starlightCapeFlora.has('9,7'), true);
+
+  // Remove road -> 0
+  st.getTile(10, 8).road = false;
+  assert.equal((evaluateScenes(st).get('starlight_cape') || []).length, 0);
+
+  // Restore road, swap flowers to sakura -> only 1 valid flora -> 0
+  st.getTile(10, 8).road = true;
+  st.getTile(7, 7).nature = { type: 'sakura', seed: 3 };
+  assert.equal((evaluateScenes(st).get('starlight_cape') || []).length, 0);
 });

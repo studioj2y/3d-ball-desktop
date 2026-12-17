@@ -645,6 +645,8 @@ export class TravelerStateMachine {
       sceneId: rule.id,
       title: rule.title,
       hintLine: rule.clearHint,
+      clueSpeaker: rule.clueSpeaker || '过路旅人',
+      clueDialog: rule.clueDialog || rule.clearHint,
       visual: CLUE_TRAVELER_VISUAL,
       phase: instant ? 'waiting' : 'due',
       gx: waitCell.gx,
@@ -727,6 +729,10 @@ export class TravelerStateMachine {
 
     this._clueCooldownElapsed = 0;
     return this._spawnClueEntry(nextRule, state, opts);
+  }
+
+  maybeSpawnClueTraveler(state, dt = 0, opts = {}) {
+    return this.syncClueTravelers(state, dt, opts);
   }
 
   getActiveClueEntry() {

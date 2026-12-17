@@ -327,16 +327,21 @@ test('clue traveler spawns after finaleShown for unheard & unrealized scenes, su
   sm.step(3.1, st);
   assert.equal(sm.getEntry('clue_sakura_approach'), null);
 
-  // No more unheard/unrealized scenes -> stays null
+  // If all remaining clue scenes are already discovered, stays null
+  st.discoveredScenes.add('harbor_market');
+  st.discoveredScenes.add('snow_onsen');
+  st.discoveredScenes.add('starlight_cape');
   sm.syncClueTravelers(st, 200, { delaySec: 10 });
   assert.equal(sm.getActiveClueEntry(), null);
 
-  // If player already self-discovered sakura_approach without hearing hint, clue traveler must NOT spawn
+  // If player already self-discovered all post-finale scenes without hearing hints, clue traveler must NOT spawn
   const stRealized = new WorldState('test_clue_realized');
   stRealized.loadPreset('bottle');
   stRealized.completedWishes = WISHES.map(w => w.id);
   stRealized.finaleShown = true;
-  stRealized.discoveredScenes.add('sakura_approach');
+  for (const id of ['sakura_approach', 'harbor_market', 'snow_onsen', 'starlight_cape']) {
+    stRealized.discoveredScenes.add(id);
+  }
   const smRealized = new TravelerStateMachine();
   smRealized.syncClueTravelers(stRealized, 200, { delaySec: 10 });
   assert.equal(smRealized.getActiveClueEntry(), null);
@@ -352,4 +357,70 @@ test('clue traveler spawns after finaleShown for unheard & unrealized scenes, su
   smLeaving.startLeaving('wish_grand_town', stLeaving);
   smLeaving.syncClueTravelers(stLeaving, 200, { delaySec: 10 });
   assert.equal(smLeaving.getActiveClueEntry(), null);
+});
+
+test('TravelerStateMachine.maybeSpawnClueTraveler rotates through sakura_approach -> harbor_market -> snow_onsen -> starlight_cape, attaches clueSpeaker/clueDialog, and skips discoveredScenes', () => {
+  const st = new WorldState('test_clue_rotation');
+  st.loadPreset('bottle');
+  st.completedWishes = WISHES.map(w => w.id);
+  st.finaleShown = true;
+
+  const sm = new TravelerStateMachine();
+  const expectedSequence = [
+    {
+      sceneId: 'sakura_approach',
+      clueSpeaker: '赏樱旅人',
+      clueDialog: '听说高处的神社门前，只要沿着石阶小路种满樱花，起风时整条台阶都会淌起淡粉色的花河……',
+    },
+    {
+      sceneId: 'harbor_market',
+      clueSpeaker: '海港老渔夫',
+      clueDialog: '清晨路过海边时听见海鸥叫个不停——要是在临海的小路旁多聚起几间町屋，早市的蓝白布棚和鲜鱼摊准会热闹起来。',
+    },
+    {
+      sceneId: 'snow_onsen',
+      clueSpeaker: '踏雪旅人',
+      clueDialog: '这岛上的温泉若是被海松或红枫环抱、门前再通一条小路，围篱暖灯就会悄悄亮起——赶上下雪天，整座汤池都像画里一样。',
+    },
+    {
+      sceneId: 'starlight_cape',
+      clueSpeaker: '观星青年',
+      clueDialog: '听说只要海边灯塔旁有条能散步的小路，再添几丛野花或海松守着海岸，天黑后萤火就会绕着海角飞起来，连海面也会跟着闪星光呢。',
+    },
+  ];
+
+  for (const exp of expectedSequence) {
+    const spawned = sm.maybeSpawnClueTraveler(st, 200, { delaySec: 10 });
+    assert.ok(spawned, `expected clue traveler for ${exp.sceneId}`);
+    assert.equal(spawned.sceneId, exp.sceneId);
+    assert.equal(spawned.clueSpeaker, exp.clueSpeaker);
+    assert.equal(spawned.clueDialog, exp.clueDialog);
+    assert.equal(sm.dismissClueTraveler(exp.sceneId, st), true);
+    sm.step(3.1, st);
+  }
+
+  assert.equal(sm.maybeSpawnClueTraveler(st, 200, { delaySec: 10 }), null);
+
+  // Skipping scenes already in discoveredScenes
+  const stSkip = new WorldState('test_clue_skip_discovered');
+  stSkip.loadPreset('bottle');
+  stSkip.completedWishes = WISHES.map(w => w.id);
+  stSkip.finaleShown = true;
+  stSkip.discoveredScenes.add('sakura_approach');
+  stSkip.discoveredScenes.add('snow_onsen');
+
+  const smSkip = new TravelerStateMachine();
+  const first = smSkip.maybeSpawnClueTraveler(stSkip, 200, { delaySec: 10 });
+  assert.equal(first?.sceneId, 'harbor_market');
+  assert.equal(first?.clueSpeaker, '海港老渔夫');
+  smSkip.dismissClueTraveler('harbor_market', stSkip);
+  smSkip.step(3.1, stSkip);
+
+  const second = smSkip.maybeSpawnClueTraveler(stSkip, 200, { delaySec: 10 });
+  assert.equal(second?.sceneId, 'starlight_cape');
+  assert.equal(second?.clueSpeaker, '观星青年');
+  smSkip.dismissClueTraveler('starlight_cape', stSkip);
+  smSkip.step(3.1, stSkip);
+
+  assert.equal(smSkip.maybeSpawnClueTraveler(stSkip, 200, { delaySec: 10 }), null);
 });
