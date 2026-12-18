@@ -18,6 +18,7 @@ import {
   SAVE_SLOTS_INDEX_KEY,
   SAVE_SLOT_PREFIX,
 } from '../js/desktopBridge.js';
+import { installAppSaveSlotsMethods } from '../js/appSaveSlots.js';
 
 function createMockLocalStorage() {
   const store = new Map();
@@ -365,5 +366,112 @@ test('Invalid slot IDs are rejected with ok: false', async () => {
   } finally {
     if (prevStorage === undefined) delete globalThis.localStorage;
     else globalThis.localStorage = prevStorage;
+  }
+});
+
+test('loadWorldFromSlot cancels active growJob without flushing leftover grow patches onto loaded tiles', async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevDocument = globalThis.document;
+  globalThis.localStorage = createMockLocalStorage();
+
+  const hiddenById = new Map([
+    ['grow-banner', false],
+    ['modal-world', false],
+    ['follow-banner', true],
+    ['roam-banner', true],
+    ['possess-banner', true],
+  ]);
+  let hasTopBanner = true;
+  globalThis.document = {
+    getElementById(id) {
+      if (!hiddenById.has(id)) return null;
+      return {
+        classList: {
+          add(cls) {
+            if (cls === 'hidden') hiddenById.set(id, true);
+          },
+          contains(cls) {
+            return cls === 'hidden' ? Boolean(hiddenById.get(id)) : false;
+          },
+        },
+      };
+    },
+    body: {
+      classList: {
+        toggle(cls, flag) {
+          if (cls === 'has-top-banner') hasTopBanner = Boolean(flag);
+        },
+      },
+    },
+  };
+
+  try {
+    // Save a clean slot snapshot with a distinctive lighthouse at (5, 5)
+    const savedState = new WorldState('slot_grow_source');
+    savedState.loadPreset('blank');
+    savedState.getTile(5, 5).level = 1;
+    savedState.getTile(5, 5).building = { type: 'lighthouse', color: 'vermilion', floors: 1, variant: 0 };
+    const saveRes = await DesktopBridge.saveToSlot('slot_1', '纯净灯塔岛', savedState.serialize(), []);
+    assert.equal(saveRes.ok, true);
+
+    // Build a fake app with an active growJob whose remaining step would overwrite (5, 5)
+    class FakeApp {
+      constructor() {
+        this.state = new WorldState('slot_grow_live');
+        this.state.loadPreset('bottle');
+        this.growJob = {
+          cursor: 0,
+          plan: {
+            steps: [
+              { gx: 5, gz: 5, patch: { level: 3, building: { type: 'shrine', color: 'wood', floors: 1, variant: 0 } } },
+            ],
+          },
+        };
+        this.finishGrowCalled = false;
+        this.applyCalled = false;
+        this.autoSaveCalled = false;
+        this.toasts = [];
+        this.audio = { playDiscoveryChime() {} };
+      }
+      finishGrowThemedTown() {
+        this.finishGrowCalled = true;
+        // Simulate real finishGrowThemedTown flushing remaining grow steps onto this.state
+        for (const step of this.growJob?.plan?.steps || []) {
+          const cur = this.state.getTile(step.gx, step.gz);
+          if (cur) Object.assign(cur, step.patch);
+        }
+        this.growJob = null;
+      }
+      applyLoadedStateAndPrefs() {
+        this.applyCalled = true;
+      }
+      scheduleAutoSave() {
+        this.autoSaveCalled = true;
+      }
+      showToast(icon, msg) {
+        this.toasts.push({ icon, msg });
+      }
+    }
+    installAppSaveSlotsMethods(FakeApp.prototype);
+
+    const app = new FakeApp();
+    const ok = await app.loadWorldFromSlot('slot_1');
+    assert.equal(ok, true);
+    assert.equal(app.growJob, null);
+    assert.equal(app.finishGrowCalled, false);
+    assert.equal(app.applyCalled, true);
+    assert.equal(app.autoSaveCalled, true);
+    assert.equal(hiddenById.get('grow-banner'), true);
+    assert.equal(hiddenById.get('modal-world'), true);
+    assert.equal(hasTopBanner, false);
+
+    // Loaded tile at (5, 5) MUST remain the saved lighthouse, not overwritten by leftover growJob step
+    assert.equal(app.state.getTile(5, 5).level, 1);
+    assert.equal(app.state.getTile(5, 5).building?.type, 'lighthouse');
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prevStorage;
+    if (prevDocument === undefined) delete globalThis.document;
+    else globalThis.document = prevDocument;
   }
 });

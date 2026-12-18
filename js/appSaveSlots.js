@@ -1,5 +1,6 @@
 import { DesktopBridge } from './desktopBridge.js';
 import { VALID_SLOT_IDS, sanitizeSlotName } from './saveMigration.js';
+import { syncTopBannerBodyClass } from './uxHelpers.js';
 
 const _ASL_PRESET_LABELS = {
   bottle: '瓶中站台',
@@ -293,11 +294,17 @@ export function installAppSaveSlotsMethods(proto) {
         this.state.postcards = res.postcards;
       }
       if (this.growJob) {
-        this.finishGrowThemedTown(false);
+        this.growJob = null;
+        if (typeof document !== 'undefined') {
+          document.getElementById('grow-banner')?.classList.add('hidden');
+        }
+        syncTopBannerBodyClass();
       }
       this.applyLoadedStateAndPrefs(true, { includeTiles: true, instantTravelers: true });
       this.scheduleAutoSave();
-      document.getElementById('modal-world')?.classList.add('hidden');
+      if (typeof document !== 'undefined') {
+        document.getElementById('modal-world')?.classList.add('hidden');
+      }
       this.audio?.playDiscoveryChime?.();
       if (this.state.lastMigrationResult?.futureVersionWarning) {
         this.showToast('⚠️', '存档来自更新版本，已兼容载入');
