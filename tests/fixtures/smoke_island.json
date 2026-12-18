@@ -1,0 +1,2767 @@
+{
+  "schemaVersion": 4,
+  "version": 4,
+  "updatedAt": 1766000000000,
+  "presetName": "smoke_fixture",
+  "tiles": [
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 202
+      }
+    },
+    {
+      "level": 2,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 201
+      }
+    },
+    {
+      "level": 3,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "pine",
+        "seed": 561
+      }
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 203
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "shrine",
+        "color": "vermilion",
+        "floors": 1,
+        "variant": 0
+      },
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 6,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 2,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 12,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 343
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 384
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 204
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 205
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 548
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "maple",
+        "seed": 302
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "maple",
+        "seed": 304
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "station",
+        "color": "wood",
+        "floors": 1,
+        "variant": 0
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "house",
+        "color": "matcha",
+        "floors": 1,
+        "variant": 0
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "flowers",
+        "seed": 530
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "onsen",
+        "color": "wood",
+        "floors": 1,
+        "variant": 0
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "pine",
+        "seed": 301
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "pine",
+        "seed": 303
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "pine",
+        "seed": 735
+      }
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "house",
+        "color": "slate",
+        "floors": 2,
+        "variant": 0
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "house",
+        "color": "sakura",
+        "floors": 1,
+        "variant": 1
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "house",
+        "color": "wood",
+        "floors": 2,
+        "variant": 2
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "station",
+        "color": "slate",
+        "floors": 1,
+        "variant": 1
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 781
+      }
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "flowers",
+        "seed": 101
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "pine",
+        "seed": 102
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "flowers",
+        "seed": 435
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": true,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "sakura",
+        "seed": 640
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": {
+        "type": "lighthouse",
+        "color": "vermilion",
+        "floors": 1,
+        "variant": 0
+      },
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": {
+        "type": "flowers",
+        "seed": 103
+      }
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 5,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 3,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 10,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 9,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 1,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    },
+    {
+      "level": 0,
+      "trackMask": 0,
+      "switchIdx": 0,
+      "road": false,
+      "building": null,
+      "nature": null
+    }
+  ],
+  "discovered": [],
+  "completedWishes": [],
+  "unlockedTools": [],
+  "heardWishes": [],
+  "unlockedTravelerCards": [],
+  "unlockedSkins": [
+    "enoden",
+    "sakura"
+  ],
+  "activeWishIdx": 0,
+  "totalTrips": 0,
+  "maxTrainSlots": 1,
+  "islandStamps": [],
+  "capturedMoods": [],
+  "selectedStamp": "classic",
+  "highestRank": 1,
+  "finaleShown": true,
+  "scenesUnlocked": true,
+  "discoveredScenes": [
+    "summer_festival",
+    "sakura_approach",
+    "harbor_market",
+    "snow_onsen",
+    "starlight_cape"
+  ],
+  "heardSceneHints": [
+    "summer_festival",
+    "sakura_approach",
+    "harbor_market",
+    "snow_onsen",
+    "starlight_cape"
+  ],
+  "prefs": {
+    "renderStyle": "3d",
+    "timeMode": "day",
+    "weatherMode": "clear",
+    "autoCycle": false,
+    "autoCycleMode": "both",
+    "autoCycleSec": 30,
+    "trainCount": 1,
+    "currentSkin": "enoden",
+    "speedMult": 1,
+    "compactMode": false,
+    "alwaysOnTop": false,
+    "inkOutline": true,
+    "inkDefaultV3Migrated": true,
+    "dofEnabled": true,
+    "freeBuild": true,
+    "onboardingDone": true,
+    "audio": {
+      "sfxEnabled": true,
+      "sfxVol": 0.72,
+      "ambientEnabled": true,
+      "ambientVol": 0.38,
+      "musicEnabled": true,
+      "musicVol": 0.36,
+      "bgmV2Migrated": true
+    }
+  }
+}
