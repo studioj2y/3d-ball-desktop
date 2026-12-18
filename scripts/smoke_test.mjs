@@ -642,6 +642,9 @@ async function navigateAndWaitLoad(cdp, url) {
         reject(new Error(`Navigation timeout: ${url}`));
       }, 30000);
     });
+    // Observe rejection upfront so a 30s timeout while Page.navigate is still pending
+    // can never trigger Node 22's unhandled-rejection crash before `await loaded`.
+    loaded.catch(() => {});
     await cdp.send('Page.navigate', { url });
     await loaded;
   } finally {
