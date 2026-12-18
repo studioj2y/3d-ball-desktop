@@ -3615,3 +3615,140 @@ body.onboarding #tool-list .tool-btn[data-tool="track"] {
   font-size: 16px;
   line-height: 1;
 }
+
+/* === 多槽位海岛存档管理 === */
+.save-slots-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.save-slot-card {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--washi-border);
+  background: rgba(255, 255, 255, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.save-slot-card.empty {
+  background: rgba(255, 255, 255, 0.44);
+  border-style: dashed;
+}
+
+.save-slot-card.occupied:hover {
+  border-color: var(--accent);
+}
+
+.save-slot-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.save-slot-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(143, 114, 84, 0.16);
+  color: var(--ink-soft);
+  flex-shrink: 0;
+}
+
+.save-slot-card.occupied .save-slot-badge {
+  background: rgba(212, 92, 76, 0.14);
+  color: var(--accent);
+}
+
+.save-slot-title {
+  font-size: 13.5px;
+  color: var(--ink);
+  word-break: break-word;
+}
+
+.save-slot-card.empty .save-slot-title {
+  color: var(--ink-soft);
+  font-weight: 600;
+}
+
+.save-slot-rename-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 180px;
+}
+
+.save-slot-rename-input {
+  flex: 1;
+  min-width: 120px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: rgba(255, 255, 255, 0.94);
+  color: var(--ink);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.save-slot-summary {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  line-height: 1.4;
+}
+
+.save-slot-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.save-slot-btn {
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--washi-border);
+  background: rgba(255, 255, 255, 0.82);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.save-slot-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.98);
+}
+
+.save-slot-btn.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+
+.save-slot-btn.primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--accent);
+}
+
+.save-slot-btn.danger:hover:not(:disabled) {
+  border-color: #c9473a;
+  color: #b53528;
+}
+
+.save-slot-btn.danger.confirm {
+  background: #c9473a;
+  border-color: #c9473a;
+  color: #fff;
+}
+
+.save-slot-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}

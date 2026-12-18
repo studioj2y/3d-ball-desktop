@@ -8,6 +8,7 @@ BASE_DIR = Path(__file__).resolve().parent
 JS_ORDER_SS = [
     "js/constants.js",
     "js/desktopBridge.js",
+    "js/saveMigration.js",
     "js/worldState.js",
     "js/railGraph.js",
     "js/sceneRules.js",
@@ -47,6 +48,7 @@ JS_ORDER_SS = [
 JS_ORDER_3D = [
     "js/constants.js",
     "js/desktopBridge.js",
+    "js/saveMigration.js",
     "js/worldState.js",
     "js/railGraph.js",
     "js/sceneRules.js",
@@ -86,6 +88,7 @@ JS_ORDER_3D = [
     "js/appBuildTools.js",
     "js/appCamera.js",
     "js/appTravelerUi.js",
+    "js/appSaveSlots.js",
     "js/main.js",
 ]
 

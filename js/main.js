@@ -50,6 +50,7 @@ import { installAppInputMethods } from './appInput.js';
 import { installAppBuildToolsMethods } from './appBuildTools.js';
 import { installAppCameraMethods } from './appCamera.js';
 import { installAppTravelerUiMethods } from './appTravelerUi.js';
+import { installAppSaveSlotsMethods } from './appSaveSlots.js';
 
 class DioramaApp {
   constructor() {
@@ -355,6 +356,10 @@ class DioramaApp {
       this.state.loadPreset('bottle');
     }
     this.applyLoadedStateAndPrefs(false);
+    if (loaded && this.state.lastMigrationResult?.futureVersionWarning) {
+      this._shownFutureVersionToast = true;
+      this.showToast('⚠️', '存档来自更新版本，已兼容载入');
+    }
   }
 
   _buildIntroOpts() {
@@ -468,6 +473,10 @@ class DioramaApp {
     if (bundle && bundle.save) {
       // 桌面端启动时原生窗体已由 Python 按存档恢复尺寸与置顶状态，水合仅同步前端样式与控制状态
       this.applyLoadedStateAndPrefs(false);
+      if (this.state.lastMigrationResult?.futureVersionWarning && !this._shownFutureVersionToast) {
+        this._shownFutureVersionToast = true;
+        this.showToast('⚠️', '存档来自更新版本，已兼容载入');
+      }
       if (this.state.prefs.compactMode && isIntroScreenOpen()) {
         closeIntroScreenSilently();
       } else {
@@ -1230,6 +1239,7 @@ installAppInputMethods(DioramaApp.prototype);
 installAppBuildToolsMethods(DioramaApp.prototype);
 installAppCameraMethods(DioramaApp.prototype);
 installAppTravelerUiMethods(DioramaApp.prototype);
+installAppSaveSlotsMethods(DioramaApp.prototype);
 
 window.addEventListener('DOMContentLoaded', () => {
   window.__dioramaApp = new DioramaApp();

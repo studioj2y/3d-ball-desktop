@@ -600,9 +600,11 @@ export function installAppInputMethods(proto) {
       });
 
       // 预设与存档弹窗
+      this.bindSaveSlotsEvents();
       document.getElementById('btn-world-menu')?.addEventListener('click', () => {
         this.closeAllPopovers();
         document.getElementById('modal-world')?.classList.remove('hidden');
+        this.renderSaveSlotsPanel();
       });
       document.querySelectorAll('.preset-card').forEach(card => {
         card.addEventListener('click', () => {
@@ -693,7 +695,11 @@ export function installAppInputMethods(proto) {
               this.applyLoadedStateAndPrefs(true, { includeTiles: true, instantTravelers: true });
               this.scheduleAutoSave();
               document.getElementById('modal-world').classList.add('hidden');
-              this.showToast('📥', '成功载入沙盘存档！');
+              if (this.state.lastMigrationResult?.futureVersionWarning) {
+                this.showToast('⚠️', '存档来自更新版本，已兼容载入');
+              } else {
+                this.showToast('📥', '成功载入沙盘存档！');
+              }
             } else {
               this.showToast('⚠️', '存档格式好像不太对哦');
             }

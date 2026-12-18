@@ -22,7 +22,8 @@ from pathlib import Path
 
 APP_TITLE = "潮音电车箱 · Shio-oto Diorama"
 APP_VERSION = "3.0.1"
-CURRENT_SCHEMA_VERSION = 3
+CURRENT_SCHEMA_VERSION = 4
+VALID_SLOT_IDS = ("slot_1", "slot_2", "slot_3")
 
 ENABLE_SPRITE_STACK = False
 
@@ -93,7 +94,210 @@ class SaveStore:
         self.save_file = self.save_dir / "save.json"
         self.postcards_file = self.save_dir / "postcards.json"
         self.backups_dir = self.save_dir / "backups"
+        self.slots_dir = self.save_dir / "slots"
         self.save_dir.mkdir(parents=True, exist_ok=True)
+
+    @staticmethod
+    def _validate_slot_id(slot_id: str) -> str:
+        if not isinstance(slot_id, str) or slot_id not in VALID_SLOT_IDS:
+            raise ValueError(f"Invalid slot_id: {slot_id!r}")
+        return slot_id
+
+    @staticmethod
+    def _sanitize_slot_name(name: str | None, slot_id: str) -> str:
+        idx = VALID_SLOT_IDS.index(slot_id) + 1 if slot_id in VALID_SLOT_IDS else 1
+        fallback = f"海岛槽位 {idx}"
+        if not isinstance(name, str):
+            return fallback
+        cleaned = " ".join(name.replace("\r", " ").replace("\n", " ").replace("\t", " ").split())
+        cleaned = cleaned[:24].strip()
+        return cleaned or fallback
+
+    @staticmethod
+    def _summarize_payload(obj: dict) -> dict:
+        if not isinstance(obj, dict):
+            obj = {}
+        tiles = obj.get("tiles")
+        if not isinstance(tiles, list):
+            tiles = []
+        land_tiles = 0
+        rail_tiles = 0
+        building_count = 0
+        for t in tiles:
+            if not isinstance(t, dict):
+                continue
+            try:
+                if int(t.get("level") or 0) > 0:
+                    land_tiles += 1
+            except (TypeError, ValueError):
+                pass
+            try:
+                if (int(t.get("trackMask") or 0) & 15) > 0:
+                    rail_tiles += 1
+            except (TypeError, ValueError):
+                pass
+            if isinstance(t.get("building"), dict):
+                building_count += 1
+        preset_name = obj.get("presetName")
+        if not isinstance(preset_name, str) or not preset_name:
+            preset_name = "custom"
+        wishes = obj.get("completedWishes")
+        scenes = obj.get("discoveredScenes")
+        try:
+            trips = max(0, int(obj.get("totalTrips") or 0))
+        except (TypeError, ValueError):
+            trips = 0
+        try:
+            updated_at = int(obj.get("updatedAt") or 0)
+            if updated_at < 0:
+                updated_at = 0
+        except (TypeError, ValueError):
+            updated_at = 0
+        return {
+            "presetName": preset_name,
+            "landTiles": land_tiles,
+            "railTiles": rail_tiles,
+            "buildingCount": building_count,
+            "completedWishes": len(wishes) if isinstance(wishes, list) else 0,
+            "discoveredScenes": len(scenes) if isinstance(scenes, list) else 0,
+            "totalTrips": trips,
+            "updatedAt": updated_at,
+        }
+
+    def _slot_paths(self, slot_id: str) -> tuple[Path, Path, Path]:
+        sid = self._validate_slot_id(slot_id)
+        save_path = self.slots_dir / f"{sid}.json"
+        postcards_path = self.slots_dir / f"{sid}_postcards.json"
+        meta_path = self.slots_dir / f"{sid}_meta.json"
+        return save_path, postcards_path, meta_path
+
+    def _read_slot_meta(self, slot_id: str) -> dict:
+        save_path, _, meta_path = self._slot_paths(slot_id)
+        if not save_path.exists():
+            return {
+                "slotId": slot_id,
+                "occupied": False,
+                "name": "",
+                "updatedAt": 0,
+                "summary": None,
+            }
+        meta_obj = None
+        if meta_path.exists():
+            try:
+                parsed = json.loads(meta_path.read_text(encoding="utf-8"))
+                if isinstance(parsed, dict):
+                    meta_obj = parsed
+            except Exception:
+                meta_obj = None
+
+        summary = meta_obj.get("summary") if isinstance(meta_obj, dict) and isinstance(meta_obj.get("summary"), dict) else None
+        if summary is None:
+            try:
+                save_obj = json.loads(save_path.read_text(encoding="utf-8"))
+                summary = self._summarize_payload(save_obj)
+            except Exception:
+                summary = None
+
+        raw_name = meta_obj.get("name") if isinstance(meta_obj, dict) else None
+        raw_ts = (meta_obj.get("updatedAt") if isinstance(meta_obj, dict) else None) or (summary.get("updatedAt") if summary else 0)
+        try:
+            updated_at = max(0, int(raw_ts or 0))
+        except (TypeError, ValueError):
+            updated_at = 0
+
+        return {
+            "slotId": slot_id,
+            "occupied": True,
+            "name": self._sanitize_slot_name(raw_name, slot_id),
+            "updatedAt": updated_at,
+            "summary": summary,
+        }
+
+    def list_slots(self) -> list[dict]:
+        return [self._read_slot_meta(sid) for sid in VALID_SLOT_IDS]
+
+    def save_slot(self, slot_id: str, name: str, save_json: str, postcards_json: str | None = None) -> dict:
+        try:
+            save_path, postcards_path, meta_path = self._slot_paths(slot_id)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        try:
+            save_obj = json.loads(save_json)
+            if not isinstance(save_obj, dict):
+                return {"ok": False, "error": "Invalid save JSON object"}
+        except Exception as exc:
+            return {"ok": False, "error": f"Invalid save JSON: {exc}"}
+
+        clean_name = self._sanitize_slot_name(name, slot_id)
+        summary = self._summarize_payload(save_obj)
+        updated_at = summary["updatedAt"] or int(time.time() * 1000)
+        meta = {
+            "slotId": slot_id,
+            "occupied": True,
+            "name": clean_name,
+            "updatedAt": updated_at,
+            "summary": summary,
+        }
+        self.slots_dir.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(save_path, save_json)
+        if postcards_json is not None:
+            atomic_write_text(postcards_path, postcards_json)
+        elif postcards_path.exists():
+            try:
+                postcards_path.unlink()
+            except Exception:
+                pass
+        atomic_write_text(meta_path, json.dumps(meta, ensure_ascii=False))
+        return {"ok": True, "meta": meta}
+
+    def load_slot(self, slot_id: str) -> dict:
+        try:
+            save_path, postcards_path, _ = self._slot_paths(slot_id)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if not save_path.exists():
+            return {"ok": False, "error": "该槽位暂无存档"}
+        try:
+            save_json = save_path.read_text(encoding="utf-8")
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+        postcards_json = None
+        if postcards_path.exists():
+            try:
+                postcards_json = postcards_path.read_text(encoding="utf-8")
+            except Exception:
+                postcards_json = None
+        return {
+            "ok": True,
+            "saveJson": save_json,
+            "postcardsJson": postcards_json,
+            "meta": self._read_slot_meta(slot_id),
+        }
+
+    def rename_slot(self, slot_id: str, name: str) -> dict:
+        try:
+            save_path, _, meta_path = self._slot_paths(slot_id)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        if not save_path.exists():
+            return {"ok": False, "error": "空槽位无法改名"}
+        meta = self._read_slot_meta(slot_id)
+        meta["name"] = self._sanitize_slot_name(name, slot_id)
+        atomic_write_text(meta_path, json.dumps(meta, ensure_ascii=False))
+        return {"ok": True, "meta": meta}
+
+    def delete_slot(self, slot_id: str) -> dict:
+        try:
+            save_path, postcards_path, meta_path = self._slot_paths(slot_id)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        for p in (save_path, postcards_path, meta_path):
+            try:
+                if p.exists():
+                    p.unlink()
+            except Exception:
+                pass
+        return {"ok": True}
 
     def read_prefs(self) -> dict:
         if not self.save_file.exists():
@@ -156,6 +360,12 @@ class SaveStore:
             for bak in self.backups_dir.glob("*.json"):
                 try:
                     bak.unlink()
+                except Exception:
+                    pass
+        if self.slots_dir.exists():
+            for sf in self.slots_dir.glob("*.json"):
+                try:
+                    sf.unlink()
                 except Exception:
                     pass
         return {"ok": True, "saveDir": str(self.save_dir)}
@@ -244,6 +454,26 @@ class DesktopApi:
         with self._lock:
             self._intro_dismissed = False
             return self.store.clear_bundle()
+
+    def list_slots(self) -> list[dict]:
+        with self._lock:
+            return self.store.list_slots()
+
+    def save_slot(self, slot_id: str, name: str, save_json: str, postcards_json: str | None = None) -> dict:
+        with self._lock:
+            return self.store.save_slot(slot_id, name, save_json, postcards_json)
+
+    def load_slot(self, slot_id: str) -> dict:
+        with self._lock:
+            return self.store.load_slot(slot_id)
+
+    def rename_slot(self, slot_id: str, name: str) -> dict:
+        with self._lock:
+            return self.store.rename_slot(slot_id, name)
+
+    def delete_slot(self, slot_id: str) -> dict:
+        with self._lock:
+            return self.store.delete_slot(slot_id)
 
     def save_png(self, filename: str, data_url: str) -> dict:
         if not self._window:

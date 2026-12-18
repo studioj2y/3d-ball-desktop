@@ -30,7 +30,7 @@ test('WorldState serializes new fields and migrates legacy saves safely', () => 
 
   // New save round-trip must NOT trigger legacy building scan on bottle's decorative (8,5) house
   const freshPayload = fresh.serialize();
-  assert.equal(freshPayload.schemaVersion, 3);
+  assert.equal(freshPayload.schemaVersion, 4);
   assert.deepEqual(freshPayload.unlockedTools, []);
   assert.deepEqual(freshPayload.heardWishes, []);
   const roundTripped = new WorldState('test_key');

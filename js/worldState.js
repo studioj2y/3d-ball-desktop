@@ -6,9 +6,7 @@ import {
   DIR_W,
   DIRS,
   DIR_INFO,
-  TOOLS,
   TRAIN_SKINS,
-  WISHES,
 } from './constants.js';
 
 import {
@@ -17,6 +15,10 @@ import {
   PORTAL_EAST,
 } from './railGraph.js';
 import { DesktopBridge, UNIFIED_SAVE_KEY } from './desktopBridge.js';
+import {
+  CURRENT_SAVE_SCHEMA_VERSION,
+  migrateSavePayload,
+} from './saveMigration.js';
 
 export function createDefaultPrefs() {
   return {
@@ -98,6 +100,7 @@ export class WorldState {
     this.scenesUnlocked = false;
     this.discoveredScenes = new Set();
     this.heardSceneHints = new Set();
+    this.lastMigrationResult = null;
     this.prefs = createDefaultPrefs();
     this.initBlank();
   }
@@ -531,8 +534,8 @@ export class WorldState {
       this.unlockedTravelerCards.add(wid);
     }
     return {
-      schemaVersion: 3,
-      version: 3,
+      schemaVersion: CURRENT_SAVE_SCHEMA_VERSION,
+      version: CURRENT_SAVE_SCHEMA_VERSION,
       updatedAt: Date.now(),
       presetName: this.presetName,
       tiles: this.tiles.map(cloneTile),
@@ -561,132 +564,35 @@ export class WorldState {
   }
 
   deserialize(data) {
-    if (!data || !Array.isArray(data.tiles)) {
+    const res = migrateSavePayload(data);
+    this.lastMigrationResult = res;
+    if (!res.ok || !res.payload) {
       return false;
     }
-    const len = data.tiles.length;
-    const isLegacy14 = len === 14 * 14;
-    if (!isLegacy14 && len !== this.size * this.size) {
-      return false;
-    }
-    if (isLegacy14) {
-      this.initBlank();
-      const offset = Math.floor((this.size - 14) / 2); // 2
-      for (let lz = 0; lz < 14; lz++) {
-        for (let lx = 0; lx < 14; lx++) {
-          const src = data.tiles[lz * 14 + lx] || {};
-          const nx = lx + offset;
-          const nz = lz + offset;
-          const dst = this.getTile(nx, nz);
-          dst.level = Math.max(0, Math.min(3, Number(src.level) || 0));
-          dst.trackMask = Number(src.trackMask) & 15;
-          dst.switchIdx = Number(src.switchIdx) || 0;
-          dst.road = Boolean(src.road);
-          dst.building = src.building ? { ...src.building } : null;
-          dst.nature = src.nature ? { ...src.nature } : null;
-        }
-      }
-      // 将老版本东西球门 (0,6)->(2,8) 与 (13,6)->(15,8) 自动延展接通至新球门 (0,8) 与 (17,8)
-      const oldWest = this.getTile(2, 8);
-      if (oldWest && (oldWest.trackMask & DIR_W)) {
-        this.connectTrack(1, 8, 2, 8);
-        this.connectTrack(0, 8, 1, 8);
-        this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask |= DIR_W;
-      }
-      const oldEast = this.getTile(15, 8);
-      if (oldEast && (oldEast.trackMask & DIR_E)) {
-        this.connectTrack(15, 8, 16, 8);
-        this.connectTrack(16, 8, 17, 8);
-        this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask |= DIR_E;
-      }
-    } else {
-      this.tiles = data.tiles.map(t => ({
-        level: Math.max(0, Math.min(3, Number(t.level) || 0)),
-        trackMask: Number(t.trackMask) & 15,
-        switchIdx: Number(t.switchIdx) || 0,
-        road: Boolean(t.road),
-        building: t.building ? { ...t.building } : null,
-        nature: t.nature ? { ...t.nature } : null,
-      }));
-    }
-    this.presetName = data.presetName || 'custom';
-    this.discovered = new Set(Array.isArray(data.discovered) ? data.discovered : []);
-    this.completedWishes = Array.isArray(data.completedWishes) ? [...new Set(data.completedWishes)] : [];
-    const cardSet = new Set(Array.isArray(data.unlockedTravelerCards) ? data.unlockedTravelerCards : []);
-    for (const wid of this.completedWishes) cardSet.add(wid);
-    this.unlockedTravelerCards = cardSet;
-    this.unlockedSkins = new Set(
-      Array.isArray(data.unlockedSkins)
-        ? data.unlockedSkins
-        : TRAIN_SKINS.filter(s => s.unlockedByDefault).map(s => s.id)
-    );
-    this.activeWishIdx = Number(data.activeWishIdx) || 0;
-    this.totalTrips = Math.max(0, Number(data.totalTrips) || 0);
-    // 向后兼容老存档：若之前已经完成过对应心愿，也自动补发槽位
-    let inferredSlots = Math.max(1, Math.min(3, Number(data.maxTrainSlots) || 1));
-    if (this.completedWishes.includes('wish_first_switch')) inferredSlots = Math.max(inferredSlots, 2);
-    if (this.completedWishes.includes('wish_dual_loop')) inferredSlots = Math.max(inferredSlots, 3);
-    this.maxTrainSlots = inferredSlots;
-    this.islandStamps = new Set(Array.isArray(data.islandStamps) ? data.islandStamps : []);
-    this.capturedMoods = new Set(Array.isArray(data.capturedMoods) ? data.capturedMoods : []);
-    this.selectedStamp = data.selectedStamp || 'classic';
-    this.highestRank = Math.max(1, Number(data.highestRank) || 1);
-    this.finaleShown = Boolean(data.finaleShown);
-    this.scenesUnlocked = (data.scenesUnlocked !== undefined && data.scenesUnlocked !== null)
-      ? Boolean(data.scenesUnlocked)
-      : Boolean(this.finaleShown);
-    this.discoveredScenes = new Set(
-      Array.isArray(data.discoveredScenes)
-        ? data.discoveredScenes.filter(x => typeof x === 'string' && x.length > 0)
-        : []
-    );
-    this.heardSceneHints = new Set(
-      Array.isArray(data.heardSceneHints)
-        ? data.heardSceneHints.filter(x => typeof x === 'string' && x.length > 0)
-        : []
-    );
-    this.prefs = this.mergePrefs(data.prefs);
+    const p = res.payload;
+    this.tiles = p.tiles;
+    this.presetName = p.presetName;
+    this.discovered = new Set(p.discovered);
+    this.completedWishes = [...p.completedWishes];
+    this.unlockedTravelerCards = new Set(p.unlockedTravelerCards);
+    this.unlockedSkins = new Set(p.unlockedSkins);
+    this.activeWishIdx = p.activeWishIdx;
+    this.totalTrips = p.totalTrips;
+    this.maxTrainSlots = p.maxTrainSlots;
+    this.islandStamps = new Set(p.islandStamps);
+    this.capturedMoods = new Set(p.capturedMoods);
+    this.selectedStamp = p.selectedStamp;
+    this.highestRank = p.highestRank;
+    this.finaleShown = p.finaleShown;
+    this.scenesUnlocked = p.scenesUnlocked;
+    this.discoveredScenes = new Set(p.discoveredScenes);
+    this.heardSceneHints = new Set(p.heardSceneHints);
+    this.unlockedTools = new Set(p.unlockedTools);
+    this.heardWishes = new Set(p.heardWishes);
+    this.prefs = this.mergePrefs(p.prefs);
 
-    const hasProgress = this.completedWishes.length > 0 || this.totalTrips > 0;
-    if (hasProgress) {
+    if (this.completedWishes.length > 0 || this.totalTrips > 0) {
       this.prefs.onboardingDone = true;
-    }
-
-    if (Array.isArray(data.unlockedTools)) {
-      this.unlockedTools = new Set(data.unlockedTools.filter(x => typeof x === 'string' && x.length > 0));
-    } else {
-      // 老存档迁移：扫描岛上已有建筑及已完成心愿数补齐工具解锁
-      const legacyUnlocked = new Set();
-      for (const tile of this.tiles) {
-        if (tile.building?.type) legacyUnlocked.add(tile.building.type);
-      }
-      for (const tool of TOOLS) {
-        if (tool.unlock && this.completedWishes.length >= tool.unlock.wishes) {
-          legacyUnlocked.add(tool.id);
-        }
-      }
-      this.unlockedTools = legacyUnlocked;
-    }
-
-    if (Array.isArray(data.heardWishes)) {
-      this.heardWishes = new Set(data.heardWishes.filter(x => typeof x === 'string' && x.length > 0));
-    } else {
-      // 老存档迁移（方案 C）：按当前最小未完成章节推算在岛旅人并标记为已听取
-      const legacyHeard = new Set();
-      if (hasProgress) {
-        const done = new Set(this.completedWishes);
-        const pending = WISHES.filter(w => !done.has(w.id));
-        if (pending.length > 0) {
-          const minChapter = Math.min(...pending.map(w => w.chapter));
-          const inChapter = pending.filter(w => w.chapter === minChapter);
-          if (minChapter === 1) {
-            legacyHeard.add(inChapter[0].id);
-          } else {
-            for (const w of inChapter) legacyHeard.add(w.id);
-          }
-        }
-      }
-      this.heardWishes = legacyHeard;
     }
 
     this.undoStack.length = 0;
