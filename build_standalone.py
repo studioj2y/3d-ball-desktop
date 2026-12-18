@@ -82,6 +82,10 @@ JS_ORDER_3D = [
     "js/trainInstance.js",
     "js/possessionController.js",
     "js/trainSystem.js",
+    "js/appInput.js",
+    "js/appBuildTools.js",
+    "js/appCamera.js",
+    "js/appTravelerUi.js",
     "js/main.js",
 ]
 
