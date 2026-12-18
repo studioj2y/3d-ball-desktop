@@ -210,7 +210,7 @@ function waitForProcessExit(proc, timeoutMs = 4000) {
   });
 }
 
-function launchHeadlessBrowser(browserPath, userDataDir) {
+function launchHeadlessBrowser(browserPath, userDataDir, onSpawn = null) {
   const args = [
     '--headless=new',
     '--no-sandbox',
@@ -230,14 +230,23 @@ function launchHeadlessBrowser(browserPath, userDataDir) {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  proc.stdout?.resume();
+  onSpawn?.(proc);
 
   return new Promise((resolve, reject) => {
     let stderrBuf = '';
     let settled = false;
 
+    const detachListeners = () => {
+      proc.stderr?.off('data', onStderr);
+      proc.stderr?.resume();
+    };
+
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      detachListeners();
+      killProcessTree(proc);
       reject(new Error(`Timed out waiting for DevTools endpoint from browser.\nStderr:\n${stderrBuf}`));
     }, 20000);
 
@@ -247,6 +256,7 @@ function launchHeadlessBrowser(browserPath, userDataDir) {
       if (match && !settled) {
         settled = true;
         clearTimeout(timer);
+        detachListeners();
         const browserWsUrl = match[1];
         const parsed = new URL(browserWsUrl);
         resolve({ proc, browserWsUrl, debugPort: Number(parsed.port) });
@@ -258,12 +268,14 @@ function launchHeadlessBrowser(browserPath, userDataDir) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      detachListeners();
       reject(err);
     });
     proc.on('exit', code => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      detachListeners();
       reject(new Error(`Browser exited early with code ${code}.\nStderr:\n${stderrBuf}`));
     });
   });
@@ -272,7 +284,7 @@ function launchHeadlessBrowser(browserPath, userDataDir) {
 async function resolvePageTargetWsUrl(debugPort) {
   const listUrl = `http://127.0.0.1:${debugPort}/json/list`;
   for (let attempt = 0; attempt < 20; attempt++) {
-    const res = await fetch(listUrl);
+    const res = await fetch(listUrl, { headers: { Connection: 'close' } });
     if (res.ok) {
       const targets = await res.json();
       const page = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
@@ -280,7 +292,10 @@ async function resolvePageTargetWsUrl(debugPort) {
     }
     await new Promise(r => setTimeout(r, 150));
   }
-  const createRes = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, { method: 'PUT' });
+  const createRes = await fetch(`http://127.0.0.1:${debugPort}/json/new?about:blank`, {
+    method: 'PUT',
+    headers: { Connection: 'close' },
+  });
   if (createRes.ok) {
     const created = await createRes.json();
     if (created?.webSocketDebuggerUrl) return created.webSocketDebuggerUrl;
@@ -616,17 +631,23 @@ async function capturePng(cdp, outFilePath) {
 }
 
 async function navigateAndWaitLoad(cdp, url) {
-  const loaded = new Promise(resolve => {
-    const off = cdp.on('Page.loadEventFired', () => {
-      off();
-      resolve();
+  let timer = null;
+  let off = null;
+  try {
+    const loaded = new Promise((resolve, reject) => {
+      off = cdp.on('Page.loadEventFired', () => {
+        resolve();
+      });
+      timer = setTimeout(() => {
+        reject(new Error(`Navigation timeout: ${url}`));
+      }, 30000);
     });
-  });
-  await cdp.send('Page.navigate', { url });
-  await Promise.race([
-    loaded,
-    new Promise((_, reject) => setTimeout(() => reject(new Error(`Navigation timeout: ${url}`)), 30000)),
-  ]);
+    await cdp.send('Page.navigate', { url });
+    await loaded;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+    if (typeof off === 'function') off();
+  }
 }
 
 async function main() {
@@ -649,33 +670,47 @@ async function main() {
   let server = null;
   let browserProc = null;
   let cdp = null;
-  let cleanedUp = false;
+  let cleanupPromise = null;
 
-  const cleanup = async () => {
-    if (cleanedUp) return;
-    cleanedUp = true;
-    try {
-      cdp?.close();
-    } catch {}
-    if (browserProc) {
-      killProcessTree(browserProc);
-      await waitForProcessExit(browserProc, 4000);
-    }
-    if (server) {
-      try {
-        server.closeAllConnections?.();
-      } catch {}
-      await new Promise(resolve => {
+  const cleanup = () => {
+    if (!cleanupPromise) {
+      cleanupPromise = (async () => {
         try {
-          server.close(() => resolve());
-        } catch {
-          resolve();
+          cdp?.close();
+        } catch {}
+        if (browserProc) {
+          killProcessTree(browserProc);
+          await waitForProcessExit(browserProc, 4000);
+          try {
+            browserProc.stdout?.destroy();
+            browserProc.stderr?.destroy();
+            browserProc.unref?.();
+          } catch {}
         }
-      });
+        if (server) {
+          await new Promise(resolve => {
+            const closeTimer = setTimeout(resolve, 2000);
+            closeTimer.unref?.();
+            try {
+              server.close(() => {
+                clearTimeout(closeTimer);
+                resolve();
+              });
+              server.closeIdleConnections?.();
+              server.closeAllConnections?.();
+              server.unref?.();
+            } catch {
+              clearTimeout(closeTimer);
+              resolve();
+            }
+          });
+        }
+        try {
+          fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
+        } catch {}
+      })();
     }
-    try {
-      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
-    } catch {}
+    return cleanupPromise;
   };
 
   const onSignal = sig => {
@@ -702,7 +737,9 @@ async function main() {
     server = srv.server;
     console.log(`Server:  ${srv.baseUrl}`);
 
-    const launched = await launchHeadlessBrowser(browserPath, userDataDir);
+    const launched = await launchHeadlessBrowser(browserPath, userDataDir, proc => {
+      browserProc = proc;
+    });
     browserProc = launched.proc;
     const targetWsUrl = await resolvePageTargetWsUrl(launched.debugPort);
     cdp = await CdpClient.connect(targetWsUrl);
