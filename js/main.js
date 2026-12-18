@@ -34,8 +34,7 @@ import {
   SceneAssets,
   createDioramaBase,
   buildTileGroup,
-  buildStaticWorldBatch,
-  disposeStaticWorldBatch,
+  StaticWorldBatchManager,
   disposeTileGroup,
 } from './meshBuilder.js';
 import { TrainAndLifeSystem } from './trainSystem.js';
@@ -137,7 +136,8 @@ class DioramaApp {
     this.activeClueSceneId = null;
     this.growJob = null;
     this.growStepTimer = 0;
-    this.staticBatchGroup = null;
+    this.staticBatchMgr = new StaticWorldBatchManager(GRID_SIZE);
+    this.staticBatchGroup = this.staticBatchMgr.rootGroup;
     this.batchTimer = 0;
     this.qualityGov = new AdaptiveQualityGovernor({ initialTier: 3, compactMode: false });
     this.powerLimiter = createIdlePowerLimiter();
@@ -282,6 +282,7 @@ class DioramaApp {
     this.atmosphere.initEnvironment(this.renderer);
     this.worldRoot = new THREE.Group();
     this.scene.add(this.worldRoot);
+    this.scene.add(this.staticBatchGroup);
 
     this.trainSys = new TrainAndLifeSystem(this.scene);
 
@@ -697,14 +698,11 @@ class DioramaApp {
       clearTimeout(this.batchTimer);
       this.batchTimer = 0;
     }
-    if (this.staticBatchGroup) {
-      disposeStaticWorldBatch(this.staticBatchGroup);
-      this.staticBatchGroup = null;
+    if (this.staticBatchGroup && !this.staticBatchGroup.parent && this.scene) {
+      this.scene.add(this.staticBatchGroup);
     }
     const excluded = new Set(this.animatingTiles.keys());
-    const batch = buildStaticWorldBatch(this.tileGroups, excluded);
-    this.staticBatchGroup = batch;
-    this.scene.add(batch);
+    this.staticBatchMgr.rebuildDirty(this.tileGroups, excluded);
   }
 
   scheduleBatchRefresh() {
@@ -716,10 +714,11 @@ class DioramaApp {
   }
 
   rebuildAllTiles() {
-    if (this.staticBatchGroup) {
-      disposeStaticWorldBatch(this.staticBatchGroup);
-      this.staticBatchGroup = null;
+    if (this.batchTimer) {
+      clearTimeout(this.batchTimer);
+      this.batchTimer = 0;
     }
+    this.staticBatchMgr.dispose();
     for (const g of this.tileGroups) {
       if (g) disposeTileGroup(g);
     }
@@ -735,7 +734,10 @@ class DioramaApp {
       }
     }
     this.recollectDynamicRefs();
-    this.refreshStaticWorldBatch();
+    if (this.staticBatchGroup && !this.staticBatchGroup.parent && this.scene) {
+      this.scene.add(this.staticBatchGroup);
+    }
+    this.staticBatchMgr.rebuildAll(this.tileGroups, new Set(this.animatingTiles.keys()));
     this.waterSys?.updateShoreMap(this.state);
     this.atmosphere?.syncTownLights(this.state);
     this.requestShadowRefresh();
@@ -754,10 +756,6 @@ class DioramaApp {
    * 局部刷新指定坐标集合及它们四向邻居（保证海岸白浪、隧道口、石阶、铁道衔接实时同步）
    */
   rebuildAffectedRegion(coords, animateCoords = [], deferBatch = false) {
-    if (this.staticBatchGroup) {
-      disposeStaticWorldBatch(this.staticBatchGroup);
-      this.staticBatchGroup = null;
-    }
     const dirtySet = new Set();
     const addCoord = (x, z) => {
       if (this.state.inBounds(x, z)) dirtySet.add(`${x},${z}`);
@@ -770,10 +768,17 @@ class DioramaApp {
       addCoord(x, z - 1);
     }
 
-    const animSet = new Set(animateCoords.map(([x, z]) => `${x},${z}`));
+    const dirtyCoords = [];
     for (const key of dirtySet) {
       const [gx, gz] = key.split(',').map(Number);
-      this.rebuildSingleTile(gx, gz, animSet.has(key));
+      dirtyCoords.push([gx, gz]);
+    }
+    this.staticBatchMgr.markDirtyCoords(dirtyCoords);
+    this.staticBatchMgr.disposeDirtyChunks();
+
+    const animSet = new Set(animateCoords.map(([x, z]) => `${x},${z}`));
+    for (const [gx, gz] of dirtyCoords) {
+      this.rebuildSingleTile(gx, gz, animSet.has(`${gx},${gz}`));
     }
     // 局部刷新时重新统计动态引用列表（确保道口/灯塔/温泉引用无残留或缺失）
     this.recollectDynamicRefs();
@@ -887,6 +892,11 @@ class DioramaApp {
 
   dispose() {
     this._stopped = true;
+    if (this.batchTimer) {
+      clearTimeout(this.batchTimer);
+      this.batchTimer = 0;
+    }
+    this.staticBatchMgr?.dispose();
     this.trainSys?.dispose?.();
     this.sceneEffects?.dispose?.();
     this.travelerSys?.dispose?.();
@@ -4918,6 +4928,9 @@ class DioramaApp {
           popPivot.rotation.x = 0;
           popPivot.userData.noMerge = false;
           this.animatingTiles.delete(idx);
+          const gx = idx % GRID_SIZE;
+          const gz = Math.floor(idx / GRID_SIZE);
+          this.staticBatchMgr.markDirtyCoords([[gx, gz]]);
           this.scheduleBatchRefresh();
           this.requestShadowRefresh();
         } else {
@@ -4935,6 +4948,9 @@ class DioramaApp {
       if (next >= dur) {
         grp.scale.set(1, 1, 1);
         this.animatingTiles.delete(idx);
+        const gx = idx % GRID_SIZE;
+        const gz = Math.floor(idx / GRID_SIZE);
+        this.staticBatchMgr.markDirtyCoords([[gx, gz]]);
         this.scheduleBatchRefresh();
       } else {
         const p = next / dur;

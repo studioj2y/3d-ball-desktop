@@ -26,6 +26,11 @@ JS_ORDER_SS = [
     "js/proceduralTextures.js",
     "js/waterMath.js",
     "js/waterSystem.js",
+    "js/meshMaterials.js",
+    "js/staticWorldBatch.js",
+    "js/meshDioramaBase.js",
+    "js/meshBuildings.js",
+    "js/meshNature.js",
     "js/meshBuilder.js",
     "js/atmosphere.js",
     "js/trainCabinRig.js",
@@ -60,6 +65,11 @@ JS_ORDER_3D = [
     "js/proceduralTextures.js",
     "js/waterMath.js",
     "js/waterSystem.js",
+    "js/meshMaterials.js",
+    "js/staticWorldBatch.js",
+    "js/meshDioramaBase.js",
+    "js/meshBuildings.js",
+    "js/meshNature.js",
     "js/meshBuilder.js",
     "js/atmosphere.js",
     "js/sceneEffects.js",
@@ -79,6 +89,9 @@ def strip_esm(code: str) -> str:
     code = re.sub(r"^\s*import\s+[\s\S]*?from\s+['\"][^'\"]+['\"];?\s*$", "", code, flags=re.MULTILINE)
     # 剥离副作用 import '...';
     code = re.sub(r"^\s*import\s+['\"][^'\"]+['\"];?\s*$", "", code, flags=re.MULTILINE)
+    # 剥离纯 barrel 重导出 export { ... } from '...'; 与 export * from '...';
+    code = re.sub(r"^\s*export\s*\{[^}]*\}\s*from\s+['\"][^'\"]+['\"];?\s*$", "", code, flags=re.MULTILINE)
+    code = re.sub(r"^\s*export\s*\*\s*(?:as\s+[A-Za-z0-9_$]+\s+)?from\s+['\"][^'\"]+['\"];?\s*$", "", code, flags=re.MULTILINE)
     # 剥离行首 export / export default
     code = re.sub(r"^\s*export\s+(?:default\s+)?", "", code, flags=re.MULTILINE)
     return escape_script_close(code).strip()
