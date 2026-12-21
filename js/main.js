@@ -1037,14 +1037,15 @@ class DioramaApp {
     if (!this.waterSys) {
       this.baseRig.updateWater(this.elapsedTime);
     }
-    this.atmosphere.update(dt, this.elapsedTime);
+    this.atmosphere.update(dt, this.elapsedTime, this.camera?.position, this.state);
     this.sceneEffects?.update?.(
       dt,
       this.atmosphere?.timeMode || 'day',
       this.activeScenes,
       this.state,
       this.audio,
-      this.atmosphere?.weatherMode || 'clear'
+      this.atmosphere?.weatherMode || 'clear',
+      this.camera?.position
     );
     this.baseRig.updateBottleAmbient(
       this.elapsedTime,

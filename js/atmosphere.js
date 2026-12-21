@@ -1,6 +1,102 @@
 import * as THREE from 'three';
+import { GRID_SIZE, TILE_SIZE, HALF_GRID, LEVEL_H, WATER_Y } from './constants.js';
+import { gridToWorld, isInsideBottle, BOTTLE_RADIUS } from './railGraph.js';
 import { mergeStaticGroupByMaterial, applyWatercolorToon } from './meshBuilder.js';
 import { pickTownLightPositions } from './uxHelpers.js';
+
+export function computeNearCameraScale(px, py, pz, camPos, innerDist = 0.75, outerDist = 1.65) {
+  if (
+    !camPos ||
+    !Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz) ||
+    !Number.isFinite(camPos.x) || !Number.isFinite(camPos.y) || !Number.isFinite(camPos.z)
+  ) {
+    return 1;
+  }
+  const d = Math.hypot(px - camPos.x, py - camPos.y, pz - camPos.z);
+  if (d <= innerDist) return 0;
+  if (d >= outerDist) return 1;
+  const t = (d - innerDist) / Math.max(1e-5, outerDist - innerDist);
+  return t * t * (3 - 2 * t);
+}
+
+export function computeCloudShadowOpacity(nightAmt = 0, sunsetAmt = 0) {
+  const dayFactor = Math.max(0, 1 - (Number(nightAmt) || 0) * 2.2 - (Number(sunsetAmt) || 0) * 1.4);
+  return 0.115 * dayFactor;
+}
+
+export function computeChimneySmokeOpacity(nightAmt = 0, sunsetAmt = 0) {
+  const fade = Math.max(0, 1 - Math.max(0, ((Number(nightAmt) || 0) - 0.35) / 0.45));
+  const duskBoost = 1 - (Number(sunsetAmt) || 0) * 0.25;
+  return 0.42 * fade * Math.max(0.5, duskBoost);
+}
+
+export function pickChimneyPositions(state, maxChimneys = 6) {
+  if (!state || typeof state.getTile !== 'function') return [];
+  const cap = Math.max(0, maxChimneys | 0);
+  if (cap === 0) return [];
+  const gridSize = Number.isFinite(state.size) ? state.size : GRID_SIZE;
+  const minDistSq = 2.2 * 2.2;
+  const picked = [];
+
+  for (let gz = 0; gz < gridSize; gz++) {
+    for (let gx = 0; gx < gridSize; gx++) {
+      if (picked.length >= cap) return picked;
+      if (!isInsideBottle(gx, gz)) continue;
+      const tile = state.getTile(gx, gz);
+      if (!tile || tile.level < 1 || !tile.building) continue;
+      const bType = tile.building.type;
+      if (bType !== 'house' && bType !== 'onsen') continue;
+
+      const { wx, wz } = gridToWorld(gx, gz);
+      const cx = wx + 0.14;
+      const cy = tile.level * LEVEL_H + (bType === 'onsen' ? 0.62 : (tile.building.floors >= 2 ? 0.88 : 0.64));
+      const cz = wz - 0.12;
+
+      let tooClose = false;
+      for (let i = 0; i < picked.length; i++) {
+        const dx = cx - picked[i].wx;
+        const dz = cz - picked[i].wz;
+        if (dx * dx + dz * dz < minDistSq) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (!tooClose) {
+        picked.push({ gx, gz, wx: cx, wy: cy, wz: cz });
+      }
+    }
+  }
+  return picked;
+}
+
+const _ATM_CLOUD_SHADOW_SEEDS = [
+  { x: -4.2, z: -3.1, sx: 3.6, sz: 2.3, rot: 0.35 },
+  { x: 1.8, z: -4.5, sx: 4.1, sz: 2.7, rot: -0.22 },
+  { x: -1.4, z: 1.6, sx: 3.2, sz: 2.1, rot: 0.58 },
+  { x: 4.4, z: 2.4, sx: 3.8, sz: 2.5, rot: 0.12 },
+  { x: -3.8, z: 4.1, sx: 2.9, sz: 2.0, rot: -0.45 },
+];
+const _ATM_CHIMNEY_MAX_PUFFS = 24;
+
+function _atmCreateCloudShadowTexture() {
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, 128, 128);
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.72)');
+  grad.addColorStop(0.78, 'rgba(255, 255, 255, 0.22)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
 
 const TIME_PRESETS = {
   day: {
@@ -60,10 +156,12 @@ const TIME_PRESETS = {
 };
 
 function createCrescentMoonTexture() {
+  if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
   ctx.clearRect(0, 0, 128, 128);
   ctx.fillStyle = '#fff3bf';
   ctx.beginPath();
@@ -91,7 +189,10 @@ export class AtmosphereSystem {
     this._timeConverged = false;
     this._envMaterials = [];
     this._cloudAccum = 0;
+    this._cloudShadowAccum = 0;
     this._weatherAccum = 0;
+    this._chimneySpawnAccum = 0;
+    this._chimneyAnchorCursor = 0;
 
     // 1. 天空渐变穹顶 + 灯光组 + 城镇夜暖点光源
     this.skyMat = new THREE.ShaderMaterial({
@@ -317,18 +418,56 @@ export class AtmosphereSystem {
     mergeStaticGroupByMaterial(beamGroup);
     scene.add(beamGroup);
 
+    // 1e. 白天海面柔光漂浮云影（InstancedMesh 5 团，无阴影/无深度写入，贴近海面滑行）
+    this._cloudShadowTex = _atmCreateCloudShadowTexture();
+    this.cloudShadowMat = new THREE.MeshBasicMaterial({
+      color: '#384c68',
+      map: this._cloudShadowTex,
+      transparent: true,
+      opacity: 0.115,
+      depthWrite: false,
+    });
+    this.cloudShadowInst = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), this.cloudShadowMat, 5);
+    this.cloudShadowInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.cloudShadowInst.castShadow = false;
+    this.cloudShadowInst.receiveShadow = false;
+    this.cloudShadowInst.frustumCulled = false;
+    this.cloudShadowInst.raycast = () => {};
+    this.cloudShadowInst.renderOrder = 1;
+    scene.add(this.cloudShadowInst);
+
+    this.cloudShadows = _ATM_CLOUD_SHADOW_SEEDS.map(s => ({
+      x: s.x,
+      z: s.z,
+      sx: s.sx,
+      sz: s.sz,
+      rot: s.rot,
+    }));
+    const csInitDummy = new THREE.Object3D();
+    for (let i = 0; i < this.cloudShadows.length; i++) {
+      const cs = this.cloudShadows[i];
+      csInitDummy.position.set(cs.x, WATER_Y + 0.025, cs.z);
+      csInitDummy.rotation.set(-Math.PI * 0.5, 0, cs.rot);
+      csInitDummy.scale.set(cs.sx, cs.sz, 1);
+      csInitDummy.updateMatrix();
+      this.cloudShadowInst.setMatrixAt(i, csInitDummy.matrix);
+    }
+    this.cloudShadowInst.instanceMatrix.needsUpdate = true;
+
     // 2. 漂浮天气粒子池（花瓣 / 雨滴 / 雪花 —— InstancedMesh 单 Draw Call）
     this.weatherParticles = [];
     this._dummy = new THREE.Object3D();
     this._weatherScale = new THREE.Vector3(1, 1, 1);
 
     const petalGeo = new THREE.BoxGeometry(0.09, 0.015, 0.06);
-    this.petalMat = new THREE.MeshBasicMaterial({ color: '#f9bfd0', transparent: true, opacity: 0.9 });
-    this.snowMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.88 });
-    this.rainMat = new THREE.MeshBasicMaterial({ color: '#c4e4ff', transparent: true, opacity: 0.52 });
+    this.petalMat = new THREE.MeshBasicMaterial({ color: '#f9bfd0', transparent: true, opacity: 0.9, depthWrite: false });
+    this.snowMat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.88, depthWrite: false });
+    this.rainMat = new THREE.MeshBasicMaterial({ color: '#c4e4ff', transparent: true, opacity: 0.52, depthWrite: false });
 
     this.weatherMesh = new THREE.InstancedMesh(petalGeo, this.petalMat, 110);
     this.weatherMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.weatherMesh.castShadow = false;
+    this.weatherMesh.receiveShadow = false;
     this.weatherMesh.frustumCulled = false;
     this.weatherMesh.raycast = () => {};
     scene.add(this.weatherMesh);
@@ -342,6 +481,9 @@ export class AtmosphereSystem {
         vy: -(0.6 + Math.random() * 0.6),
         vz: (Math.random() - 0.5) * 0.4,
         phase: Math.random() * Math.PI * 2,
+        restTimer: 0,
+        restDuration: 0,
+        restY: 0.2,
       });
     }
 
@@ -352,9 +494,12 @@ export class AtmosphereSystem {
       color: '#ffe985',
       transparent: true,
       opacity: 0,
+      depthWrite: false,
     });
     this.fireflyMesh = new THREE.InstancedMesh(ffGeo, this.ffMat, 28);
     this.fireflyMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.fireflyMesh.castShadow = false;
+    this.fireflyMesh.receiveShadow = false;
     this.fireflyMesh.frustumCulled = false;
     this.fireflyMesh.visible = false;
     this.fireflyMesh.raycast = () => {};
@@ -401,6 +546,32 @@ export class AtmosphereSystem {
       this.dustGeo,
       new THREE.MeshBasicMaterial({ color: '#fff8e0', transparent: true, opacity: 0.82, depthWrite: false }),
       40
+    );
+
+    // 5. 白天/黄昏屋顶轻烟池（预分配 24 槽位，零逐帧堆分配，无阴影/无深度写入）
+    this.chimneyAnchors = [];
+    this.chimneyPuffs = Array.from({ length: _ATM_CHIMNEY_MAX_PUFFS }, () => ({
+      active: false,
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      age: 0,
+      life: 4.2,
+      phase: 0,
+    }));
+    this.chimneySmokeMat = new THREE.MeshBasicMaterial({
+      color: '#faf5eb',
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.chimneySmokeInst = makeFxInst(
+      new THREE.SphereGeometry(0.085, 6, 5),
+      this.chimneySmokeMat,
+      _ATM_CHIMNEY_MAX_PUFFS
     );
   }
 
@@ -483,7 +654,12 @@ export class AtmosphereSystem {
     }
   }
 
+  syncChimneys(state) {
+    this.chimneyAnchors = pickChimneyPositions(state, 6);
+  }
+
   syncTownLights(state) {
+    this.syncChimneys(state);
     if (!this.townLights?.length) return;
     const picked = pickTownLightPositions(state, this.townLights.length, 2.6);
     if (picked.length === 0) {
@@ -524,6 +700,11 @@ export class AtmosphereSystem {
 
   setWeatherMode(mode) {
     this.weatherMode = mode;
+    for (let i = 0; i < this.weatherParticles.length; i++) {
+      const p = this.weatherParticles[i];
+      p.restTimer = 0;
+      p.restDuration = 0;
+    }
     if (mode === 'rain') {
       this.weatherMesh.material = this.rainMat;
       this._weatherScale.set(0.32, 16, 0.32);
@@ -586,7 +767,7 @@ export class AtmosphereSystem {
     }
   }
 
-  _updateFxBucket(list, inst, dt, kind) {
+  _updateFxBucket(list, inst, dt, kind, cameraPos = null) {
     if (list.length === 0) {
       inst.count = 0;
       inst.visible = false;
@@ -602,19 +783,20 @@ export class AtmosphereSystem {
         continue;
       }
       const prog = fp.age / fp.life;
+      let sc = 1;
       if (kind === 'steam') {
         fp.x += fp.vx * dt;
         fp.y += fp.vy * dt;
         fp.z += fp.vz * dt;
         const fade = prog < 0.62 ? 1.0 : Math.max(0.02, (1.0 - prog) / 0.38);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar((0.55 + prog * 1.25) * fade * fp.baseScale);
+        sc = (0.55 + prog * 1.25) * fade * fp.baseScale;
       } else if (kind === 'dust') {
         fp.x += fp.vx * dt;
         fp.y += fp.vy * dt;
         fp.z += fp.vz * dt;
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(Math.max(0.02, 1.0 - prog * prog));
+        sc = Math.max(0.02, 1.0 - prog * prog);
       } else {
         fp.vy -= 1.05 * dt;
         fp.x += fp.vx * dt;
@@ -624,8 +806,10 @@ export class AtmosphereSystem {
         fp.rz += 2.6 * dt;
         const fade = prog < 0.7 ? 1.0 : Math.max(0.02, (1.0 - prog) / 0.3);
         dummy.rotation.set(fp.rx, 0, fp.rz);
-        dummy.scale.setScalar(fade);
+        sc = fade;
       }
+      const camScale = computeNearCameraScale(fp.x, fp.y, fp.z, cameraPos, 0.65, 1.45);
+      dummy.scale.setScalar(sc * camScale);
       dummy.position.set(fp.x, fp.y, fp.z);
       dummy.updateMatrix();
       inst.setMatrixAt(i, dummy.matrix);
@@ -652,7 +836,7 @@ export class AtmosphereSystem {
     this.dirLight.position.copy(this._shadowCenter).add(this._sunOffset);
   }
 
-  update(dt, time) {
+  update(dt, time, cameraPos = null, state = null) {
     const target = TIME_PRESETS[this.timeMode] || TIME_PRESETS.day;
     if (!this._timeConverged) {
       const lerpSpeed = Math.min(1, dt * 3.2);
@@ -753,27 +937,66 @@ export class AtmosphereSystem {
       this.cloudInst.instanceMatrix.needsUpdate = true;
     }
 
+    // 白天海面云影飘动（30Hz 节流，黄昏与夜晚自动淡隐）
+    const csOp = computeCloudShadowOpacity(this.currentNightAmt, this.currentSunsetAmt);
+    this.cloudShadowMat.opacity = csOp;
+    this.cloudShadowInst.visible = csOp > 0.004;
+    if (this.cloudShadowInst.visible) {
+      this._cloudShadowAccum += dt;
+      if (this._cloudShadowAccum >= 0.032) {
+        const csDt = this._cloudShadowAccum;
+        this._cloudShadowAccum = 0;
+        const maxR = BOTTLE_RADIUS - 1.6;
+        const dummy = this._dummy;
+        for (let i = 0; i < this.cloudShadows.length; i++) {
+          const cs = this.cloudShadows[i];
+          cs.x += 0.38 * csDt;
+          cs.z += 0.14 * csDt;
+          let r = Math.hypot(cs.x, cs.z);
+          if (r > maxR) {
+            if (cs.x * 0.38 + cs.z * 0.14 > 0) {
+              const scaleBack = (maxR * 0.96) / r;
+              cs.x = -cs.x * scaleBack;
+              cs.z = -cs.z * scaleBack;
+            } else {
+              const scaleClamp = (maxR * 0.96) / r;
+              cs.x *= scaleClamp;
+              cs.z *= scaleClamp;
+            }
+            r = Math.hypot(cs.x, cs.z);
+          }
+          const edgeBlend = Math.min(1, Math.max(0.15, (maxR - r) / 1.1));
+          dummy.position.set(cs.x, WATER_Y + 0.025, cs.z);
+          dummy.rotation.set(-Math.PI * 0.5, 0, cs.rot);
+          dummy.scale.set(cs.sx * edgeBlend, cs.sz * edgeBlend, 1);
+          dummy.updateMatrix();
+          this.cloudShadowInst.setMatrixAt(i, dummy.matrix);
+        }
+        this.cloudShadowInst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
     // 夜晚萤火虫漂浮与呼吸闪烁
     const showFirefly = this.currentNightAmt > 0.35;
     this.fireflyMesh.visible = showFirefly;
     if (showFirefly) {
       this.ffMat.opacity = Math.max(0, (this.currentNightAmt - 0.35) / 0.65) * (0.55 + 0.4 * Math.sin(time * 3.5));
       this._dummy.rotation.set(0, 0, 0);
-      this._dummy.scale.set(1, 1, 1);
       for (let i = 0; i < this.fireflies.length; i++) {
         const f = this.fireflies[i];
-        this._dummy.position.set(
-          f.bx + Math.sin(time * 0.8 + f.phase) * 0.45,
-          f.by + Math.sin(time * 1.3 + f.phase) * 0.25,
-          f.bz + Math.cos(time * 0.7 + f.phase) * 0.45
-        );
+        const fx = f.bx + Math.sin(time * 0.8 + f.phase) * 0.45;
+        const fy = f.by + Math.sin(time * 1.3 + f.phase) * 0.25;
+        const fz = f.bz + Math.cos(time * 0.7 + f.phase) * 0.45;
+        const camScale = computeNearCameraScale(fx, fy, fz, cameraPos, 0.65, 1.45);
+        this._dummy.position.set(fx, fy, fz);
+        this._dummy.scale.setScalar(camScale);
         this._dummy.updateMatrix();
         this.fireflyMesh.setMatrixAt(i, this._dummy.matrix);
       }
       this.fireflyMesh.instanceMatrix.needsUpdate = true;
     }
 
-    // 天气粒子更新（樱花/雪花按 30Hz 节流上传矩阵，暴雨保持满帧丝滑）
+    // 天气粒子更新（樱花/雪花按 30Hz 节流上传矩阵且落地短暂停留，暴雨满帧丝滑且不落地停留）
     const activeWeather = this.weatherMode !== 'clear';
     this.weatherMesh.visible = activeWeather;
     if (activeWeather) {
@@ -782,28 +1005,78 @@ export class AtmosphereSystem {
       if (this._weatherAccum >= weatherStep) {
         const wDt = this._weatherAccum;
         this._weatherAccum = 0;
-        this._dummy.scale.copy(this._weatherScale);
+        const wsx = this._weatherScale.x;
+        const wsy = this._weatherScale.y;
+        const wsz = this._weatherScale.z;
+        const hasState = Boolean(state && typeof state.getTile === 'function');
         for (let i = 0; i < this.weatherParticles.length; i++) {
           const p = this.weatherParticles[i];
           if (this.weatherMode === 'rain') {
+            p.restTimer = 0;
             p.y -= 7.8 * wDt;
             p.x -= 1.0 * wDt;
+            if (p.y < 0.2) {
+              p.y = 6.6 + Math.random() * 1.8;
+              p.x = (Math.random() - 0.5) * 16;
+              p.z = (Math.random() - 0.5) * 16;
+            }
+            const camScale = computeNearCameraScale(p.x, p.y, p.z, cameraPos, 0.75, 1.65);
             this._dummy.rotation.set(0, 0, 0.14);
-          } else if (this.weatherMode === 'snow') {
-            p.y -= 0.95 * wDt;
-            p.x += Math.sin(time * 1.4 + p.phase) * 0.35 * wDt;
-            p.z += Math.cos(time * 1.1 + p.phase) * 0.3 * wDt;
-            this._dummy.rotation.set(0, 0, 0);
+            this._dummy.scale.set(wsx * camScale, wsy * camScale, wsz * camScale);
+          } else if (p.restTimer > 0) {
+            p.restTimer -= wDt;
+            if (p.restTimer <= 0) {
+              p.restTimer = 0;
+              p.restDuration = 0;
+              p.y = 6.6 + Math.random() * 1.8;
+              p.x = (Math.random() - 0.5) * 16;
+              p.z = (Math.random() - 0.5) * 16;
+              const camScale = computeNearCameraScale(p.x, p.y, p.z, cameraPos, 0.65, 1.45);
+              if (this.weatherMode === 'snow') {
+                this._dummy.rotation.set(0, 0, 0);
+              } else {
+                this._dummy.rotation.set(time * 2.2 + p.phase, 0, time * 1.7 + p.phase);
+              }
+              this._dummy.scale.set(wsx * camScale, wsy * camScale, wsz * camScale);
+            } else {
+              p.y = p.restY;
+              const fadeWindow = Math.max(1e-4, p.restDuration * 0.35);
+              const restFade = p.restTimer < fadeWindow ? Math.max(0, p.restTimer / fadeWindow) : 1;
+              const camScale = computeNearCameraScale(p.x, p.y, p.z, cameraPos, 0.65, 1.45);
+              const s = restFade * camScale;
+              this._dummy.rotation.set(0, p.phase, 0);
+              this._dummy.scale.set(wsx * s, wsy * s, wsz * s);
+            }
           } else {
-            p.y -= 0.65 * wDt;
-            p.x += (0.45 + Math.sin(time * 1.8 + p.phase) * 0.35) * wDt;
-            p.z += Math.cos(time * 1.3 + p.phase) * 0.28 * wDt;
-            this._dummy.rotation.set(time * 2.2 + p.phase, 0, time * 1.7 + p.phase);
-          }
-          if (p.y < 0.2) {
-            p.y = 6.6 + Math.random() * 1.8;
-            p.x = (Math.random() - 0.5) * 16;
-            p.z = (Math.random() - 0.5) * 16;
+            if (this.weatherMode === 'snow') {
+              p.y -= 0.95 * wDt;
+              p.x += Math.sin(time * 1.4 + p.phase) * 0.35 * wDt;
+              p.z += Math.cos(time * 1.1 + p.phase) * 0.3 * wDt;
+              this._dummy.rotation.set(0, 0, 0);
+            } else {
+              p.y -= 0.65 * wDt;
+              p.x += (0.45 + Math.sin(time * 1.8 + p.phase) * 0.35) * wDt;
+              p.z += Math.cos(time * 1.3 + p.phase) * 0.28 * wDt;
+              this._dummy.rotation.set(time * 2.2 + p.phase, 0, time * 1.7 + p.phase);
+            }
+            let surfY = 0.2;
+            if (hasState) {
+              const gx = Math.round(p.x / TILE_SIZE + HALF_GRID);
+              const gz = Math.round(p.z / TILE_SIZE + HALF_GRID);
+              const tile = state.getTile(gx, gz);
+              surfY = tile ? Math.max(WATER_Y + 0.03, tile.level * LEVEL_H + 0.03) : WATER_Y + 0.03;
+            }
+            if (p.y <= surfY) {
+              p.y = surfY;
+              p.restY = surfY;
+              p.restDuration = this.weatherMode === 'snow'
+                ? (1.8 + Math.random() * 1.2)
+                : (2.2 + Math.random() * 1.6);
+              p.restTimer = p.restDuration;
+              this._dummy.rotation.set(0, p.phase, 0);
+            }
+            const camScale = computeNearCameraScale(p.x, p.y, p.z, cameraPos, 0.65, 1.45);
+            this._dummy.scale.set(wsx * camScale, wsy * camScale, wsz * camScale);
           }
           this._dummy.position.set(p.x, p.y, p.z);
           this._dummy.updateMatrix();
@@ -813,9 +1086,81 @@ export class AtmosphereSystem {
       }
     }
 
+    // 白天/黄昏屋顶轻烟更新（夜晚自动消隐）
+    const smOp = computeChimneySmokeOpacity(this.currentNightAmt, this.currentSunsetAmt);
+    this.chimneySmokeMat.opacity = smOp;
+    if (smOp <= 0.01 || this.chimneyAnchors.length === 0) {
+      for (let i = 0; i < this.chimneyPuffs.length; i++) {
+        this.chimneyPuffs[i].active = false;
+      }
+      this._chimneySpawnAccum = 0;
+      this.chimneySmokeInst.count = 0;
+      this.chimneySmokeInst.visible = false;
+    } else {
+      this._chimneySpawnAccum += dt;
+      while (this._chimneySpawnAccum >= 0.75) {
+        this._chimneySpawnAccum -= 0.75;
+        let slot = null;
+        for (let i = 0; i < this.chimneyPuffs.length; i++) {
+          if (!this.chimneyPuffs[i].active) {
+            slot = this.chimneyPuffs[i];
+            break;
+          }
+        }
+        if (!slot) break;
+        const anc = this.chimneyAnchors[this._chimneyAnchorCursor % this.chimneyAnchors.length];
+        this._chimneyAnchorCursor++;
+        slot.active = true;
+        slot.x = anc.wx + (Math.random() - 0.5) * 0.04;
+        slot.y = anc.wy;
+        slot.z = anc.wz + (Math.random() - 0.5) * 0.04;
+        slot.vx = 0.075 + (Math.random() - 0.5) * 0.02;
+        slot.vy = 0.24 + Math.random() * 0.04;
+        slot.vz = 0.028 + (Math.random() - 0.5) * 0.02;
+        slot.age = 0;
+        slot.life = 3.9 + Math.random() * 0.6;
+        slot.phase = Math.random() * Math.PI * 2;
+      }
+      if (this._chimneySpawnAccum > 2.25) this._chimneySpawnAccum = 0;
+
+      let puffCount = 0;
+      const dummy = this._dummy;
+      for (let i = 0; i < this.chimneyPuffs.length; i++) {
+        const pf = this.chimneyPuffs[i];
+        if (!pf.active) continue;
+        pf.age += dt;
+        if (pf.age >= pf.life) {
+          pf.active = false;
+          continue;
+        }
+        const prog = pf.age / pf.life;
+        pf.x += (pf.vx + Math.sin(time * 1.15 + pf.phase) * 0.035) * dt;
+        pf.y += pf.vy * dt;
+        pf.z += (pf.vz + Math.cos(time * 0.95 + pf.phase) * 0.03) * dt;
+
+        const baseScale = prog < 0.65
+          ? 0.25 + (prog / 0.65) * 1.2
+          : 1.45 * Math.max(0, (1 - prog) / 0.35);
+        const camScale = computeNearCameraScale(pf.x, pf.y, pf.z, cameraPos, 0.65, 1.45);
+        const sc = baseScale * camScale;
+
+        dummy.position.set(pf.x, pf.y, pf.z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(sc, sc * 0.88, sc);
+        dummy.updateMatrix();
+        this.chimneySmokeInst.setMatrixAt(puffCount, dummy.matrix);
+        puffCount++;
+      }
+      this.chimneySmokeInst.count = puffCount;
+      this.chimneySmokeInst.visible = puffCount > 0;
+      if (puffCount > 0) {
+        this.chimneySmokeInst.instanceMatrix.needsUpdate = true;
+      }
+    }
+
     // 特效粒子池更新
-    this._updateFxBucket(this.steamList, this.steamInst, dt, 'steam');
-    this._updateFxBucket(this.petalFxList, this.petalFxInst, dt, 'petal');
-    this._updateFxBucket(this.dustList, this.dustInst, dt, 'dust');
+    this._updateFxBucket(this.steamList, this.steamInst, dt, 'steam', cameraPos);
+    this._updateFxBucket(this.petalFxList, this.petalFxInst, dt, 'petal', cameraPos);
+    this._updateFxBucket(this.dustList, this.dustInst, dt, 'dust', cameraPos);
   }
 }

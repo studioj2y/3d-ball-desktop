@@ -1,7 +1,8 @@
 import * as THREE from 'three';
-import { LEVEL_H, WATER_Y } from './constants.js';
+import { LEVEL_H, WATER_Y, TILE_SIZE, HALF_GRID } from './constants.js';
 import { gridToWorld, isInsideBottle, BOTTLE_RADIUS } from './railGraph.js';
 import { sampleRoadSurfaceY } from './sceneRules.js';
+import { computeNearCameraScale } from './atmosphere.js';
 
 const _SE_MAX_FIREWORK_PARTICLES = 260;
 const _SE_MAX_PETAL_PARTICLES = 120;
@@ -304,6 +305,9 @@ export class SceneEffectsSystem {
       phase: 0,
       age: 0,
       life: 1,
+      restTimer: 0,
+      restDuration: 0,
+      restY: 0,
     }));
     this._dummy = new THREE.Object3D();
 
@@ -677,6 +681,9 @@ export class SceneEffectsSystem {
     p.phase = Math.random() * Math.PI * 2;
     p.age = 0;
     p.life = life;
+    p.restTimer = 0;
+    p.restDuration = 0;
+    p.restY = 0;
   }
 
   /**
@@ -719,6 +726,9 @@ export class SceneEffectsSystem {
       p.phase = Math.random() * Math.PI * 2;
       p.age = 0;
       p.life = 1.85 + Math.random() * 0.55;
+      p.restTimer = 0;
+      p.restDuration = 0;
+      p.restY = 0;
     }
   }
 
@@ -810,7 +820,7 @@ export class SceneEffectsSystem {
     return true;
   }
 
-  update(dt, timeMode, activeScenes, state, audio, weatherMode = 'clear') {
+  update(dt, timeMode, activeScenes, state, audio, weatherMode = 'clear', cameraPos = null) {
     const stepDt = Math.max(0, Math.min(0.1, Number.isFinite(dt) ? dt : 0));
     this._elapsedSec += stepDt;
 
@@ -939,20 +949,40 @@ export class SceneEffectsSystem {
       this._petalSpawnAccum = 0;
     }
 
-    // 4. 更新花瓣粒子池并写入 InstancedMesh（零分配）
+    // 4. 更新花瓣粒子池并写入 InstancedMesh（零分配，溪流花瓣落地短暂停留并支持近相机淡隐）
     let petalActiveCount = 0;
     const dummy = this._dummy;
+    const hasState = Boolean(state && typeof state.getTile === 'function');
     for (let i = 0; i < _SE_MAX_PETAL_PARTICLES; i++) {
       const p = this._petalPool[i];
       if (!p.active) continue;
-      p.age += stepDt;
-      if (p.age >= p.life) {
-        p.active = false;
+
+      if (p.restTimer > 0) {
+        p.restTimer -= stepDt;
+        if (p.restTimer <= 0) {
+          p.restTimer = 0;
+          p.restDuration = 0;
+          p.active = false;
+          continue;
+        }
+        p.y = p.restY;
+        const restFade = p.restTimer < 0.5 ? Math.max(0, p.restTimer / 0.5) : 1.0;
+        const camScale = computeNearCameraScale(p.x, p.y, p.z, cameraPos, 0.65, 1.45);
+        dummy.position.set(p.x, p.y, p.z);
+        dummy.rotation.set(0, p.phase, 0);
+        dummy.scale.setScalar(restFade * camScale);
+        dummy.updateMatrix();
+        this.petalInst.setMatrixAt(petalActiveCount, dummy.matrix);
+        petalActiveCount++;
         continue;
       }
 
-      const prog = p.age / p.life;
+      p.age += stepDt;
       if (p.isBurst) {
+        if (p.age >= p.life) {
+          p.active = false;
+          continue;
+        }
         p.vy -= 0.72 * stepDt;
         p.x += (p.vx + Math.sin(this._elapsedSec * p.swayFreq + p.phase) * p.swayAmp) * stepDt;
         p.y += Math.max(-0.48, p.vy) * stepDt;
@@ -962,14 +992,45 @@ export class SceneEffectsSystem {
         p.x += (p.vx + sway * 0.55) * stepDt;
         p.y += p.vy * stepDt;
         p.z += (p.vz + Math.cos(this._elapsedSec * p.swayFreq * 0.85 + p.phase) * p.swayAmp * 0.55) * stepDt;
+
+        let surfY = WATER_Y + 0.03;
+        if (hasState) {
+          const gx = Math.round(p.x / TILE_SIZE + HALF_GRID);
+          const gz = Math.round(p.z / TILE_SIZE + HALF_GRID);
+          const tile = state.getTile(gx, gz);
+          if (tile) {
+            surfY = Math.max(WATER_Y + 0.03, tile.level * LEVEL_H + 0.03);
+          }
+        }
+        if (p.y <= surfY) {
+          p.y = surfY;
+          p.restY = surfY;
+          p.restDuration = 1.35 + Math.random() * 0.35;
+          p.restTimer = p.restDuration;
+          const camScale = computeNearCameraScale(p.x, p.y, p.z, cameraPos, 0.65, 1.45);
+          dummy.position.set(p.x, p.y, p.z);
+          dummy.rotation.set(0, p.phase, 0);
+          dummy.scale.setScalar(camScale);
+          dummy.updateMatrix();
+          this.petalInst.setMatrixAt(petalActiveCount, dummy.matrix);
+          petalActiveCount++;
+          continue;
+        }
+        if (p.age >= p.life) {
+          p.active = false;
+          continue;
+        }
       }
+
       p.rx += 2.6 * stepDt;
       p.ry += 1.9 * stepDt;
       p.rz += 2.2 * stepDt;
 
+      const prog = p.age / p.life;
       const fadeIn = Math.min(1, prog / 0.14);
       const fadeOut = prog < 0.7 ? 1.0 : Math.max(0.02, (1 - prog) / 0.3);
-      const sc = fadeIn * fadeOut;
+      const camScale = computeNearCameraScale(p.x, p.y, p.z, cameraPos, 0.65, 1.45);
+      const sc = fadeIn * fadeOut * camScale;
 
       dummy.position.set(p.x, p.y, p.z);
       dummy.rotation.set(p.rx, p.ry, p.rz);
@@ -1140,7 +1201,8 @@ export class SceneEffectsSystem {
       const fadeIn = Math.min(1, prog / 0.18);
       const fadeOut = prog < 0.68 ? 1.0 : Math.max(0.02, (1 - prog) / 0.32);
       const grow = s.startScale + (s.endScale - s.startScale) * prog;
-      const sc = grow * fadeIn * fadeOut;
+      const camScale = computeNearCameraScale(s.x, s.y, s.z, cameraPos, 0.65, 1.45);
+      const sc = grow * fadeIn * fadeOut * camScale;
 
       dummy.position.set(s.x, s.y, s.z);
       dummy.rotation.set(0, 0, 0);
