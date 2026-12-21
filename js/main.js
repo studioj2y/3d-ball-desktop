@@ -1063,6 +1063,7 @@ class DioramaApp {
       {
         onRailClack: spd => this.audio.playRailClack(spd),
         onCrossingBell: () => this.audio.playCrossingBell(),
+        onPossessFootstep: (surface, foot, seed) => this.audio.playFootstep(surface, foot, seed),
         onStationStop: headPos => {
           if (isIntroScreenOpen()) return;
           this.audio.playStationChime();

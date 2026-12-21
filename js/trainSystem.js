@@ -5,9 +5,11 @@ import {
 } from './constants.js';
 import {
   gridToWorld,
+  worldToGrid,
   pickExitDir,
   BOTTLE_RADIUS,
 } from './railGraph.js';
+import { pickFootstepSurface } from './audioEngine.js';
 import { applyWatercolorToon } from './meshMaterials.js';
 import { onTwos, MOTION_EASE } from './motionAndQuality.js';
 import { sampleRoadSurfaceY } from './sceneRules.js';
@@ -590,6 +592,7 @@ export class TrainAndLifeSystem {
 
               if (boardedTrain) {
                 ps.phase = 'ride';
+                ps.stepAccum = 0;
                 ps.rideTrainId = boardedTrain.id;
                 ps.rideCarIdx = pickRideCarIndex(boardedTrain);
                 ps.rideViewMode = 'cabin';
@@ -880,6 +883,7 @@ export class TrainAndLifeSystem {
                       const poiKind = ps.routePoi?.kind || null;
                       if (poiKind === 'station' && this.trains.some(t => t.active)) {
                         ps.phase = 'waitStation';
+                        ps.stepAccum = 0;
                         ps.waitTimer = 0;
                         ps.stationCell = { x: ps.routePoi.lookX, z: ps.routePoi.lookZ };
                         ps.stationRoadCell = { x: ps.routePoi.x, z: ps.routePoi.z };
@@ -899,6 +903,7 @@ export class TrainAndLifeSystem {
                         }
                       } else {
                         ps.waitTimer = 3.0 + Math.random() * 2.0;
+                        ps.stepAccum = 0;
                         let arrAction = 'emote';
                         if (
                           poiKind === 'shrine' ||
@@ -959,6 +964,21 @@ export class TrainAndLifeSystem {
                         const walkPhase = time * v.hopFreq + v.phase;
                         hop = Math.abs(Math.sin(walkPhase)) * v.hopAmp;
                         waddleZ = Math.sin(walkPhase) * 0.055;
+                        if (ps.phase === 'walk' && v.action === 'walk') {
+                          ps.stepAccum = (ps.stepAccum || 0) + walkSpeed * dt;
+                          while (ps.stepAccum >= 0.42) {
+                            ps.stepAccum -= 0.42;
+                            const g = worldToGrid(v.rawX, v.rawZ);
+                            const tile = state?.inBounds?.(g.gx, g.gz)
+                              ? state.getTile(g.gx, g.gz)
+                              : (curNode ? state?.getTile?.(curNode.x, curNode.z) : null);
+                            const surface = pickFootstepSurface(tile);
+                            const foot = (ps.stepIndex || 0) & 1;
+                            const seed = (ps.stepIndex || 0) + 1;
+                            ps.stepIndex = seed;
+                            callbacks?.onPossessFootstep?.(surface, foot, seed);
+                          }
+                        }
                       }
                     }
                   }

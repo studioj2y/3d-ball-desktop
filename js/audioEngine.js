@@ -8,14 +8,68 @@ const MUSIC_NOTES = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5];
 const _AE_SEAGULL_COOLDOWN_SEC = 1.2;
 const _AE_FIREFLY_COOLDOWN_SEC = 0.8;
 const _AE_FIREFLY_NOTES = [1046.5, 1174.66, 1318.51, 1567.98, 1760.0];
+const _AE_LIMITER_CURVE_LEN = 1025;
+const _AE_LIMITER_CEILING = 0.855;
+
+export const AUDIO_FOOTSTEP_SURFACES = {
+  grass: { bedHz: 1100, bedQ: 0.6, modes: [700, 1300], lpHz: 1700, knock: 0, gain: 0.9 },
+  path: { bedHz: 1400, bedQ: 0.6, modes: [900, 1700], lpHz: 2100, knock: 0, gain: 1.0 },
+  wood: { bedHz: 800, bedQ: 0.7, modes: [420, 950], lpHz: 1600, knock: 0.5, gain: 1.0 },
+  water: { bedHz: 900, bedQ: 0.6, modes: [650, 1300], lpHz: 1700, knock: 0, gain: 0.6 },
+};
+
+export function computeSpatialAttenuation(distance, falloff = 9) {
+  const d = Number.isFinite(distance) && distance > 0 ? distance : 0;
+  const f = Number.isFinite(falloff) && falloff > 0 ? falloff : 9;
+  const ratio = d / f;
+  const rawGain = 1 / (1 + Math.pow(ratio, 4));
+  const audible = rawGain >= 0.03;
+  const gain = audible ? rawGain : 0;
+  const air = Math.min(1, d / (2 * f));
+  return { gain, air, audible };
+}
+
+export function pickFootstepSurface(tile) {
+  if (!tile) return 'water';
+  if (tile.road && (Number(tile.level) || 0) === 0) return 'wood';
+  if (tile.road) return 'path';
+  if ((Number(tile.level) || 0) >= 1) return 'grass';
+  return 'water';
+}
+
+export function computeSoftKneeSample(x, knee = 0.6) {
+  if (!Number.isFinite(x)) return 0;
+  const k = Math.max(0.1, Math.min(0.95, Number.isFinite(knee) ? knee : 0.6));
+  const ax = Math.abs(x);
+  if (ax <= k) return x;
+  const y = k + (1 - k) * Math.tanh((ax - k) / (1 - k));
+  return x < 0 ? -y : y;
+}
+
+export function computeFootstepPitchFactor(foot = 0, seed = 0) {
+  const f = Number.isFinite(foot) ? Math.trunc(foot) : 0;
+  const s = Number.isFinite(seed) ? Math.trunc(seed) : 0;
+  let h = (Math.imul(f ^ 0x9e3779b9, 2654435761) ^ Math.imul(s + 1, 2246822519)) >>> 0;
+  h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
+  h = (h ^ (h >>> 13)) >>> 0;
+  const u = (h / 4294967295) * 2 - 1;
+  const baseSt = (f & 1) === 0 ? -0.5 : 0.5;
+  const st = baseSt + u * 1.2;
+  return Math.max(0.85, Math.min(1.15, Math.pow(2, st / 12)));
+}
 
 export class AudioEngine {
   constructor() {
     this.ctx = null;
     this.masterGain = null;
     this.sfxGain = null;
+    this.sfxBus = null;
+    this.sfxLimiter = null;
     this.ambientGain = null;
     this.musicGain = null;
+    this._activeSfxVoices = 0;
+    this.maxSfxVoices = 10;
+    this._sfxVoiceEpoch = 0;
 
     this.settings = {
       sfxEnabled: true,
@@ -66,6 +120,23 @@ export class AudioEngine {
 
       this.sfxGain = this.ctx.createGain();
       this.sfxGain.connect(this.masterGain);
+
+      this.sfxBus = this.ctx.createGain();
+      if (typeof this.ctx.createWaveShaper === 'function') {
+        this.sfxLimiter = this.ctx.createWaveShaper();
+        const curve = new Float32Array(_AE_LIMITER_CURVE_LEN);
+        for (let i = 0; i < _AE_LIMITER_CURVE_LEN; i++) {
+          const x = (i / (_AE_LIMITER_CURVE_LEN - 1)) * 2 - 1;
+          curve[i] = computeSoftKneeSample(x, 0.6) * _AE_LIMITER_CEILING;
+        }
+        this.sfxLimiter.curve = curve;
+        this.sfxLimiter.oversample = 'none';
+        this.sfxBus.connect(this.sfxLimiter);
+        this.sfxLimiter.connect(this.sfxGain);
+      } else {
+        this.sfxLimiter = null;
+        this.sfxBus.connect(this.sfxGain);
+      }
 
       this.ambientGain = this.ctx.createGain();
       this.ambientGain.connect(this.masterGain);
@@ -354,6 +425,22 @@ export class AudioEngine {
     }
     this.ambientFilter = null;
     this.bgmFilter = null;
+    if (this.sfxBus) {
+      try {
+        this.sfxBus.disconnect();
+      } catch {}
+      this.sfxBus = null;
+    }
+    if (this.sfxLimiter) {
+      try {
+        this.sfxLimiter.disconnect();
+      } catch {}
+      this.sfxLimiter = null;
+    }
+    this._lastSeagullAt = -Infinity;
+    this._lastFireflyAt = -Infinity;
+    this._activeSfxVoices = 0;
+    this._sfxVoiceEpoch++;
     if (this.ctx) {
       const closing = this.ctx;
       this.ctx = null;
@@ -408,12 +495,124 @@ export class AudioEngine {
     osc2.stop(now + 1.5);
   }
 
+  _releaseSfxVoice() {
+    this._activeSfxVoices = Math.max(0, (this._activeSfxVoices || 0) - 1);
+  }
+
+  _acquireSfxVoice() {
+    const cap = Number.isFinite(this.maxSfxVoices) ? this.maxSfxVoices : 10;
+    if ((this._activeSfxVoices || 0) >= cap) return false;
+    this._activeSfxVoices = (this._activeSfxVoices || 0) + 1;
+    const epoch = this._sfxVoiceEpoch;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (epoch !== this._sfxVoiceEpoch) return;
+      this._releaseSfxVoice();
+    };
+  }
+
+  /**
+   * 附身第一人称散步轻柔材质脚步声（仅限主动行走，走 sfxBus 软限幅并受并发声部上限约束）
+   */
+  playFootstep(surface = 'path', foot = 0, seed = 0) {
+    if (this._disposed || !this.ctx || !this.settings.sfxEnabled || !this.noiseBuffer) return false;
+    if (this.ctx.state && this.ctx.state !== 'running') return false;
+    const release = this._acquireSfxVoice();
+    if (!release) return false;
+
+    const now = this.ctx.currentTime;
+    const spec = AUDIO_FOOTSTEP_SURFACES[surface] || AUDIO_FOOTSTEP_SURFACES.path;
+    const pitch = computeFootstepPitchFactor(foot, seed);
+    const out = this.sfxBus || this.sfxGain;
+    let dest = out;
+
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      const panVal = (Math.trunc(Number(foot) || 0) & 1) === 0 ? -0.035 : 0.035;
+      if (panner.pan && typeof panner.pan.setValueAtTime === 'function') {
+        panner.pan.setValueAtTime(panVal, now);
+      } else if (panner.pan) {
+        panner.pan.value = panVal;
+      }
+      panner.connect(out);
+      dest = panner;
+    }
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    if (src.playbackRate) {
+      if (typeof src.playbackRate.setValueAtTime === 'function') {
+        src.playbackRate.setValueAtTime(pitch, now);
+      } else {
+        src.playbackRate.value = pitch;
+      }
+    }
+
+    const hpf = this.ctx.createBiquadFilter();
+    hpf.type = 'highpass';
+    hpf.frequency.setValueAtTime(300, now);
+
+    const bpf = this.ctx.createBiquadFilter();
+    bpf.type = 'bandpass';
+    bpf.frequency.setValueAtTime(spec.bedHz * pitch, now);
+    if (bpf.Q) {
+      if (typeof bpf.Q.setValueAtTime === 'function') {
+        bpf.Q.setValueAtTime(spec.bedQ, now);
+      } else {
+        bpf.Q.value = spec.bedQ;
+      }
+    }
+
+    const lpf = this.ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(spec.lpHz * Math.sqrt(pitch), now);
+
+    const env = this.ctx.createGain();
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(0.024 * spec.gain, now + 0.0035);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + 0.072);
+
+    src.connect(hpf);
+    hpf.connect(bpf);
+    bpf.connect(lpf);
+    lpf.connect(env);
+    env.connect(dest);
+
+    src.onended = release;
+    const bufDur = Number.isFinite(this.noiseBuffer.duration) ? this.noiseBuffer.duration : 3;
+    const maxOffset = Math.max(0, bufDur - 0.12);
+    const offset = maxOffset > 0
+      ? Math.abs(Math.trunc(Number(seed) || 0) * 0.37 + Math.trunc(Number(foot) || 0) * 0.19) % maxOffset
+      : 0;
+    src.start(now, offset, 0.076);
+
+    if (spec.knock > 0) {
+      const kOsc = this.ctx.createOscillator();
+      const kGain = this.ctx.createGain();
+      kOsc.type = 'triangle';
+      kOsc.frequency.setValueAtTime(560 * pitch, now);
+      kOsc.frequency.exponentialRampToValueAtTime(340 * pitch, now + 0.045);
+      kGain.gain.setValueAtTime(0.0001, now);
+      kGain.gain.linearRampToValueAtTime(0.011 * spec.knock, now + 0.003);
+      kGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+      kOsc.connect(kGain);
+      kGain.connect(dest);
+      kOsc.start(now);
+      kOsc.stop(now + 0.05);
+    }
+
+    return true;
+  }
+
   /**
    * 建造卡林巴琴键+木块敲击音（连续拖拽时音高沿五声音阶温柔递增）
    */
   playBuildPop(kind = 'build') {
     this.unlock();
     if (!this.ctx || !this.settings.sfxEnabled) return;
+    const sfxOut = this.sfxBus || this.sfxGain;
     const now = this.ctx.currentTime;
     if (now - this.lastBuildTime < 0.85) {
       this.buildStep = (this.buildStep + 1) % PENTA_FREQS.length;
@@ -434,7 +633,7 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
 
     osc.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(sfxOut);
     osc.start(now);
     osc.stop(now + 0.2);
 
@@ -452,7 +651,7 @@ export class AudioEngine {
       pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
       pSrc.connect(pFilter);
       pFilter.connect(pGain);
-      pGain.connect(this.sfxGain);
+      pGain.connect(sfxOut);
       const offset = (this.buildStep * 0.31) % Math.max(0.1, this.noiseBuffer.duration - 0.1);
       pSrc.start(now, offset, 0.065);
     }
@@ -466,7 +665,7 @@ export class AudioEngine {
       hGain.gain.linearRampToValueAtTime(0.06, now + 0.015);
       hGain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
       hOsc.connect(hGain);
-      hGain.connect(this.sfxGain);
+      hGain.connect(sfxOut);
       hOsc.start(now);
       hOsc.stop(now + 0.16);
     }
@@ -498,7 +697,7 @@ export class AudioEngine {
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
 
     osc.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this.sfxBus || this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.12);
   }
@@ -509,6 +708,7 @@ export class AudioEngine {
   playPickSample() {
     this.unlock();
     if (!this.ctx || !this.settings.sfxEnabled) return;
+    const sfxOut = this.sfxBus || this.sfxGain;
     const now = this.ctx.currentTime;
     const notes = [660, 880];
     notes.forEach((freq, idx) => {
@@ -521,7 +721,7 @@ export class AudioEngine {
       g.gain.linearRampToValueAtTime(0.14, t + 0.01);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(t);
       osc.stop(t + 0.12);
     });
@@ -532,6 +732,7 @@ export class AudioEngine {
    */
   playRailClack(speedMult = 1) {
     if (!this.ctx || !this.settings.sfxEnabled || this.ctx.state !== 'running') return;
+    const sfxOut = this.sfxBus || this.sfxGain;
     const now = this.ctx.currentTime;
     const vol = Math.min(0.11, 0.045 + speedMult * 0.025);
     for (const offset of [0, 0.085]) {
@@ -544,7 +745,7 @@ export class AudioEngine {
       g.gain.linearRampToValueAtTime(vol, now + offset + 0.008);
       g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.07);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(now + offset);
       osc.stop(now + offset + 0.08);
     }
@@ -556,6 +757,7 @@ export class AudioEngine {
   playHorn(isSteam = false) {
     this.unlock();
     if (!this.ctx || !this.settings.sfxEnabled) return;
+    const sfxOut = this.sfxBus || this.sfxGain;
     const now = this.ctx.currentTime;
     const freqs = isSteam ? [246.94, 311.13] : [493.88, 622.25];
     freqs.forEach((f, idx) => {
@@ -576,7 +778,7 @@ export class AudioEngine {
 
       osc.connect(filter);
       filter.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(t0);
       osc.stop(t0 + 0.58);
     });
@@ -590,6 +792,7 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     if (now - this.lastBellAt < 0.55) return;
     this.lastBellAt = now;
+    const sfxOut = this.sfxBus || this.sfxGain;
 
     for (const [offset, freq] of [[0, 1046.5], [0.16, 1318.5]]) {
       const osc = this.ctx.createOscillator();
@@ -600,7 +803,7 @@ export class AudioEngine {
       g.gain.linearRampToValueAtTime(0.09, now + offset + 0.008);
       g.gain.exponentialRampToValueAtTime(0.0008, now + offset + 0.24);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(now + offset);
       osc.stop(now + offset + 0.26);
     }
@@ -612,6 +815,7 @@ export class AudioEngine {
   playStationChime() {
     if (this._disposed || !this.ctx || !this.settings.sfxEnabled) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
+    const sfxOut = this.sfxBus || this.sfxGain;
     const now = this.ctx.currentTime;
     const notes = [
       { freq: 659.25, offset: 0, type: 'triangle', gain: 0.095, dur: 0.42 },
@@ -627,7 +831,7 @@ export class AudioEngine {
       g.gain.linearRampToValueAtTime(n.gain, t + 0.015);
       g.gain.exponentialRampToValueAtTime(0.001, t + n.dur);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(t);
       osc.stop(t + n.dur + 0.02);
     }
@@ -642,6 +846,7 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     if (now - this._lastSeagullAt < _AE_SEAGULL_COOLDOWN_SEC) return;
     this._lastSeagullAt = now;
+    const sfxOut = this.sfxBus || this.sfxGain;
 
     const calls = [
       { offset: 0, f0: 1260, fPeak: 1580, fEnd: 920, dur: 0.28, gain: 0.075 },
@@ -667,7 +872,7 @@ export class AudioEngine {
 
       osc.connect(filter);
       filter.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(t);
       osc.stop(t + c.dur + 0.02);
     }
@@ -682,6 +887,7 @@ export class AudioEngine {
     const now = this.ctx.currentTime;
     if (now - this._lastFireflyAt < _AE_FIREFLY_COOLDOWN_SEC) return;
     this._lastFireflyAt = now;
+    const sfxOut = this.sfxBus || this.sfxGain;
 
     const baseIdx = Math.floor(Math.random() * 3);
     for (let i = 0; i < 3; i++) {
@@ -695,7 +901,7 @@ export class AudioEngine {
       g.gain.linearRampToValueAtTime(0.055 - i * 0.008, t + 0.014);
       g.gain.exponentialRampToValueAtTime(0.0008, t + 0.42);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(t);
       osc.stop(t + 0.45);
     }
@@ -713,7 +919,7 @@ export class AudioEngine {
     g.gain.setValueAtTime(0.12, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
     osc.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this.sfxBus || this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.08);
   }
@@ -732,7 +938,7 @@ export class AudioEngine {
     g.gain.linearRampToValueAtTime(0.16, now + 0.04);
     g.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
     osc.connect(g);
-    g.connect(this.sfxGain);
+    g.connect(this.sfxBus || this.sfxGain);
     osc.start(now);
     osc.stop(now + 0.34);
   }
@@ -740,6 +946,7 @@ export class AudioEngine {
   playDiscoveryChime() {
     this.unlock();
     if (!this.ctx || !this.settings.sfxEnabled) return;
+    const sfxOut = this.sfxBus || this.sfxGain;
     const now = this.ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((f, idx) => {
       const osc = this.ctx.createOscillator();
@@ -751,7 +958,7 @@ export class AudioEngine {
       g.gain.linearRampToValueAtTime(0.14, t + 0.015);
       g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
       osc.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(sfxOut);
       osc.start(t);
       osc.stop(t + 0.56);
     });
@@ -768,7 +975,7 @@ export class AudioEngine {
       g.gain.setValueAtTime(0.28, now);
       g.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
       src.connect(g);
-      g.connect(this.sfxGain);
+      g.connect(this.sfxBus || this.sfxGain);
       src.start(now);
       src.stop(now + 0.08);
     }
@@ -780,6 +987,7 @@ export class AudioEngine {
   playFirework(scale = 1.0) {
     if (this._disposed || !this.ctx || !this.settings.sfxEnabled) return;
     if (this.ctx.state && this.ctx.state !== 'running') return;
+    const sfxOut = this.sfxBus || this.sfxGain;
     const now = this.ctx.currentTime;
     const s = Math.max(0.15, Math.min(1.5, Number(scale) || 1.0));
 
@@ -793,7 +1001,7 @@ export class AudioEngine {
     thumpGain.gain.linearRampToValueAtTime(Math.min(0.18 * s, 0.14 * s), now + 0.015);
     thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.20);
     osc.connect(thumpGain);
-    thumpGain.connect(this.sfxGain);
+    thumpGain.connect(sfxOut);
     osc.start(now);
     osc.stop(now + 0.22);
 
@@ -812,7 +1020,7 @@ export class AudioEngine {
       crackleGain.gain.exponentialRampToValueAtTime(0.001, tBurst + 0.36);
       src.connect(bp);
       bp.connect(crackleGain);
-      crackleGain.connect(this.sfxGain);
+      crackleGain.connect(sfxOut);
       src.start(tBurst);
       src.stop(tBurst + 0.38);
     }

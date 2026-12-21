@@ -325,6 +325,8 @@ export function installPossessionMethods(proto) {
       villager.flashTimer = 0;
 
       this.possessState = createPossessionState(villager.id ?? 0);
+      this.possessState.stepAccum = 0;
+      this.possessState.stepIndex = 0;
       this._possessActiveScenes = activeScenes || null;
       this._planNextPossessRoute(villager, state);
 
