@@ -9,7 +9,8 @@
  * Usage:
  *   node scripts/smoke_test.mjs
  *   node scripts/smoke_test.mjs --standalone
- *   node scripts/smoke_test.mjs --standalone --out tmp/smoke
+ *   node scripts/smoke_test.mjs --standalone --strict-metrics
+ *   node scripts/smoke_test.mjs --standalone --out tmp/smoke --no-metrics
  */
 
 import http from 'node:http';
@@ -23,6 +24,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const REPO_ROOT = path.resolve(__dirname, '..');
 const FIXTURE_PATH = path.join(REPO_ROOT, 'tests', 'fixtures', 'smoke_island.json');
+const MEASURE_SCRIPT = path.join(REPO_ROOT, 'scripts', 'measure_frame.py');
 const STANDALONE_FILE = 'diorama_3d_standalone.html';
 
 const MIME_TYPES = {
@@ -52,12 +54,18 @@ const EXPECTED_SCENE_IDS = [
 function parseCliArgs(argv) {
   const opts = {
     standalone: false,
+    noMetrics: false,
+    strictMetrics: false,
     outDir: path.join(REPO_ROOT, 'tmp', 'smoke'),
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--standalone') {
       opts.standalone = true;
+    } else if (arg === '--no-metrics') {
+      opts.noMetrics = true;
+    } else if (arg === '--strict-metrics') {
+      opts.strictMetrics = true;
     } else if (arg === '--out') {
       const next = argv[i + 1];
       if (!next || next.startsWith('--')) {
@@ -67,14 +75,19 @@ function parseCliArgs(argv) {
       i++;
     } else if (arg === '--help' || arg === '-h') {
       console.log(
-        'Usage: node scripts/smoke_test.mjs [--standalone] [--out <dir>]\n' +
-          '  --standalone   Also smoke-test diorama_3d_standalone.html\n' +
-          '  --out <dir>    Directory for PNG captures (default: tmp/smoke)'
+        'Usage: node scripts/smoke_test.mjs [--standalone] [--out <dir>] [--no-metrics] [--strict-metrics]\n' +
+          '  --standalone      Also smoke-test diorama_3d_standalone.html\n' +
+          '  --out <dir>       Directory for PNG captures & metrics.json (default: tmp/smoke)\n' +
+          '  --no-metrics      Skip Python visual QA frame metrics evaluation\n' +
+          '  --strict-metrics  Fail smoke test if any visual QA metric gate warns'
       );
       process.exit(0);
     } else {
       throw new Error(`Unknown CLI argument: ${arg}`);
     }
+  }
+  if (opts.noMetrics && opts.strictMetrics) {
+    throw new Error('Cannot combine --no-metrics and --strict-metrics');
   }
   return opts;
 }
@@ -600,7 +613,7 @@ async function verifyCanvasAndCapture(cdp, outFilePath) {
     `WebGL canvas appears blank or flat: ${JSON.stringify(pixelStats)}`
   );
 
-  const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, 60000);
   const buf = Buffer.from(shot.data || '', 'base64');
   assert(buf.length > MIN_SCREENSHOT_BYTES, `Screenshot too small (${buf.length} bytes <= ${MIN_SCREENSHOT_BYTES})`);
   // Verify PNG magic signature
@@ -616,7 +629,7 @@ async function verifyCanvasAndCapture(cdp, outFilePath) {
 }
 
 async function capturePng(cdp, outFilePath) {
-  const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  const shot = await cdp.send('Page.captureScreenshot', { format: 'png' }, 60000);
   const buf = Buffer.from(shot.data || '', 'base64');
   assert(
     buf.length > MIN_SCREENSHOT_BYTES,
@@ -651,6 +664,129 @@ async function navigateAndWaitLoad(cdp, url) {
     if (timer !== null) clearTimeout(timer);
     if (typeof off === 'function') off();
   }
+}
+
+const EXPECTED_METRIC_KEYS = [
+  'lumaP5',
+  'lumaP50',
+  'lumaP95',
+  'lumaMean',
+  'clipPct',
+  'satMean',
+  'greenPct',
+  'shadowWarmth',
+  'highlightWarmth',
+  'cornerCentre',
+  'focusCentre',
+  'focusHeight',
+  'peakBlur',
+  'dofSpread',
+];
+
+function runVisualQaMetrics(outDir, moods, opts) {
+  if (!fs.existsSync(MEASURE_SCRIPT)) {
+    throw new Error(`Visual QA metrics script not found: ${MEASURE_SCRIPT}`);
+  }
+
+  const shots = [];
+  for (const m of moods) {
+    const pngPath = path.join(outDir, m.file);
+    const res = spawnSync(
+      'python',
+      [MEASURE_SCRIPT, pngPath, '--profile', m.time, '--json', '-'],
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 60000,
+      }
+    );
+
+    if (res.error && res.error.code === 'ENOENT') {
+      if (opts.strictMetrics) {
+        throw new Error(
+          'Visual QA metrics failed: "python" executable not found (ENOENT) with --strict-metrics enabled.'
+        );
+      }
+      return {
+        skipped: true,
+        reason: 'python executable not found (ENOENT); skipping visual QA metrics',
+      };
+    }
+    if (res.error) {
+      throw new Error(`Visual QA metrics failed to spawn python for ${m.file}: ${res.error.message}`);
+    }
+    if (res.status !== 0) {
+      throw new Error(
+        `measure_frame.py exited with code ${res.status} on ${m.file} (${m.time}): ${(res.stderr || res.stdout || '').trim()}`
+      );
+    }
+
+    let report;
+    try {
+      report = JSON.parse(res.stdout);
+    } catch (err) {
+      throw new Error(
+        `Failed to parse JSON output from measure_frame.py on ${m.file}: ${err.message}`
+      );
+    }
+
+    assert(report && typeof report === 'object' && report.metrics, `Invalid metrics report for ${m.file}`);
+    for (const key of EXPECTED_METRIC_KEYS) {
+      const val = report.metrics[key];
+      assert(
+        typeof val === 'number' && Number.isFinite(val),
+        `Non-finite or missing metric "${key}" for ${m.file}: ${val}`
+      );
+    }
+    assert(
+      typeof report.warnCount === 'number' && Number.isFinite(report.warnCount),
+      `Invalid warnCount in metrics report for ${m.file}`
+    );
+    shots.push(report);
+  }
+
+  const totalWarns = shots.reduce((sum, s) => sum + s.warnCount, 0);
+  const combined = {
+    generatedAt: new Date().toISOString(),
+    outDir,
+    strict: opts.strictMetrics,
+    totalWarns,
+    ok: totalWarns === 0,
+    shots,
+  };
+  const metricsOutPath = path.join(outDir, 'metrics.json');
+  fs.writeFileSync(metricsOutPath, JSON.stringify(combined, null, 2) + '\n', 'utf8');
+
+  const summaryParts = shots.map(s => {
+    const mt = s.metrics;
+    return (
+      `${s.profile}(lumaP50=${mt.lumaP50.toFixed(3)}, clipPct=${mt.clipPct.toFixed(2)}%, ` +
+      `satMean=${mt.satMean.toFixed(3)}, greenPct=${mt.greenPct.toFixed(2)}%, ` +
+      `dofSpread=${mt.dofSpread.toFixed(2)}, warns=${s.warnCount})`
+    );
+  });
+
+  const warnDetails = [];
+  for (const s of shots) {
+    for (const [k, g] of Object.entries(s.gates || {})) {
+      if (g && g.status !== 'PASS') {
+        warnDetails.push(
+          `  [WARN] ${s.profile}/${path.basename(s.file)} ${k}=${g.value} (expected [${g.min}, ${g.max}]) - ${g.hint}`
+        );
+      }
+    }
+  }
+
+  return {
+    skipped: false,
+    metricsOutPath,
+    totalWarns,
+    ok: !opts.strictMetrics || totalWarns === 0,
+    detail: summaryParts.join('; '),
+    warnDetails,
+    combined,
+  };
 }
 
 async function main() {
@@ -709,7 +845,7 @@ async function main() {
           });
         }
         try {
-          fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 150 });
+          fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 12, retryDelay: 250 });
         } catch {}
       })();
     }
@@ -993,6 +1129,29 @@ async function main() {
         true,
         `tileGroups=${stBoot.tileCount}, var=${stCap.pixelStats.totalVariance}, 05_standalone.png=${(stCap.bytes / 1024).toFixed(1)}KB, 0 errors`
       );
+    }
+
+    // ------------------------------------------------------------------
+    // Visual QA Metrics Gate (on Pass 1 mood captures)
+    // ------------------------------------------------------------------
+    if (opts.noMetrics) {
+      console.log('\n--- Visual QA Metrics: skipped (--no-metrics) ---');
+    } else {
+      console.log('\n--- Visual QA Metrics ---');
+      const metricsRes = runVisualQaMetrics(opts.outDir, moods, opts);
+      if (metricsRes.skipped) {
+        console.log(`  [INFO] Visual QA metrics skipped: ${metricsRes.reason}`);
+      } else {
+        for (const line of metricsRes.warnDetails) {
+          console.log(line);
+        }
+        recordStep('Visual QA metrics', metricsRes.ok, metricsRes.detail);
+        if (!metricsRes.ok) {
+          throw new Error(
+            `Visual QA metrics failed under --strict-metrics with ${metricsRes.totalWarns} warning(s) (see ${metricsRes.metricsOutPath}):\n${metricsRes.warnDetails.join('\n')}`
+          );
+        }
+      }
     }
 
     // Print concise summary table
