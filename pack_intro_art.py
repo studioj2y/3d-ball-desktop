@@ -20,7 +20,6 @@ ARTIFACT_DIR = Path(
 SCRATCH_SPLIT_CHECK = ARTIFACT_DIR / "scratch" / "split_check.png"
 
 SOURCE_MAPPING = {
-    "intro_hero_3d.jpg": "shiooto_coastal_terrarium_hero_1796724402425.jpg",
     "intro_hero_ss.jpg": "coastal_terrarium_pixel_twilight_v2_1795176297759.jpg",
 }
 
@@ -63,19 +62,24 @@ def save_split_check(im3d: Image.Image, imss: Image.Image, out_path: Path) -> No
 def main() -> int:
     sync_sources_to_workspace()
 
-    target_size = (1280, 720)
+    target_size_3d = (1920, 1080)
+    target_size_ss = (1280, 720)
     with Image.open(INTRO_SRC_DIR / "intro_hero_3d.jpg") as src3d:
         im3d = ImageOps.exif_transpose(src3d).convert("RGB")
-        im3d = ImageOps.fit(im3d, target_size, method=Image.Resampling.LANCZOS)
+        im3d = ImageOps.fit(im3d, target_size_3d, method=Image.Resampling.LANCZOS)
 
     with Image.open(INTRO_SRC_DIR / "intro_hero_ss.jpg") as srcss:
         imss = ImageOps.exif_transpose(srcss).convert("RGB")
-        imss = ImageOps.fit(imss, target_size, method=Image.Resampling.LANCZOS)
+        imss = ImageOps.fit(imss, target_size_ss, method=Image.Resampling.LANCZOS)
 
-    data_3d = encode_webp_data_url(im3d, quality=84)
-    data_ss = encode_webp_data_url(imss, quality=88)
+    data_3d = encode_webp_data_url(im3d, quality=90)
+    data_ss = encode_webp_data_url(imss, quality=86)
 
-    save_split_check(im3d, imss, SCRATCH_SPLIT_CHECK)
+    save_split_check(
+        im3d.resize(target_size_ss, Image.Resampling.LANCZOS),
+        imss,
+        SCRATCH_SPLIT_CHECK,
+    )
 
     payload = {
         "3d": data_3d,

@@ -133,13 +133,13 @@ function _introEnsureDom() {
 
         <p class="intro-tagline">${dual
           ? '在手绘水彩与像素切片之间，搭一座听得见海浪与电车声的桌面小岛。'
-          : '在浮空玻璃瓶里，搭一座听得见海浪与电车叮当声的海滨小岛。'}</p>
+          : '在浮空海岸箱庭里，搭一座听得见海浪与电车叮当声的微缩海滨小岛。'}</p>
 
         <div class="intro-features">
           <div class="intro-feat-card">
-            <span class="feat-ico">🫧</span>
+            <span class="feat-ico">🏝️</span>
             <div>
-              <strong>浮空玻璃瓶海岛</strong>
+              <strong>浮空微缩海岛</strong>
               <span>海上栈桥、山体隧道与山顶建筑自由叠建</span>
             </div>
           </div>
