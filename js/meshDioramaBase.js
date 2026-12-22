@@ -72,12 +72,15 @@ export function createDioramaBase(scene, assets) {
   const skyStartX = radiusWater + 0.04;     // 9.00
   const baseScale = radiusWater / 6.96;
 
-  const brassMat = new THREE.MeshStandardMaterial({ color: '#d9b563', metalness: 0.66, roughness: 0.32 });
-  const portalLampMat = new THREE.MeshStandardMaterial({
+  const brassMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#d9b563' }), {
+    toneProfile: 'wood',
+    sheen: 0.52,
+    gloss: 34.0,
+  });
+  const portalLampMat = new THREE.MeshLambertMaterial({
     color: '#fff2ba',
     emissive: '#ffd86b',
     emissiveIntensity: 0.75,
-    roughness: 0.3,
   });
   const seabedMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#2b6a8a' }));
   const stoneRimHiMat = assets?.mat('stone') || applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#c4b9a8' }));
@@ -149,8 +152,8 @@ export function createDioramaBase(scene, assets) {
   }), { toneProfile: 'stone' });
   const rockMesh = new THREE.Mesh(rockGeo, rockMat);
   rockMesh.position.y = WATER_Y - rockHalfH - 0.05;
-  rockMesh.castShadow = true;
-  rockMesh.receiveShadow = true;
+  rockMesh.castShadow = false;
+  rockMesh.receiveShadow = false;
   baseGroup.add(rockMesh);
 
   // 1b. 7 处错落海蚀岩台与副岩柱（替换旧版 3 根呆板尖刺，合并单 Draw Call）
@@ -189,8 +192,8 @@ export function createDioramaBase(scene, assets) {
   }
   const mergedSpires = _mbMergeToVertexColoredMesh(spireGroup, rockMat);
   if (mergedSpires) {
-    mergedSpires.castShadow = true;
-    mergedSpires.receiveShadow = true;
+    mergedSpires.castShadow = false;
+    mergedSpires.receiveShadow = false;
     mergedSpires.raycast = () => {};
     baseGroup.add(mergedSpires);
   }
@@ -305,14 +308,14 @@ export function createDioramaBase(scene, assets) {
   baseGroup.add(rimGroup);
 
   // 3. 圆形海底深盆与动态极坐标碧海圆盘
-  const seabed = new THREE.Mesh(new THREE.CircleGeometry(radiusWater - 0.01, 56), seabedMat);
+  const seabed = new THREE.Mesh(new THREE.CircleGeometry(radiusWater - 0.01, 48), seabedMat);
   seabed.rotation.x = -Math.PI / 2;
   seabed.position.y = 0.02;
-  seabed.receiveShadow = true;
+  seabed.receiveShadow = false;
   baseGroup.add(seabed);
 
   const hitPlane = new THREE.Mesh(
-    new THREE.CircleGeometry(radiusWater - 0.01, 56),
+    new THREE.CircleGeometry(radiusWater - 0.01, 48),
     new THREE.MeshBasicMaterial({ visible: false })
   );
   hitPlane.rotation.x = -Math.PI / 2;
@@ -320,9 +323,9 @@ export function createDioramaBase(scene, assets) {
   hitPlane.name = 'gridHitPlane';
   baseGroup.add(hitPlane);
 
-  // 极坐标圆盘水体几何体，提升密格密度以承载交互式水波高度场与着色器涟漪
-  const rings = 32;
-  const sectors = 72;
+  // 极坐标圆盘水体几何体（均衡分段承载交互式水波与着色器涟漪）
+  const rings = 24;
+  const sectors = 56;
   const vertCount = 1 + rings * sectors;
   const wPositions = new Float32Array(vertCount * 3);
   const wColors = new Float32Array(vertCount * 3);
@@ -384,11 +387,9 @@ export function createDioramaBase(scene, assets) {
   waterGeo.computeVertexNormals();
 
   const waterUniforms = { uWaterTime: { value: 0 } };
-  const waterMat = new THREE.MeshStandardMaterial({
+  const waterMat = new THREE.MeshLambertMaterial({
     color: '#ffffff',
     vertexColors: true,
-    roughness: 0.16,
-    metalness: 0.14,
     transparent: true,
     opacity: 0.86,
     depthWrite: false,
@@ -410,7 +411,7 @@ export function createDioramaBase(scene, assets) {
   };
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
   waterMesh.position.y = WATER_Y;
-  waterMesh.receiveShadow = true;
+  waterMesh.receiveShadow = false;
   baseGroup.add(waterMesh);
 
   // 4. 南侧拱形溢流云瀑（流动 GLSL 着色器水纹 + 拉长落水条纹 + 翻涌底部云雾，depthWrite:false 免描边）

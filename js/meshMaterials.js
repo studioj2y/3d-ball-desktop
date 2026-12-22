@@ -150,7 +150,9 @@ export function applyWatercolorToon(mat, opts = {}) {
     const fragHelpers = /* glsl */ `
 varying vec3 vWcWorldPos;
 float _wcHash(vec2 p) {
-  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
 }
 float _wcNoise(vec2 p) {
   vec2 i = floor(p);
@@ -271,6 +273,46 @@ export function createVolumetricBeamMaterial(colorHex, initialOpacity = 0.03) {
   });
 }
 
+const _MM_TINT_NEUTRAL_HEX = '#e0e0e0';
+const _MM_TINT_COMPENSATE = 1 / Math.pow(224 / 255, 2.2);
+
+function _mmCreateTintedColor(hex) {
+  return new THREE.Color(hex).multiplyScalar(_MM_TINT_COMPENSATE);
+}
+
+const _MM_STATIC_TINT_TEX_CACHE = new Map();
+
+export function _getStaticTintTexMat(sampleMat) {
+  const mapKey = sampleMat?.userData?.tintMapKey || sampleMat?.map?.uuid || 'tex';
+  const prof = sampleMat?.userData?.wcToneProfile || 'default';
+  const vib = sampleMat?.userData?.wcVibrant ? 1 : 0;
+  const grass = sampleMat?.userData?.wcGrassMode ? 1 : 0;
+  const sheen = Math.round((sampleMat?.userData?.wcSheen || 0) * 100);
+  const side = sampleMat?.side ?? THREE.FrontSide;
+  const cacheKey = `${mapKey}|${prof}|${vib}|${grass}|${sheen}|${side}`;
+  let mat = _MM_STATIC_TINT_TEX_CACHE.get(cacheKey);
+  if (!mat) {
+    mat = new THREE.MeshLambertMaterial({
+      color: '#ffffff',
+      map: sampleMat.map,
+      vertexColors: true,
+      side,
+    });
+    if (sampleMat?.userData?.wcToonApplied) {
+      applyWatercolorToon(mat, {
+        grassMode: Boolean(grass),
+        vibrant: Boolean(vib),
+        sheen: (sampleMat.userData.wcSheen || 0),
+        gloss: 24.0,
+        toneProfile: prof,
+      });
+    }
+    mat.userData = { ...(mat.userData || {}), tintMapKey: mapKey };
+    _MM_STATIC_TINT_TEX_CACHE.set(cacheKey, mat);
+  }
+  return mat;
+}
+
 const _MM_STATIC_FLAT_CACHE = new Map();
 
 export function _getStaticFlatMat(toneProfile = 'default', vibrant = false, side = THREE.FrontSide) {
@@ -341,39 +383,39 @@ export class SceneAssets {
   }
 
   createSharedMaterials() {
-    // 1. 程序化绘本纹理集合（哑光卡纸/黏土采用轻量 Lambert 材质，跳过无用 bumpMap 开销）
+    // 1. 程序化绘本纹理集合（同纹族共享中性底纹 + 线性色值着色，便于静态跨色合批大幅压缩 Draw Call）
     const texOpts = { bump: false };
-    const grassTex1 = createGroundTextures('#92c46e', 'grass', texOpts);
-    const grassTex2 = createGroundTextures('#80b563', 'grass', texOpts);
-    const grassTex3 = createGroundTextures('#a6d280', 'grass', texOpts);
+    const sharedGrassTex = createGroundTextures(_MM_TINT_NEUTRAL_HEX, 'grass', texOpts);
     const sandTex = createGroundTextures('#f7e8c4', 'sand', texOpts);
     const ballastTex = createGroundTextures('#88827a', 'ballast', texOpts);
 
-    const cliffTex = createStoneMasonryTextures('#d4c7b4', 'cliffStone', texOpts);
-    const cliffDarkTex = createStoneMasonryTextures('#b3a596', 'cliffStone', texOpts);
-    const cobbleTex = createStoneMasonryTextures('#dfd9cd', 'cobble', texOpts);
-    const cobbleTrimTex = createStoneMasonryTextures('#bdb5a7', 'cobble', texOpts);
+    const sharedCliffTex = createStoneMasonryTextures(_MM_TINT_NEUTRAL_HEX, 'cliffStone', texOpts);
+    const sharedCobbleTex = createStoneMasonryTextures(_MM_TINT_NEUTRAL_HEX, 'cobble', texOpts);
     const brickTex = createStoneMasonryTextures('#bf5b48', 'brick', texOpts);
 
-    const woodDarkTex = createWoodPlankTextures('#6e4831', 6, false, texOpts);
-    const woodWarmTex = createWoodPlankTextures('#a67048', 6, false, texOpts);
+    const sharedWood6HTex = createWoodPlankTextures(_MM_TINT_NEUTRAL_HEX, 6, false, texOpts);
     const woodLightTex = createWoodPlankTextures('#dab186', 6, true, texOpts);
     const sleeperTex = createWoodPlankTextures('#644632', 4, false, texOpts);
     const trunkTex = createWoodPlankTextures('#745240', 8, true, texOpts);
 
-    const creamTex = createPlasterTextures('#fbf5e8', texOpts);
-    const plasterTex = createPlasterTextures('#f7efe0', texOpts);
-    const whiteTex = createPlasterTextures('#f6f0e4', texOpts);
+    const sharedPlasterTex = createPlasterTextures(_MM_TINT_NEUTRAL_HEX, texOpts);
+    this._sharedRoofMap = createRoofTileTextures(_MM_TINT_NEUTRAL_HEX, texOpts).map;
     const winTex = createWindowGridTextures();
     const vendTex = createVendingTexture();
 
+    const makeTintedLambert = (map, hex, tintMapKey) => {
+      const m = new THREE.MeshLambertMaterial({ map, color: _mmCreateTintedColor(hex) });
+      m.userData = { ...(m.userData || {}), tintMapKey };
+      return m;
+    };
+
     // 地形与自然材质（纸艺哑光底，让建筑与绿意主色更突出）
-    this.mat('grass1', () => new THREE.MeshLambertMaterial({ map: grassTex1.map }));
-    this.mat('grass2', () => new THREE.MeshLambertMaterial({ map: grassTex2.map }));
-    this.mat('grass3', () => new THREE.MeshLambertMaterial({ map: grassTex3.map }));
+    this.mat('grass1', () => makeTintedLambert(sharedGrassTex.map, '#92c46e', 'grass'));
+    this.mat('grass2', () => makeTintedLambert(sharedGrassTex.map, '#80b563', 'grass'));
+    this.mat('grass3', () => makeTintedLambert(sharedGrassTex.map, '#a6d280', 'grass'));
     this.mat('sand', () => new THREE.MeshLambertMaterial({ map: sandTex.map }));
-    this.mat('stone', () => new THREE.MeshLambertMaterial({ map: cliffTex.map }));
-    this.mat('stoneDark', () => new THREE.MeshLambertMaterial({ map: cliffDarkTex.map }));
+    this.mat('stone', () => makeTintedLambert(sharedCliffTex.map, '#d4c7b4', 'cliff'));
+    this.mat('stoneDark', () => makeTintedLambert(sharedCliffTex.map, '#b3a596', 'cliff'));
     this.mat('foam', () => new THREE.MeshLambertMaterial({ color: '#f2fafc', transparent: true, opacity: 0.78 }));
     this.mat('seaRock', () => new THREE.MeshLambertMaterial({ color: '#7e8e94' }));
     this.mat('seaRockDark', () => new THREE.MeshLambertMaterial({ color: '#617178' }));
@@ -389,44 +431,55 @@ export class SceneAssets {
       polygonOffsetUnits: -1,
     }));
 
-    // 铁轨、道床、隧道、桥木材质（仅金属铁轨保留 Standard+IBL 高光）
+    // 铁轨、道床、隧道、桥木材质（全量轻量 Lambert + 水彩高光，零 PBR/PMREM 采样开销）
     this.mat('ballast', () => new THREE.MeshLambertMaterial({ map: ballastTex.map }));
     this.mat('sleeper', () => new THREE.MeshLambertMaterial({ map: sleeperTex.map }));
-    this.mat('steel', () => new THREE.MeshStandardMaterial({ color: '#c4cdd6', metalness: 0.64, roughness: 0.36 }));
-    this.mat('woodDark', () => new THREE.MeshLambertMaterial({ map: woodDarkTex.map }));
-    this.mat('woodWarm', () => new THREE.MeshLambertMaterial({ map: woodWarmTex.map }));
+    this.mat('steel', () => applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#c4cdd6' }), {
+      toneProfile: 'stone',
+      sheen: 0.48,
+      gloss: 36.0,
+    }));
+    this.mat('woodDark', () => makeTintedLambert(sharedWood6HTex.map, '#6e4831', 'wood6h'));
+    this.mat('woodWarm', () => makeTintedLambert(sharedWood6HTex.map, '#a67048', 'wood6h'));
     this.mat('woodLight', () => new THREE.MeshLambertMaterial({ map: woodLightTex.map }));
     this.mat('brick', () => new THREE.MeshLambertMaterial({ map: brickTex.map }));
     this.mat('catenaryPole', () => new THREE.MeshLambertMaterial({ color: '#5f6b75' }));
     this.mat('catenaryWire', () => new THREE.MeshLambertMaterial({ color: '#3d434a' }));
     this.mat('tunnelDark', () => new THREE.MeshLambertMaterial({ color: '#241c18' }));
     this.mat('tunnelLiner', () => new THREE.MeshLambertMaterial({ color: '#422d26' }));
-    this.mat('tunnelLamp', () => new THREE.MeshStandardMaterial({ color: '#ffe5a8', emissive: '#ffbe55', emissiveIntensity: 1.85, roughness: 0.3 }));
+    this.mat('tunnelLamp', () => new THREE.MeshLambertMaterial({ color: '#ffe5a8', emissive: '#ffbe55', emissiveIntensity: 1.85 }));
 
     // 道路与红桥
-    this.mat('roadStone', () => new THREE.MeshLambertMaterial({ map: cobbleTex.map }));
-    this.mat('roadTrim', () => new THREE.MeshLambertMaterial({ map: cobbleTrimTex.map }));
+    this.mat('roadStone', () => makeTintedLambert(sharedCobbleTex.map, '#dfd9cd', 'cobble'));
+    this.mat('roadTrim', () => makeTintedLambert(sharedCobbleTex.map, '#bdb5a7', 'cobble'));
     this.mat('vermilion', () => new THREE.MeshLambertMaterial({ color: '#e64f3e' }));
     this.mat('yellowSign', () => new THREE.MeshLambertMaterial({ color: '#f7c93e' }));
     this.mat('redAlert', () => new THREE.MeshLambertMaterial({ color: '#ea4338' }));
 
     // 建筑通用材质与专用装饰贴图（仅铜/水面/窗贴图保留 Standard+IBL）
-    this.mat('wallCream', () => new THREE.MeshLambertMaterial({ map: creamTex.map }));
-    this.mat('wallPlaster', () => new THREE.MeshLambertMaterial({ map: plasterTex.map }));
-    this.mat('white', () => new THREE.MeshLambertMaterial({ map: whiteTex.map }));
+    this.mat('wallCream', () => makeTintedLambert(sharedPlasterTex.map, '#fbf5e8', 'plaster'));
+    this.mat('wallPlaster', () => makeTintedLambert(sharedPlasterTex.map, '#f7efe0', 'plaster'));
+    this.mat('white', () => makeTintedLambert(sharedPlasterTex.map, '#f6f0e4', 'plaster'));
     this.mat('charcoal', () => new THREE.MeshLambertMaterial({ color: '#3c3430' }));
-    const charcoalRoofTex = createRoofTileTextures('#414c5c', texOpts);
-    this.mat('roof_charcoal', () => new THREE.MeshLambertMaterial({ map: charcoalRoofTex.map }));
-    this.mat('copper', () => new THREE.MeshStandardMaterial({ color: '#9c7846', metalness: 0.56, roughness: 0.38 }));
+    this.mat('roof_charcoal', () => makeTintedLambert(this._sharedRoofMap, '#414c5c', 'roof'));
+    this.mat('copper', () => applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#9c7846' }), {
+      toneProfile: 'wood',
+      sheen: 0.42,
+      gloss: 32.0,
+    }));
     this.mat('paperWhite', () => new THREE.MeshLambertMaterial({ color: '#faf6ed', side: THREE.DoubleSide }));
-    this.mat('onsenWater', () => new THREE.MeshStandardMaterial({ color: '#75ccd6', roughness: 0.22, metalness: 0.1 }));
+    this.mat('onsenWater', () => applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#75ccd6' }), {
+      toneProfile: 'default',
+      sheen: 0.45,
+      gloss: 40.0,
+    }));
     this.mat('catOrange', () => new THREE.MeshLambertMaterial({ color: '#f29b42' }));
     this.mat('harborBlue', () => new THREE.MeshLambertMaterial({ color: '#4d7ea8' }));
     this.mat('harborCream', () => new THREE.MeshLambertMaterial({ color: '#f5f1e6' }));
     this.mat('harborFish', () => new THREE.MeshLambertMaterial({ color: '#b4c6d4' }));
     this.mat('harborBasket', () => new THREE.MeshLambertMaterial({ color: '#c9a36a' }));
 
-    this.mat('stationSignMat', () => new THREE.MeshStandardMaterial({ map: createStationSignTexture(), roughness: 0.58, metalness: 0.1 }));
+    this.mat('stationSignMat', () => new THREE.MeshLambertMaterial({ map: createStationSignTexture() }));
     this.mat('onsenNorenMat', () => new THREE.MeshLambertMaterial({ map: createOnsenNorenTexture('#e24c3b'), side: THREE.DoubleSide }));
 
     // 植物色（明快点缀色 + 草坡零星野花高饱和点缀）
@@ -453,13 +506,12 @@ export class SceneAssets {
       polygonOffsetUnits: -1,
     }));
 
-    // 发光材质（支持木格栅透暖光与昼夜强弱调节）
-    const winMat = new THREE.MeshStandardMaterial({
+    // 发光材质（支持木格栅透暖光与昼夜强弱调节，采用轻量 Lambert 免 PBR 开销）
+    const winMat = new THREE.MeshLambertMaterial({
       map: winTex.map,
       emissive: '#ffce6e',
       emissiveMap: winTex.emissiveMap,
       emissiveIntensity: 0.16,
-      roughness: 0.35,
     });
     this.mats['windowWarm'] = winMat;
     this.emissiveWindows.push(winMat);
@@ -480,12 +532,11 @@ export class SceneAssets {
     this.mats['lampWarm'] = lampMat;
     this.emissiveLanterns.push(lampMat);
 
-    const vendMat = new THREE.MeshStandardMaterial({
+    const vendMat = new THREE.MeshLambertMaterial({
       map: vendTex.map,
       emissive: '#ffffff',
       emissiveMap: vendTex.emissiveMap,
       emissiveIntensity: 0.42,
-      roughness: 0.35,
     });
     this.mats['vendingGlow'] = vendMat;
     this.emissiveWindows.push(vendMat);
@@ -495,8 +546,12 @@ export class SceneAssets {
     const p = PALETTE_MAP[colorId] || PALETTE_MAP.slate;
     const roofHex = _MM_GHIBLI_ROOF_HEX[p.id] || p.hex;
     return this.mat(`roof_${p.id}`, () => {
-      const { map } = createRoofTileTextures(roofHex, { bump: false });
-      return new THREE.MeshLambertMaterial({ map });
+      const m = new THREE.MeshLambertMaterial({
+        map: this._sharedRoofMap,
+        color: _mmCreateTintedColor(roofHex),
+      });
+      m.userData = { ...(m.userData || {}), tintMapKey: 'roof' };
+      return m;
     });
   }
 

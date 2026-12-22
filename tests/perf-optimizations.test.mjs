@@ -1,0 +1,116 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import * as THREE from '../vendor/three.module.min.js';
+import {
+  AdaptiveQualityGovernor,
+  detectInitialQualityTier,
+  computeRenderScale,
+} from '../js/motionAndQuality.js';
+import { GRID_SIZE } from '../js/constants.js';
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'three') {
+      return {
+        url: new URL('../vendor/three.module.min.js', import.meta.url).href,
+        shortCircuit: true,
+      };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+
+const { StaticWorldBatchManager } = await import('../js/staticWorldBatch.js');
+const { AtmosphereSystem } = await import('../js/atmosphere.js');
+
+test('detectInitialQualityTier selects Tier 2 for integrated/software GPUs and Tier 3 for discrete GPUs', () => {
+  assert.equal(detectInitialQualityTier('ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11)'), 2);
+  assert.equal(detectInitialQualityTier('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))'), 2);
+  assert.equal(detectInitialQualityTier('ANGLE (AMD, AMD Radeon(TM) Graphics Direct3D11)'), 2);
+  assert.equal(detectInitialQualityTier('ANGLE (NVIDIA, NVIDIA GeForce RTX 4070 Direct3D11)'), 3);
+  assert.equal(detectInitialQualityTier('', false), 3);
+  assert.equal(detectInitialQualityTier('NVIDIA GeForce RTX 4070', true), 2);
+});
+
+test('computeRenderScale enforces both dprCap and maxPixels budget without dipping below floor', () => {
+  const tier2 = { dprCap: 1.25, maxPixels: 920000 };
+  const s1080 = computeRenderScale(1904, 929, 1.5, tier2);
+  assert.ok(s1080 <= 1.25 && s1080 >= 0.55);
+  assert.ok(1904 * s1080 * 929 * s1080 <= 960000, `pixel count should respect budget, got scale=${s1080}`);
+
+  const sSmall = computeRenderScale(640, 480, 2.0, tier2);
+  assert.equal(sSmall, 1.25);
+
+  const sHuge4k = computeRenderScale(3840, 2160, 2.0, { dprCap: 1.0, maxPixels: 640000 });
+  assert.equal(sHuge4k, 0.55);
+});
+
+test('AdaptiveQualityGovernor.resetSettle clears buffered frame window and delays demotion', () => {
+  const gov = new AdaptiveQualityGovernor({ initialTier: 2, compactMode: false });
+  gov.settleFrames = 0;
+  for (let i = 0; i < 6; i++) gov.recordFrame(45);
+  assert.equal(gov.windowFrames.length, 6);
+
+  gov.resetSettle(16);
+  assert.equal(gov.windowFrames.length, 0);
+  assert.equal(gov.settleFrames, 16);
+
+  for (let i = 0; i < 10; i++) {
+    const res = gov.recordFrame(60);
+    assert.equal(res.changed, false);
+    assert.equal(res.tier, 2);
+  }
+});
+
+test('StaticWorldBatchManager.renderGroup collapses 3x3 chunk meshes into unified draw calls and disposes cleanly', () => {
+  const matA = new THREE.MeshLambertMaterial({ color: '#88aa66' });
+  const matB = new THREE.MeshLambertMaterial({ color: '#cc7755' });
+  const tileGroups = [];
+  for (let z = 0; z < GRID_SIZE; z++) {
+    for (let x = 0; x < GRID_SIZE; x++) {
+      const grp = new THREE.Group();
+      grp.position.set(x - 8.5, 0, z - 8.5);
+      const m1 = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.2, 0.9), matA);
+      m1.castShadow = false;
+      m1.receiveShadow = true;
+      const m2 = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.4, 0.3), matB);
+      m2.castShadow = true;
+      m2.receiveShadow = true;
+      m2.raycast = () => {};
+      grp.add(m1, m2);
+      tileGroups.push(grp);
+    }
+  }
+
+  const mgr = new StaticWorldBatchManager(GRID_SIZE);
+  mgr.rebuildAll(tileGroups);
+  assert.equal(mgr.rootGroup.children.length, 9);
+  assert.equal(mgr.renderGroup.children.length, 2, '9 chunks x 2 buckets should collapse to 2 global draw calls');
+  assert.equal(mgr.getStats().renderDrawCalls, 2);
+
+  const raycastable = mgr.renderGroup.children.filter(m => m.userData?.isStaticWorldBatch === true);
+  assert.equal(raycastable.length, 1);
+
+  mgr.dispose();
+  assert.equal(mgr.renderGroup.children.length, 0);
+  assert.equal(mgr.rootGroup.children.length, 0);
+  matA.dispose();
+  matB.dispose();
+});
+
+test('AtmosphereSystem.setShadowMapSize updates shadow resolution idempotently and skips PMREM on Lambert water', () => {
+  const scene = new THREE.Scene();
+  const waterMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  const assets = { mats: {}, setNightGlow() {} };
+  const atmo = new AtmosphereSystem(scene, assets, waterMat);
+
+  assert.equal(atmo.dirLight.shadow.mapSize.width, 1024);
+  assert.equal(atmo.setShadowMapSize(1024), false);
+  assert.equal(atmo.setShadowMapSize(768), true);
+  assert.equal(atmo.dirLight.shadow.mapSize.width, 768);
+  assert.equal(atmo.dirLight.shadow.mapSize.height, 768);
+
+  atmo.initEnvironment({});
+  assert.equal(waterMat.envMap, null);
+});

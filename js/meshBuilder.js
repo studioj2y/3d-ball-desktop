@@ -422,7 +422,7 @@ function buildTerrainPart(state, gx, gz, tile, isTunnel, group, assets) {
         assets.mat('sand')
       );
       beach.position.y = 0.17;
-      beach.userData = { interactType: 'terrain', gx, gz };
+      beach.userData = { interactType: 'terrain', gx, gz, noCastShadow: true };
       group.add(beach);
 
       const grass = new THREE.Mesh(
@@ -430,7 +430,7 @@ function buildTerrainPart(state, gx, gz, tile, isTunnel, group, assets) {
         assets.mat('grass1')
       );
       grass.position.y = 0.34 + 0.11;
-      grass.userData = { interactType: 'terrain', gx, gz };
+      grass.userData = { interactType: 'terrain', gx, gz, noCastShadow: true };
       group.add(grass);
 
       // 岸线微收边：柔化海陆90°直角硬边界（仅向瓶内水面伸展，绝不越过浮空岛外框）
@@ -465,7 +465,7 @@ function buildTerrainPart(state, gx, gz, tile, isTunnel, group, assets) {
         assets.mat('grass1')
       );
       body.position.y = topY * 0.5;
-      body.userData = { interactType: 'terrain', gx, gz };
+      body.userData = { interactType: 'terrain', gx, gz, noCastShadow: true };
       group.add(body);
     }
     _mbAddCliffFootAo(state, gx, gz, lv, topY, group, assets);

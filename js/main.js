@@ -20,7 +20,12 @@ import { TrainAndLifeSystem } from './trainSystem.js';
 import { AtmosphereSystem } from './atmosphere.js';
 import { InteractiveWaterSystem } from './waterSystem.js';
 import { InkPostPipeline } from './inkRenderer.js';
-import { MOTION_EASE, AdaptiveQualityGovernor } from './motionAndQuality.js';
+import {
+  MOTION_EASE,
+  AdaptiveQualityGovernor,
+  detectInitialQualityTier,
+  computeRenderScale,
+} from './motionAndQuality.js';
 import { computeMiniatureDofParams, createIdlePowerLimiter } from './uxHelpers.js';
 import { AudioEngine } from './audioEngine.js';
 import { setTextureAnisotropy } from './proceduralTextures.js';
@@ -88,7 +93,7 @@ class DioramaApp {
     this.growJob = null;
     this.growStepTimer = 0;
     this.staticBatchMgr = new StaticWorldBatchManager(GRID_SIZE);
-    this.staticBatchGroup = this.staticBatchMgr.rootGroup;
+    this.staticBatchGroup = this.staticBatchMgr.renderGroup;
     this.batchTimer = 0;
     this.qualityGov = new AdaptiveQualityGovernor({ initialTier: 3, compactMode: false });
     this.powerLimiter = createIdlePowerLimiter();
@@ -193,17 +198,32 @@ class DioramaApp {
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2.0));
+    const glCtx = this.renderer.getContext?.();
+    let gpuRendererStr = '';
+    if (glCtx) {
+      try {
+        const dbg = glCtx.getExtension?.('WEBGL_debug_renderer_info');
+        gpuRendererStr = dbg
+          ? String(glCtx.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '')
+          : String(glCtx.getParameter(glCtx.RENDERER) || '');
+      } catch {
+        gpuRendererStr = '';
+      }
+    }
+    const initTier = detectInitialQualityTier(gpuRendererStr, false);
+    this.qualityGov = new AdaptiveQualityGovernor({ initialTier: initTier, compactMode: false });
+    const initScale = computeRenderScale(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, this.qualityGov.getProfile());
+    this.renderer.setPixelRatio(initScale);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     wrap.appendChild(this.renderer.domElement);
 
-    setTextureAnisotropy(Math.min(16, this.renderer.capabilities?.getMaxAnisotropy?.() || 8));
+    setTextureAnisotropy(Math.min(8, this.renderer.capabilities?.getMaxAnisotropy?.() || 4));
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(22, window.innerWidth / window.innerHeight, 0.2, 240);
@@ -336,7 +356,7 @@ class DioramaApp {
 
   applyQualityProfile(profile) {
     if (!profile) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, profile.dprCap);
+    const dpr = computeRenderScale(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, profile);
     this.renderer.setPixelRatio(dpr);
     this.inkPipeline?.setSize(
       window.innerWidth,
@@ -345,9 +365,12 @@ class DioramaApp {
       Boolean(profile.halfResInk),
       profile.inkSamples ?? 0
     );
+    if (profile.shadowMapSize && this.atmosphere?.setShadowMapSize?.(profile.shadowMapSize)) {
+      this.requestShadowRefresh();
+    }
     const el = document.getElementById('quality-status-readout');
     if (el) el.textContent = `画质：自适应 · ${profile.label}`;
-    this.waterSys?.setQualityTier(profile.tier);
+    this.waterSys?.setQualityTier(profile.tier, profile.waterSimHz);
   }
 
   bootWorld() {
@@ -646,7 +669,7 @@ class DioramaApp {
     this.camera.aspect = aspect;
     this.camera.updateProjectionMatrix();
     const prof = this.qualityGov?.getProfile();
-    const dpr = Math.min(window.devicePixelRatio || 1, prof?.dprCap || 2.0);
+    const dpr = computeRenderScale(w, h, window.devicePixelRatio || 1, prof);
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     this.inkPipeline?.setSize(w, h, dpr, Boolean(prof?.halfResInk), prof?.inkSamples ?? 0);
@@ -700,6 +723,7 @@ class DioramaApp {
     this.waterSys?.updateShoreMap(this.state);
     this.atmosphere?.syncTownLights(this.state);
     this.requestShadowRefresh();
+    this.qualityGov?.resetSettle?.(18);
     this.travelerSys?.relocateIfBlocked(this.state);
   }
 
@@ -744,6 +768,7 @@ class DioramaApp {
     this.waterSys?.updateShoreMap(this.state);
     this.atmosphere?.syncTownLights(this.state);
     this.requestShadowRefresh();
+    this.qualityGov?.resetSettle?.(18);
     this.travelerSys?.relocateIfBlocked(this.state);
     if (!deferBatch) {
       this.scheduleBatchRefresh();
@@ -988,6 +1013,15 @@ class DioramaApp {
       this.clock.getDelta();
       return;
     }
+    if (isIntroScreenOpen()) {
+      this.clock.getDelta();
+      if (!this._introWarmupRendered) {
+        this._introWarmupRendered = true;
+        this.renderer.shadowMap.needsUpdate = true;
+        this.renderSceneFrame();
+      }
+      return;
+    }
     const nowMs = performance.now();
     this._updateHoldDemolish(nowMs);
     if (this.powerLimiter.shouldSkipFrame(nowMs)) {
@@ -1161,7 +1195,13 @@ class DioramaApp {
     const shadowStep = Math.max(1, this.qualityGov.getProfile()?.shadowRefreshStep || 1);
     this._shadowFrame = (this._shadowFrame + 1) % shadowStep;
     if (this._shadowFrame === 0) {
-      this.renderer.shadowMap.needsUpdate = true;
+      const hasDynamicShadowMover =
+        this.animatingTiles.size > 0 ||
+        !this.atmosphere?._timeConverged ||
+        (this.trainSys?.trains || []).some(tr => tr && tr.active && tr.phase === 'inside' && tr.stopTimer <= 0);
+      if (hasDynamicShadowMover) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
 
     if (this.waterSys) {

@@ -14,8 +14,9 @@ import {
 
 const _WS_DROP_RADIUS = 0.028;
 const _WS_DROP_STRENGTH = 0.22;
-const _WS_MAX_DROPS_PER_FRAME = 6;
-const _WS_MAX_SUBSTEPS = 2;
+const _WS_MAX_DROPS_PER_PASS = 4;
+const _WS_MAX_SUBSTEPS = 1;
+const _WS_GPU_SIM_SIZE = 128;
 
 const _WS_QUAD_VERT = /* glsl */ `
   varying vec2 vUv;
@@ -44,12 +45,11 @@ const _WS_CLEAR_FRAG = /* glsl */ `
 `;
 
 const _WS_DROP_FRAG = /* glsl */ `
-  precision highp float;
+  precision mediump float;
   uniform sampler2D tHeight;
   uniform sampler2D tShore;
-  uniform vec2 uCenter;
-  uniform float uRadius;
-  uniform float uStrength;
+  uniform int uDropCount;
+  uniform vec4 uDrops[4];
   uniform float uBiasMode;
   varying vec2 vUv;
 
@@ -58,11 +58,17 @@ const _WS_DROP_FRAG = /* glsl */ `
   void main() {
     vec4 info = _wsDecode(texture2D(tHeight, vUv), uBiasMode);
     float obstacle = texture2D(tShore, vUv).b;
-    float d = length(vUv - uCenter) / max(0.002, uRadius);
-    float drop = max(0.0, 1.0 - d);
-    drop = 0.5 - cos(drop * 3.14159265) * 0.5;
     float mask = 1.0 - smoothstep(0.35, 0.65, obstacle);
-    info.r = clamp(info.r - drop * uStrength * mask, -0.55, 0.55);
+    float deltaH = 0.0;
+    for (int i = 0; i < 4; i++) {
+      if (i >= uDropCount) break;
+      vec4 dr = uDrops[i];
+      float d = length(vUv - dr.xy) / max(0.002, dr.z);
+      float drop = max(0.0, 1.0 - d);
+      drop = 0.5 - cos(drop * 3.14159265) * 0.5;
+      deltaH += drop * dr.w;
+    }
+    info.r = clamp(info.r - deltaH * mask, -0.55, 0.55);
     gl_FragColor = _wsEncode(info, uBiasMode);
   }
 `;
@@ -187,9 +193,15 @@ export class InteractiveWaterSystem {
     this.radiusWater = radiusWater;
     this.supported = Boolean(renderer);
     this.biasMode = false;
-    this._stepInterval = 1 / 60;
+    this._stepInterval = 1 / 30;
     this._simAccum = 0;
     this._pendingDrops = [];
+    this._dropUniforms = [
+      new THREE.Vector4(0.5, 0.5, _WS_DROP_RADIUS, 0),
+      new THREE.Vector4(0.5, 0.5, _WS_DROP_RADIUS, 0),
+      new THREE.Vector4(0.5, 0.5, _WS_DROP_RADIUS, 0),
+      new THREE.Vector4(0.5, 0.5, _WS_DROP_RADIUS, 0),
+    ];
     this._sunsetAmt = 0;
     this._rainAmt = 0;
 
@@ -303,8 +315,9 @@ export class InteractiveWaterSystem {
       depthBuffer: false,
       stencilBuffer: false,
     };
-    this._rtA = new THREE.WebGLRenderTarget(WATER_SIM_SIZE, WATER_SIM_SIZE, rtOpts);
-    this._rtB = new THREE.WebGLRenderTarget(WATER_SIM_SIZE, WATER_SIM_SIZE, rtOpts);
+    const simSize = Math.min(WATER_SIM_SIZE, _WS_GPU_SIM_SIZE);
+    this._rtA = new THREE.WebGLRenderTarget(simSize, simSize, rtOpts);
+    this._rtB = new THREE.WebGLRenderTarget(simSize, simSize, rtOpts);
     this._readRT = this._rtA;
     this._writeRT = this._rtB;
     this.uniforms.tWaterHeight.value = this._readRT.texture;
@@ -313,7 +326,7 @@ export class InteractiveWaterSystem {
     this._quadScene = new THREE.Scene();
     this._quadGeo = new THREE.PlaneGeometry(2, 2);
 
-    const delta = new THREE.Vector2(1 / WATER_SIM_SIZE, 1 / WATER_SIM_SIZE);
+    const delta = new THREE.Vector2(1 / simSize, 1 / simSize);
     this._clearMat = new THREE.ShaderMaterial({
       uniforms: { uBiasMode: { value: this.uniforms.uBiasMode.value } },
       vertexShader: _WS_QUAD_VERT,
@@ -326,9 +339,8 @@ export class InteractiveWaterSystem {
       uniforms: {
         tHeight: { value: null },
         tShore: { value: this._shoreTex },
-        uCenter: { value: new THREE.Vector2(0.5, 0.5) },
-        uRadius: { value: _WS_DROP_RADIUS },
-        uStrength: { value: _WS_DROP_STRENGTH },
+        uDropCount: { value: 0 },
+        uDrops: { value: this._dropUniforms },
         uBiasMode: { value: this.uniforms.uBiasMode.value },
       },
       vertexShader: _WS_QUAD_VERT,
@@ -413,9 +425,11 @@ export class InteractiveWaterSystem {
     this._attachedMats.add(waterMat);
     waterMat.transparent = true;
     waterMat.depthWrite = false;
-    waterMat.roughness = 0.14;
-    waterMat.metalness = 0.08;
-    waterMat.customProgramCacheKey = () => 'shiooto-interactive-water-v3';
+    if (waterMat.isMeshStandardMaterial) {
+      waterMat.roughness = 0.14;
+      waterMat.metalness = 0.08;
+    }
+    waterMat.customProgramCacheKey = () => 'shiooto-interactive-water-v4';
 
     const uniforms = this.uniforms;
     waterMat.onBeforeCompile = shader => {
@@ -480,16 +494,14 @@ export class InteractiveWaterSystem {
           : mix(_wsColMid, _wsColDeep, (_wsBlend - 0.48) / 0.52);
         diffuseColor.rgb *= mix(vec3(1.0), _wsWaterBase * 1.24, mix(0.72, 0.62, uNightAmt));
 
-        // 2. 浅滩折射柔焦散（夜晚日光焦散平滑淡出）
-        vec2 _wsCausticUv = vWaterWorldPos.xz * 0.85 + _wsWorldN.xz * 0.55;
-        float _wsC1 = _wsCausticLayer(_wsCausticUv, uWaterTime);
-        float _wsC2 = _wsCausticLayer(_wsCausticUv * 1.38 + vec2(2.7, -1.9), uWaterTime * 0.82);
-        float _wsCaustic = clamp((_wsC1 + _wsC2) * 0.58, 0.0, 1.0);
+        // 2. 浅滩折射柔焦散（单层解析焦散，降 50% 三角函数开销；夜晚平滑淡出）
+        vec2 _wsCausticUv = vWaterWorldPos.xz * 0.92 + _wsWorldN.xz * 0.55;
+        float _wsCaustic = _wsCausticLayer(_wsCausticUv, uWaterTime);
         float _wsShallowMask = (1.0 - smoothstep(0.12, 0.78, _wsShore.r)) * smoothstep(0.02, 0.08, _wsShore.r);
         float _wsWeatherFade = mix(1.0, 0.35, clamp(uWeatherRain, 0.0, 1.0));
         vec3 _wsCausticTint = mix(vec3(0.95, 1.0, 0.96), vec3(1.0, 0.83, 0.65), uSunsetAmt);
         _wsCausticTint = mix(_wsCausticTint, vec3(0.45, 0.65, 0.92), uNightAmt);
-        diffuseColor.rgb += _wsCausticTint * _wsCaustic * _wsShallowMask * mix(0.22, 0.01, uNightAmt) * _wsWeatherFade;
+        diffuseColor.rgb += _wsCausticTint * _wsCaustic * _wsShallowMask * mix(0.24, 0.01, uNightAmt) * _wsWeatherFade;
 
         // 3. 海岸呼吸白沫 & 外圈石碗浅浪线（夜间收柔避免岸线泛白刺眼或条纹闪烁）
         float _wsWobble = (_wsNoise(vWaterWorldPos.xz * 2.1 + uWaterTime * 0.28) - 0.5) * 0.055;
@@ -512,11 +524,13 @@ export class InteractiveWaterSystem {
         normal = normalize(mat3(viewMatrix) * _wsWorldN);`
       );
 
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <roughnessmap_fragment>',
-        `#include <roughnessmap_fragment>
-        roughnessFactor = mix(roughnessFactor, 0.32, uNightAmt);`
-      );
+      if (waterMat.isMeshStandardMaterial) {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          roughnessFactor = mix(roughnessFactor, 0.32, uNightAmt);`
+        );
+      }
 
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <emissivemap_fragment>',
@@ -559,8 +573,12 @@ export class InteractiveWaterSystem {
     this._pendingDrops.push({ u, v, radius, strength });
   }
 
-  setQualityTier(tier) {
-    this._stepInterval = tier <= 1 ? 1 / 30 : 1 / 60;
+  setQualityTier(tier, simHz = null) {
+    if (Number.isFinite(simHz) && simHz > 0) {
+      this._stepInterval = 1 / Math.max(15, Math.min(60, simHz));
+      return;
+    }
+    this._stepInterval = tier <= 1 ? 1 / 20 : 1 / 30;
   }
 
   step(dt, time, env = {}) {
@@ -587,16 +605,16 @@ export class InteractiveWaterSystem {
     if (subSteps <= 0 && this._pendingDrops.length === 0) return;
 
     this._runOffscreen(() => {
-      let dropCount = 0;
-      while (this._pendingDrops.length > 0 && dropCount < _WS_MAX_DROPS_PER_FRAME) {
-        const drop = this._pendingDrops.shift();
+      const dropCount = Math.min(_WS_MAX_DROPS_PER_PASS, this._pendingDrops.length);
+      if (dropCount > 0) {
+        for (let i = 0; i < dropCount; i++) {
+          const drop = this._pendingDrops.shift();
+          this._dropUniforms[i].set(drop.u, drop.v, drop.radius, drop.strength);
+        }
         this._dropMat.uniforms.tHeight.value = this._readRT.texture;
-        this._dropMat.uniforms.uCenter.value.set(drop.u, drop.v);
-        this._dropMat.uniforms.uRadius.value = drop.radius;
-        this._dropMat.uniforms.uStrength.value = drop.strength;
+        this._dropMat.uniforms.uDropCount.value = dropCount;
         this._renderPass(this._dropMat, this._writeRT);
         this._swapBuffers();
-        dropCount++;
       }
 
       const stepsToRun = Math.min(_WS_MAX_SUBSTEPS, subSteps);

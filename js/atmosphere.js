@@ -205,7 +205,8 @@ export class AtmosphereSystem {
         varying vec3 vLocalDir;
         void main() {
           vLocalDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec4 clipPos = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          gl_Position = clipPos.xyww;
         }
       `,
       fragmentShader: `
@@ -223,8 +224,10 @@ export class AtmosphereSystem {
       `,
       side: THREE.BackSide,
       depthWrite: false,
+      depthFunc: THREE.LessEqualDepth,
     });
-    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(130, 24, 16), this.skyMat);
+    const skyDome = new THREE.Mesh(new THREE.SphereGeometry(130, 20, 14), this.skyMat);
+    skyDome.renderOrder = 999;
     skyDome.raycast = () => {};
     scene.add(skyDome);
 
@@ -236,8 +239,8 @@ export class AtmosphereSystem {
     this.dirLight = new THREE.DirectionalLight('#fff4d6', 2.18);
     this.dirLight.position.copy(TIME_PRESETS.day.sunPos);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.width = 2048;
-    this.dirLight.shadow.mapSize.height = 2048;
+    this.dirLight.shadow.mapSize.width = 1024;
+    this.dirLight.shadow.mapSize.height = 1024;
     this.dirLight.shadow.camera.near = 2;
     this.dirLight.shadow.camera.far = 52;
     const d = 10.2;
@@ -245,9 +248,9 @@ export class AtmosphereSystem {
     this.dirLight.shadow.camera.right = d;
     this.dirLight.shadow.camera.top = d;
     this.dirLight.shadow.camera.bottom = -d;
-    this.dirLight.shadow.bias = -0.00035;
-    this.dirLight.shadow.normalBias = 0.018;
-    this.dirLight.shadow.radius = 1.45;
+    this.dirLight.shadow.bias = -0.00045;
+    this.dirLight.shadow.normalBias = 0.022;
+    this.dirLight.shadow.radius = 1.5;
     this._shadowTarget = new THREE.Object3D();
     scene.add(this._shadowTarget);
     this.dirLight.target = this._shadowTarget;
@@ -416,6 +419,7 @@ export class AtmosphereSystem {
       beamGroup.add(bm);
     }
     mergeStaticGroupByMaterial(beamGroup);
+    this.sunBeamGroup = beamGroup;
     scene.add(beamGroup);
 
     // 1e. 白天海面柔光漂浮云影（InstancedMesh 5 团，无阴影/无深度写入，贴近海面滑行）
@@ -577,6 +581,18 @@ export class AtmosphereSystem {
 
   initEnvironment(renderer) {
     if (!renderer || typeof THREE.PMREMGenerator !== 'function') return;
+    // 仅当场景中存在保留 PBR 的 MeshStandard/Physical 材质时才生成 PMREM，避免对 MeshLambertMaterial 误套 Multiply envMap 及无谓开销
+    const candidates = [
+      this.waterMat,
+      this.assets?.mats?.steel,
+      this.assets?.mats?.copper,
+      this.assets?.mats?.onsenWater,
+      this.assets?.mats?.windowWarm,
+    ].filter(m => m && (m.isMeshStandardMaterial || m.isMeshPhysicalMaterial));
+    if (candidates.length === 0) {
+      this._envMaterials = [];
+      return;
+    }
     try {
       const pmrem = new THREE.PMREMGenerator(renderer);
       const envScene = new THREE.Scene();
@@ -629,13 +645,7 @@ export class AtmosphereSystem {
       pmrem.dispose();
 
       if (this.envMaps[this.timeMode]) {
-        this._envMaterials = [
-          this.waterMat,
-          this.assets?.mats?.steel,
-          this.assets?.mats?.copper,
-          this.assets?.mats?.onsenWater,
-          this.assets?.mats?.windowWarm,
-        ].filter(Boolean);
+        this._envMaterials = candidates;
         this._applyEnvMap(this.envMaps[this.timeMode]);
       }
     } catch {
@@ -836,6 +846,20 @@ export class AtmosphereSystem {
     this.dirLight.position.copy(this._shadowCenter).add(this._sunOffset);
   }
 
+  setShadowMapSize(size) {
+    const next = Math.max(512, Math.min(2048, Math.round(Number(size) || 1024)));
+    if (!this.dirLight?.shadow) return false;
+    if (this.dirLight.shadow.mapSize.width === next && this.dirLight.shadow.mapSize.height === next) {
+      return false;
+    }
+    this.dirLight.shadow.mapSize.set(next, next);
+    if (this.dirLight.shadow.map) {
+      this.dirLight.shadow.map.dispose();
+      this.dirLight.shadow.map = null;
+    }
+    return true;
+  }
+
   update(dt, time, cameraPos = null, state = null) {
     const target = TIME_PRESETS[this.timeMode] || TIME_PRESETS.day;
     if (!this._timeConverged) {
@@ -857,6 +881,7 @@ export class AtmosphereSystem {
       this.cloudMat.color.lerp(target.cloudColor, lerpSpeed);
       this.sunBeamMat.uniforms.uColor.value.lerp(target.beamColor, lerpSpeed);
       this.sunBeamMat.uniforms.uOpacity.value += (target.beamAlpha - this.sunBeamMat.uniforms.uOpacity.value) * lerpSpeed;
+      if (this.sunBeamGroup) this.sunBeamGroup.visible = this.sunBeamMat.uniforms.uOpacity.value > 0.005;
 
       this.currentNightAmt += (target.nightAmt - this.currentNightAmt) * lerpSpeed;
       this.currentSunsetAmt += ((target.sunsetAmt || 0) - this.currentSunsetAmt) * lerpSpeed;
@@ -895,6 +920,7 @@ export class AtmosphereSystem {
         this.cloudMat.color.copy(target.cloudColor);
         this.sunBeamMat.uniforms.uColor.value.copy(target.beamColor);
         this.sunBeamMat.uniforms.uOpacity.value = target.beamAlpha;
+        if (this.sunBeamGroup) this.sunBeamGroup.visible = target.beamAlpha > 0.005;
         this.assets.setNightGlow(this.currentNightAmt);
         this.cloudMat.emissiveIntensity = Math.max(0, 1 - this.currentNightAmt) * 0.22;
         const finalPlInt = this.currentSunsetAmt * 1.55 + Math.max(0, this.currentNightAmt - 0.35) * 3.4;

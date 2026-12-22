@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GRID_SIZE } from './constants.js';
-import { _getStaticFlatMat } from './meshMaterials.js';
+import { _getStaticFlatMat, _getStaticTintTexMat } from './meshMaterials.js';
 
 export const STATIC_BATCH_CHUNK_SIZE = 6;
 
@@ -40,14 +40,26 @@ function _swbBuildBatchForIndices(tileGroups, indices, excludedIndices = new Set
             !mat.transparent &&
             (!mat.emissive || mat.emissive.getHex() === 0)
           );
+          const isTintTex = Boolean(
+            !isFlatCol &&
+            mat.isMeshLambertMaterial &&
+            mat.map &&
+            mat.userData?.tintMapKey &&
+            !mat.transparent &&
+            (!mat.emissive || mat.emissive.getHex() === 0)
+          );
           const flatProfile = mat.userData?.wcToneProfile || 'default';
           const flatVibrant = mat.userData?.wcVibrant ? 1 : 0;
+          const tintSheen = Math.round((mat.userData?.wcSheen || 0) * 100);
+          const tintGrass = mat.userData?.wcGrassMode ? 1 : 0;
           const key = isFlatCol
             ? `flat|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${mat.side}|${flatProfile}|${flatVibrant}`
-            : `mat|${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${obj.geometry.attributes.color ? 1 : 0}`;
+            : (isTintTex
+                ? `tint|${mat.userData.tintMapKey}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${mat.side}|${flatProfile}|${flatVibrant}|${tintGrass}|${tintSheen}`
+                : `mat|${mat.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${isRaycastable}|${obj.geometry.attributes.color ? 1 : 0}`);
           let arr = buckets.get(key);
           if (!arr) {
-            arr = { isFlatCol, flatProfile, flatVibrant: Boolean(flatVibrant), list: [] };
+            arr = { isFlatCol, isTintTex, flatProfile, flatVibrant: Boolean(flatVibrant), list: [] };
             buckets.set(key, arr);
           }
           arr.list.push(obj);
@@ -61,13 +73,13 @@ function _swbBuildBatchForIndices(tileGroups, indices, excludedIndices = new Set
   }
 
   for (const bucket of buckets.values()) {
-    const { isFlatCol, flatProfile, flatVibrant, list } = bucket;
-    if (!isFlatCol && list.length < 2) continue;
+    const { isFlatCol, isTintTex, flatProfile, flatVibrant, list } = bucket;
+    if (!isFlatCol && !isTintTex && list.length < 2) continue;
     if (list.length === 0) continue;
     const sample = list[0];
     const isRaycastable = sample.raycast === THREE.Mesh.prototype.raycast;
     const hasSrcColor = Boolean(sample.geometry.attributes.color);
-    const needColor = isFlatCol || hasSrcColor;
+    const needColor = isFlatCol || isTintTex || hasSrcColor;
     const prepared = [];
     let totalVerts = 0;
 
@@ -139,7 +151,7 @@ function _swbBuildBatchForIndices(tileGroups, indices, excludedIndices = new Set
 
     const mergedMat = isFlatCol
       ? _getStaticFlatMat(flatProfile, flatVibrant, sample.material.side)
-      : sample.material;
+      : (isTintTex ? _getStaticTintTexMat(sample.material) : sample.material);
     const mergedMesh = new THREE.Mesh(mergedGeo, mergedMat);
     mergedMesh.castShadow = sample.castShadow;
     mergedMesh.receiveShadow = sample.receiveShadow;
@@ -202,6 +214,8 @@ export class StaticWorldBatchManager {
     this.chunksPerAxis = Math.ceil(this.gridSize / this.chunkSize);
     this.rootGroup = new THREE.Group();
     this.rootGroup.name = 'staticWorldBatchRoot';
+    this.renderGroup = new THREE.Group();
+    this.renderGroup.name = 'staticWorldRenderBatch';
     this.chunkGroups = new Map();
     this._dirtyChunks = new Set();
     this._hasBuilt = false;
@@ -257,9 +271,95 @@ export class StaticWorldBatchManager {
     }
   }
 
+  _disposeRenderGroup() {
+    for (const ch of this.renderGroup.children) {
+      if (ch.isMesh && ch.geometry && !ch.userData?._sharedChunkGeo && !ch.geometry.userData?.shared) {
+        ch.geometry.dispose();
+      }
+    }
+    while (this.renderGroup.children.length > 0) {
+      this.renderGroup.remove(this.renderGroup.children[0]);
+    }
+  }
+
+  _syncRenderGroup() {
+    this._disposeRenderGroup();
+    if (this.chunkGroups.size === 0) return;
+
+    const buckets = new Map();
+    for (const cg of this.chunkGroups.values()) {
+      for (const ch of cg.children) {
+        if (!ch.isMesh || !ch.geometry) continue;
+        const attrs = ch.geometry.attributes;
+        const pAttr = attrs?.position;
+        if (!pAttr || pAttr.count <= 0) continue;
+        const hasUv = Boolean(attrs.uv);
+        const hasCol = Boolean(attrs.color);
+        const isRaycastable = ch.raycast === THREE.Mesh.prototype.raycast ? 1 : 0;
+        const key = `${ch.material.uuid}|${ch.castShadow ? 1 : 0}|${ch.receiveShadow ? 1 : 0}|${isRaycastable}|${hasUv ? 1 : 0}|${hasCol ? 1 : 0}`;
+        let list = buckets.get(key);
+        if (!list) {
+          list = [];
+          buckets.set(key, list);
+        }
+        list.push(ch);
+      }
+    }
+
+    for (const list of buckets.values()) {
+      const sample = list[0];
+      const isRaycastable = sample.raycast === THREE.Mesh.prototype.raycast;
+      let mesh;
+      if (list.length === 1) {
+        mesh = new THREE.Mesh(sample.geometry, sample.material);
+        mesh.userData._sharedChunkGeo = true;
+      } else {
+        let totalVerts = 0;
+        for (const m of list) totalVerts += m.geometry.attributes.position.count;
+        const hasUv = Boolean(sample.geometry.attributes.uv);
+        const hasCol = Boolean(sample.geometry.attributes.color);
+        const posArr = new Float32Array(totalVerts * 3);
+        const normArr = new Float32Array(totalVerts * 3);
+        const uvArr = hasUv ? new Float32Array(totalVerts * 2) : null;
+        const colArr = hasCol ? new Float32Array(totalVerts * 3) : null;
+        let vOff = 0;
+        for (const m of list) {
+          const a = m.geometry.attributes;
+          const cnt = a.position.count;
+          posArr.set(a.position.array.subarray(0, cnt * 3), vOff * 3);
+          if (a.normal) normArr.set(a.normal.array.subarray(0, cnt * 3), vOff * 3);
+          if (uvArr && a.uv) uvArr.set(a.uv.array.subarray(0, cnt * 2), vOff * 2);
+          if (colArr && a.color) colArr.set(a.color.array.subarray(0, cnt * 3), vOff * 3);
+          vOff += cnt;
+        }
+        const mergedGeo = new THREE.BufferGeometry();
+        mergedGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+        mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+        if (uvArr) mergedGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+        if (colArr) mergedGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+        mergedGeo.computeBoundingSphere();
+        mesh = new THREE.Mesh(mergedGeo, sample.material);
+      }
+      mesh.castShadow = sample.castShadow;
+      mesh.receiveShadow = sample.receiveShadow;
+      mesh.matrixAutoUpdate = false;
+      if (!isRaycastable) {
+        mesh.raycast = () => {};
+      } else {
+        mesh.userData.isStaticWorldBatch = true;
+      }
+      this.renderGroup.add(mesh);
+    }
+  }
+
   disposeDirtyChunks() {
+    let disposedAny = false;
     for (const key of this._dirtyChunks) {
+      if (this.chunkGroups.has(key)) disposedAny = true;
       this._disposeChunk(key);
+    }
+    if (disposedAny) {
+      this._syncRenderGroup();
     }
   }
 
@@ -274,6 +374,7 @@ export class StaticWorldBatchManager {
         rebuiltCount++;
       }
     }
+    this._syncRenderGroup();
     this._dirtyChunks.clear();
     this._hasBuilt = true;
     this._lastRebuiltChunks = rebuiltCount;
@@ -296,6 +397,7 @@ export class StaticWorldBatchManager {
       this._buildChunk(key, tileGroups, excludedIndices);
       rebuiltCount++;
     }
+    this._syncRenderGroup();
     this._dirtyChunks.clear();
     this._lastRebuiltChunks = rebuiltCount;
     this._lastRebuildMs = _swbNow() - t0;
@@ -306,12 +408,14 @@ export class StaticWorldBatchManager {
     return {
       totalChunks: this.chunksPerAxis * this.chunksPerAxis,
       activeChunks: this.chunkGroups.size,
+      renderDrawCalls: this.renderGroup.children.length,
       lastRebuiltChunks: this._lastRebuiltChunks,
       lastRebuildMs: this._lastRebuildMs,
     };
   }
 
   dispose() {
+    this._disposeRenderGroup();
     for (const key of Array.from(this.chunkGroups.keys())) {
       this._disposeChunk(key);
     }
