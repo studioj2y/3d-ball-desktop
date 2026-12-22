@@ -34,16 +34,16 @@ test('detectInitialQualityTier selects Tier 2 for integrated/software GPUs and T
 });
 
 test('computeRenderScale enforces both dprCap and maxPixels budget without dipping below floor', () => {
-  const tier2 = { dprCap: 1.25, maxPixels: 920000 };
+  const tier2 = { dprCap: 1.5, maxPixels: 2100000 };
   const s1080 = computeRenderScale(1904, 929, 1.5, tier2);
-  assert.ok(s1080 <= 1.25 && s1080 >= 0.55);
-  assert.ok(1904 * s1080 * 929 * s1080 <= 960000, `pixel count should respect budget, got scale=${s1080}`);
+  assert.ok(s1080 <= 1.5 && s1080 >= 1.0, `1080p Tier 2 should stay crisp >=1.0, got ${s1080}`);
+  assert.ok(1904 * s1080 * 929 * s1080 <= 2150000, `pixel count should respect budget, got scale=${s1080}`);
 
   const sSmall = computeRenderScale(640, 480, 2.0, tier2);
-  assert.equal(sSmall, 1.25);
+  assert.equal(sSmall, 1.5);
 
-  const sHuge4k = computeRenderScale(3840, 2160, 2.0, { dprCap: 1.0, maxPixels: 640000 });
-  assert.equal(sHuge4k, 0.55);
+  const sHuge4k = computeRenderScale(3840, 2160, 2.0, { dprCap: 1.25, maxPixels: 1350000 });
+  assert.equal(sHuge4k, 0.75);
 });
 
 test('AdaptiveQualityGovernor.resetSettle clears buffered frame window and delays demotion', () => {
@@ -61,6 +61,41 @@ test('AdaptiveQualityGovernor.resetSettle clears buffered frame window and delay
     assert.equal(res.changed, false);
     assert.equal(res.tier, 2);
   }
+});
+
+test('AdaptiveQualityGovernor holds Tier 2 at 40fps, demotes only under sustained lag, and recovers at 60Hz VSync', () => {
+  const gov = new AdaptiveQualityGovernor({ initialTier: 2, compactMode: false });
+  gov.settleFrames = 0;
+
+  // Smooth 40 FPS (25 ms) must NOT prematurely downgrade to Tier 1
+  for (let i = 0; i < 24; i++) {
+    const res = gov.recordFrame(25);
+    assert.equal(res.tier, 2);
+  }
+
+  // Sustained lag (> 38 ms / < 26 FPS) demotes Tier 2 -> Tier 1
+  let demoted = false;
+  for (let i = 0; i < 16; i++) {
+    const res = gov.recordFrame(46);
+    if (res.changed && res.tier === 1) {
+      demoted = true;
+      break;
+    }
+  }
+  assert.equal(demoted, true);
+
+  // Steady 60Hz VSync (16.7 ms) recovers Tier 1 -> Tier 2 after cooldown
+  gov.settleFrames = 0;
+  gov.cooldownFrames = 10;
+  let promoted = false;
+  for (let i = 0; i < 30; i++) {
+    const res = gov.recordFrame(16.7);
+    if (res.changed && res.tier === 2) {
+      promoted = true;
+      break;
+    }
+  }
+  assert.equal(promoted, true);
 });
 
 test('StaticWorldBatchManager.renderGroup collapses 3x3 chunk meshes into unified draw calls and disposes cleanly', () => {
@@ -105,11 +140,11 @@ test('AtmosphereSystem.setShadowMapSize updates shadow resolution idempotently a
   const assets = { mats: {}, setNightGlow() {} };
   const atmo = new AtmosphereSystem(scene, assets, waterMat);
 
+  assert.equal(atmo.dirLight.shadow.mapSize.width, 1536);
+  assert.equal(atmo.setShadowMapSize(1536), false);
+  assert.equal(atmo.setShadowMapSize(1024), true);
   assert.equal(atmo.dirLight.shadow.mapSize.width, 1024);
-  assert.equal(atmo.setShadowMapSize(1024), false);
-  assert.equal(atmo.setShadowMapSize(768), true);
-  assert.equal(atmo.dirLight.shadow.mapSize.width, 768);
-  assert.equal(atmo.dirLight.shadow.mapSize.height, 768);
+  assert.equal(atmo.dirLight.shadow.mapSize.height, 1024);
 
   atmo.initEnvironment({});
   assert.equal(waterMat.envMap, null);

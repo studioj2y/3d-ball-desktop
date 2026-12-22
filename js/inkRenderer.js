@@ -95,12 +95,50 @@ const _INK_FRAG = /* glsl */ `
     return dot(c, vec3(0.299, 0.587, 0.114));
   }
 
+  // 完整方向性 FXAA（沿斜边切向平滑抗锯齿，平坦区 5-tap 早退，零锯齿/零颗粒放大）
+  vec3 sampleFxaa(vec2 uv, vec3 cM) {
+    vec3 cNW = texture2D(tColor, clamp(uv + vec2(-uTexel.x, -uTexel.y), vec2(0.001), vec2(0.999))).rgb;
+    vec3 cNE = texture2D(tColor, clamp(uv + vec2( uTexel.x, -uTexel.y), vec2(0.001), vec2(0.999))).rgb;
+    vec3 cSW = texture2D(tColor, clamp(uv + vec2(-uTexel.x,  uTexel.y), vec2(0.001), vec2(0.999))).rgb;
+    vec3 cSE = texture2D(tColor, clamp(uv + vec2( uTexel.x,  uTexel.y), vec2(0.001), vec2(0.999))).rgb;
+
+    float lM = luma(cM);
+    float lNW = luma(cNW);
+    float lNE = luma(cNE);
+    float lSW = luma(cSW);
+    float lSE = luma(cSE);
+
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    float lRange = lMax - lMin;
+    if (lRange < max(0.0312, lMax * 0.125)) return cM;
+
+    vec2 dir;
+    dir.x = -((lNW + lNE) - (lSW + lSE));
+    dir.y = ((lNW + lSW) - (lNE + lSE));
+
+    float dirReduce = max((lNW + lNE + lSW + lSE) * 0.03125, 0.0078125);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, vec2(-6.0), vec2(6.0)) * uTexel;
+
+    vec3 rgbA = 0.5 * (
+      texture2D(tColor, clamp(uv + dir * (1.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb +
+      texture2D(tColor, clamp(uv + dir * (2.0 / 3.0 - 0.5), vec2(0.001), vec2(0.999))).rgb
+    );
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (
+      texture2D(tColor, clamp(uv + dir * -0.5, vec2(0.001), vec2(0.999))).rgb +
+      texture2D(tColor, clamp(uv + dir *  0.5, vec2(0.001), vec2(0.999))).rgb
+    );
+    float lB = luma(rgbB);
+    return (lB < lMin || lB > lMax) ? rgbA : rgbB;
+  }
+
   void main() {
     vec3 cM = texture2D(tColor, vUv).rgb;
     float dC = readLinearDepth(vUv);
     bool needNightBloom = (uSunsetAmt > 0.05 || uNightAmt > 0.08);
 
-    // 0) 白天天空像素极速早退（约 55%~65% 屏幕像素跳过模糊/FXAA/CAS/AO/墨线/gobo）
+    // 0) 白天天空像素极速早退（约 55%~65% 屏幕像素跳过模糊/FXAA/AO/墨线/gobo）
     if (dC > 108.0 && !needNightBloom) {
       vec2 centeredSky = vUv - 0.5;
       float skyVig = clamp(dot(centeredSky, centeredSky) * 1.48, 0.0, 1.0) * 0.045;
@@ -126,51 +164,41 @@ const _INK_FRAG = /* glsl */ `
     float farFactor = smoothstep(16.0, 52.0, uCamDist);
     vec2 px = vUv / max(uTexel, vec2(1e-5));
 
-    // 2) 前景岛屿区（天空跳过 FXAA/CAS/AO/墨线）
+    // 2) 前景岛屿区（天空跳过 FXAA/AO/墨线）
     if (dC <= 108.0) {
       float focusMask = 1.0 - blurW * 0.85;
       float fgDepthMask = 1.0 - smoothstep(86.0, 108.0, dC);
 
-      // 一次 4 邻域色彩采样同时复用给轻量化 FXAA、焦点 CAS 微锐化与近景缝线勾边
-      vec3 cL = texture2D(tColor, clamp(vUv - vec2(uTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
-      vec3 cR = texture2D(tColor, clamp(vUv + vec2(uTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
-      vec3 cU = texture2D(tColor, clamp(vUv - vec2(0.0, uTexel.y), vec2(0.001), vec2(0.999))).rgb;
-      vec3 cD = texture2D(tColor, clamp(vUv + vec2(0.0, uTexel.y), vec2(0.001), vec2(0.999))).rgb;
-
       if (uUseFxaa > 0.5) {
-        float lM = luma(cM);
-        float lL = luma(cL);
-        float lR = luma(cR);
-        float lU = luma(cU);
-        float lD = luma(cD);
-        float lMin = min(lM, min(min(lL, lR), min(lU, lD)));
-        float lMax = max(lM, max(max(lL, lR), max(lU, lD)));
-        float lRange = lMax - lMin;
-        if (lRange >= max(0.055, lMax * 0.14)) {
-          float lAvg = 0.25 * (lL + lR + lU + lD);
-          float subpix = clamp(abs(lAvg - lM) / max(lRange, 0.001), 0.0, 1.0);
-          float blend = smoothstep(0.15, 0.9, subpix) * 0.55;
-          vec3 crossAvg = 0.25 * (cL + cR + cU + cD);
-          col = mix(cM, crossAvg, blend);
+        col = sampleFxaa(vUv, cM);
+      } else {
+        // 仅在硬件 MSAA 开启时进行轻微焦点 CAS 锐化，避免非 MSAA 帧放大锯齿与颗粒感
+        float casMask = (1.0 - blurW) * fgDepthMask;
+        if (casMask > 0.05) {
+          vec3 cL = texture2D(tColor, clamp(vUv - vec2(uTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
+          vec3 cR = texture2D(tColor, clamp(vUv + vec2(uTexel.x, 0.0), vec2(0.001), vec2(0.999))).rgb;
+          vec3 cU = texture2D(tColor, clamp(vUv - vec2(0.0, uTexel.y), vec2(0.001), vec2(0.999))).rgb;
+          vec3 cD = texture2D(tColor, clamp(vUv + vec2(0.0, uTexel.y), vec2(0.001), vec2(0.999))).rgb;
+          vec3 mn = min(col, min(min(cL, cR), min(cU, cD)));
+          vec3 mx = max(col, max(max(cL, cR), max(cU, cD)));
+          vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0));
+          vec3 w = amp * (-0.14 * 0.36 * casMask);
+          col = clamp((col + (cL + cR + cU + cD) * w) / (1.0 + 4.0 * w), mn * 0.94, mx * 1.06);
         }
       }
 
-      float casMask = (1.0 - blurW) * fgDepthMask;
-      if (casMask > 0.05) {
-        vec3 mn = min(col, min(min(cL, cR), min(cU, cD)));
-        vec3 mx = max(col, max(max(cL, cR), max(cU, cD)));
-        vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(0.001)), 0.0, 1.0));
-        vec3 w = amp * (-0.17 * 0.48 * casMask);
-        col = clamp((col + (cL + cR + cU + cD) * w) / (1.0 + 4.0 * w), mn * 0.92, mx * 1.08);
-      }
-
-      // 一次 4 邻域深度采样同时复用给接触 AO、凸棱微亮与深度手绘墨线（13 taps -> 5 taps）
+      // 柔滑 8 邻域深度接触 AO + 凸棱微亮 + 细腻手绘墨线
       if (focusMask > 0.04 && fgDepthMask > 0.02) {
-        vec2 stepUv = uTexel * clamp(uLineScale, 0.78, 1.24);
-        float dL = readLinearDepth(vUv - vec2(stepUv.x, 0.0));
-        float dR = readLinearDepth(vUv + vec2(stepUv.x, 0.0));
-        float dU = readLinearDepth(vUv - vec2(0.0, stepUv.y));
-        float dD = readLinearDepth(vUv + vec2(0.0, stepUv.y));
+        vec2 step1 = uTexel * clamp(uLineScale, 0.72, 1.08);
+        vec2 step2 = uTexel * 1.9;
+        float dL = readLinearDepth(vUv - vec2(step1.x, 0.0));
+        float dR = readLinearDepth(vUv + vec2(step1.x, 0.0));
+        float dU = readLinearDepth(vUv - vec2(0.0, step1.y));
+        float dD = readLinearDepth(vUv + vec2(0.0, step1.y));
+        float d4 = readLinearDepth(vUv + vec2(step2.x, step2.y));
+        float d5 = readLinearDepth(vUv + vec2(-step2.x, step2.y));
+        float d6 = readLinearDepth(vUv + vec2(step2.x, -step2.y));
+        float d7 = readLinearDepth(vUv + vec2(-step2.x, -step2.y));
 
         float aoSum = 0.0;
         float convexSum = 0.0;
@@ -178,32 +206,40 @@ const _INK_FRAG = /* glsl */ `
         float dl1 = dC - dR; aoSum += smoothstep(0.018, 0.16, dl1) * (1.0 - smoothstep(0.32, 0.85, dl1)); convexSum += smoothstep(0.025, 0.15, -dl1) * (1.0 - smoothstep(0.28, 0.65, -dl1));
         float dl2 = dC - dU; aoSum += smoothstep(0.018, 0.16, dl2) * (1.0 - smoothstep(0.32, 0.85, dl2)); convexSum += smoothstep(0.025, 0.15, -dl2) * (1.0 - smoothstep(0.28, 0.65, -dl2));
         float dl3 = dC - dD; aoSum += smoothstep(0.018, 0.16, dl3) * (1.0 - smoothstep(0.32, 0.85, dl3)); convexSum += smoothstep(0.025, 0.15, -dl3) * (1.0 - smoothstep(0.28, 0.65, -dl3));
+        float dl4 = dC - d4; aoSum += smoothstep(0.018, 0.16, dl4) * (1.0 - smoothstep(0.32, 0.85, dl4)); convexSum += smoothstep(0.025, 0.15, -dl4) * (1.0 - smoothstep(0.28, 0.65, -dl4));
+        float dl5 = dC - d5; aoSum += smoothstep(0.018, 0.16, dl5) * (1.0 - smoothstep(0.32, 0.85, dl5)); convexSum += smoothstep(0.025, 0.15, -dl5) * (1.0 - smoothstep(0.28, 0.65, -dl5));
+        float dl6 = dC - d6; aoSum += smoothstep(0.018, 0.16, dl6) * (1.0 - smoothstep(0.32, 0.85, dl6)); convexSum += smoothstep(0.025, 0.15, -dl6) * (1.0 - smoothstep(0.28, 0.65, -dl6));
+        float dl7 = dC - d7; aoSum += smoothstep(0.018, 0.16, dl7) * (1.0 - smoothstep(0.32, 0.85, dl7)); convexSum += smoothstep(0.025, 0.15, -dl7) * (1.0 - smoothstep(0.28, 0.65, -dl7));
 
-        float occ = clamp(aoSum * 0.44, 0.0, 1.0) * focusMask * fgDepthMask;
+        float occ = clamp(aoSum * 0.22, 0.0, 1.0) * focusMask * fgDepthMask;
         vec3 aoTint = mix(vec3(0.46, 0.40, 0.60), vec3(0.34, 0.22, 0.42), clamp(uSunsetAmt, 0.0, 1.0));
         aoTint = mix(aoTint, vec3(0.18, 0.22, 0.40), clamp(uNightAmt, 0.0, 1.0));
-        col *= mix(vec3(1.0), aoTint, occ * 0.36);
+        col *= mix(vec3(1.0), aoTint, occ * 0.34);
 
-        float ridge = clamp(convexSum * 0.28, 0.0, 1.0) * focusMask * fgDepthMask * (1.0 - clamp(uSunsetAmt + uNightAmt, 0.0, 1.0));
-        col += vec3(0.045, 0.043, 0.038) * ridge;
+        float ridge = clamp(convexSum * 0.15, 0.0, 1.0) * focusMask * fgDepthMask * (1.0 - clamp(uSunsetAmt + uNightAmt, 0.0, 1.0));
+        col += vec3(0.042, 0.040, 0.036) * ridge;
 
         if (uInkStrength > 0.01) {
           float minD = min(dC, min(min(dL, dR), min(dU, dD)));
           float fgMask = 1.0 - smoothstep(86.0, 108.0, minD);
           float d2 = (abs(dL + dR - 2.0 * dC) + abs(dU + dD - 2.0 * dC)) / max(0.7, dC * 0.055);
-          float depthEdge = smoothstep(mix(0.38, 0.58, farFactor), mix(1.22, 1.56, farFactor), d2) * fgMask;
+          float depthEdge = smoothstep(mix(0.44, 0.64, farFactor), mix(1.32, 1.68, farFactor), d2) * fgMask;
 
           float seamEdge = 0.0;
-          if (dC < 26.0) {
-            float cGrad = length(cR - cL) + length(cD - cU);
-            float closeMask = 1.0 - smoothstep(14.0, 26.0, dC);
-            seamEdge = smoothstep(0.38, 0.94, cGrad) * closeMask * 0.26;
+          if (dC < 24.0) {
+            vec3 sL = texture2D(tColor, clamp(vUv - vec2(uTexel.x * 0.9, 0.0), vec2(0.001), vec2(0.999))).rgb;
+            vec3 sR = texture2D(tColor, clamp(vUv + vec2(uTexel.x * 0.9, 0.0), vec2(0.001), vec2(0.999))).rgb;
+            vec3 sU = texture2D(tColor, clamp(vUv - vec2(0.0, uTexel.y * 0.9), vec2(0.001), vec2(0.999))).rgb;
+            vec3 sD = texture2D(tColor, clamp(vUv + vec2(0.0, uTexel.y * 0.9), vec2(0.001), vec2(0.999))).rgb;
+            float cGrad = length(sR - sL) + length(sD - sU);
+            float closeMask = 1.0 - smoothstep(13.0, 24.0, dC);
+            seamEdge = smoothstep(0.42, 0.98, cGrad) * closeMask * 0.22;
           }
 
-          float distInk = uInkStrength * mix(1.0, 0.44, farFactor) * focusMask;
-          float inkMask = clamp(max(depthEdge, seamEdge) * distInk, 0.0, 0.72);
+          float distInk = uInkStrength * mix(0.94, 0.42, farFactor) * focusMask;
+          float inkMask = clamp(max(depthEdge, seamEdge) * distInk, 0.0, 0.58);
 
-          vec3 dayInk = vec3(0.11, 0.08, 0.06);
+          vec3 dayInk = vec3(0.12, 0.09, 0.07);
           vec3 sunsetInk = vec3(0.14, 0.065, 0.105);
           vec3 nightInk = vec3(0.025, 0.035, 0.085);
           vec3 inkCol = mix(dayInk, sunsetInk, clamp(uSunsetAmt, 0.0, 1.0));
@@ -260,9 +296,11 @@ const _INK_FRAG = /* glsl */ `
     vigTone = mix(vigTone, vec3(0.08, 0.12, 0.26), clamp(uNightAmt, 0.0, 1.0));
     col *= mix(vec3(1.0), vigTone, vigRad * vigAmt);
 
-    float tooth = inkHash(floor(px * 0.75)) - 0.5;
-    float paperAmt = uPaperAmt * mix(0.75, 0.26, farFactor);
-    col = max(vec3(0.0), col + tooth * paperAmt);
+    if (uPaperAmt > 0.0001) {
+      float tooth = inkHash(px) - 0.5;
+      float paperAmt = uPaperAmt * mix(0.65, 0.22, farFactor);
+      col = max(vec3(0.0), col + tooth * paperAmt);
+    }
 
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
@@ -291,8 +329,8 @@ export class InkPostPipeline {
     this.blurMat = null;
     this.rw = Math.max(2, width);
     this.rh = Math.max(2, height);
-    this.bw = Math.max(2, Math.round(this.rw * 0.20));
-    this.bh = Math.max(2, Math.round(this.rh * 0.20));
+    this.bw = Math.max(2, Math.round(this.rw * 0.25));
+    this.bh = Math.max(2, Math.round(this.rh * 0.25));
 
     if (!this.supported) return;
 
@@ -331,7 +369,7 @@ export class InkPostPipeline {
         uNightAmt: { value: 0.0 },
         uSunsetAmt: { value: 0.0 },
         uLineScale: { value: 1.0 },
-        uPaperAmt: { value: 0.014 },
+        uPaperAmt: { value: 0.0025 },
         uInkStrength: { value: 0.62 },
         uCamDist: { value: 34.0 },
         uDofEnabled: { value: 1.0 },
@@ -415,8 +453,8 @@ export class InkPostPipeline {
     const scale = halfResInk ? Math.min(dpr, Math.max(0.5, dpr * 0.85)) : dpr;
     const nextW = Math.max(2, Math.round(width * scale));
     const nextH = Math.max(2, Math.round(height * scale));
-    const nextBw = Math.max(2, Math.round(nextW * 0.20));
-    const nextBh = Math.max(2, Math.round(nextH * 0.20));
+    const nextBw = Math.max(2, Math.round(nextW * 0.25));
+    const nextBh = Math.max(2, Math.round(nextH * 0.25));
     const nextSamples = this._maxSamples > 0 ? Math.max(0, Math.min(this._maxSamples, samples | 0)) : 0;
 
     if (nextSamples !== this.samples) {
@@ -483,8 +521,8 @@ export class InkPostPipeline {
     u.uSunsetAmt.value = sunsetAmt;
     u.uCamDist.value = camDist;
     u.uAspect.value = this.rw / Math.max(1, this.rh);
-    u.uLineScale.value = THREE.MathUtils.clamp(1.22 - (camDist - 12) * 0.015, 0.72, 1.24);
-    u.uPaperAmt.value = this.inkEnabled ? 0.012 : 0.004;
+    u.uLineScale.value = THREE.MathUtils.clamp(1.12 - (camDist - 12) * 0.012, 0.72, 1.08);
+    u.uPaperAmt.value = this.inkEnabled ? 0.0025 : 0.0;
     u.uUseFxaa.value = this.samples > 0 ? 0.0 : 1.0;
     u.uInkStrength.value = this.inkEnabled ? 0.62 : 0.0;
     u.uDofEnabled.value = this.dofEnabled ? 1.0 : 0.0;

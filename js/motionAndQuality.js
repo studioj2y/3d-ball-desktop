@@ -48,35 +48,35 @@ const _MQ_TIER_PROFILES = {
   3: {
     tier: 3,
     label: '高清手绘',
-    dprCap: 1.5,
-    maxPixels: 1850000,
+    dprCap: 1.75,
+    maxPixels: 2600000,
     halfResInk: false,
-    shadowRefreshStep: 3,
-    shadowMapSize: 1024,
-    inkSamples: 0,
+    shadowRefreshStep: 2,
+    shadowMapSize: 2048,
+    inkSamples: 2,
     waterSimHz: 30,
   },
   2: {
     tier: 2,
     label: '均衡流畅',
-    dprCap: 1.25,
-    maxPixels: 920000,
+    dprCap: 1.5,
+    maxPixels: 2100000,
     halfResInk: false,
-    shadowRefreshStep: 4,
-    shadowMapSize: 768,
+    shadowRefreshStep: 3,
+    shadowMapSize: 1536,
     inkSamples: 0,
     waterSimHz: 30,
   },
   1: {
     tier: 1,
     label: '轻享省电',
-    dprCap: 1.0,
-    maxPixels: 640000,
-    halfResInk: true,
-    shadowRefreshStep: 6,
-    shadowMapSize: 512,
+    dprCap: 1.25,
+    maxPixels: 1350000,
+    halfResInk: false,
+    shadowRefreshStep: 4,
+    shadowMapSize: 1024,
     inkSamples: 0,
-    waterSimHz: 20,
+    waterSimHz: 24,
   },
 };
 
@@ -108,7 +108,8 @@ export function computeRenderScale(cssW, cssH, deviceDpr = 1, profile = null) {
     const budgetScale = Math.sqrt(maxPixels / (safeW * safeH));
     scale = Math.min(scale, budgetScale);
   }
-  return Math.max(0.55, Math.min(dprCap, Math.round(scale * 100) / 100));
+  const floorScale = Math.min(safeDpr, 0.75);
+  return Math.max(floorScale, Math.min(dprCap, Math.round(scale * 100) / 100));
 }
 
 export class AdaptiveQualityGovernor {
@@ -172,22 +173,22 @@ export class AdaptiveQualityGovernor {
 
     const sorted = [...this.windowFrames].sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
-    const longThresh = Math.max(24, median * 1.5);
+    const longThresh = Math.max(40, median * 1.6);
     let longCount = 0;
     for (let i = 0; i < this.windowFrames.length; i++) {
       if (this.windowFrames[i] > longThresh) longCount++;
     }
 
-    if ((longCount >= 4 || median > 22) && this.tier > 1) {
+    if ((longCount >= 6 || median > 38) && this.tier > 1) {
       this.tier -= 1;
-      this.settleFrames = 12;
+      this.settleFrames = 14;
       this.coolCounter = 0;
       this.cooldownFrames = Math.min(480, this.cooldownFrames * 2);
       this.windowFrames.length = 0;
       return { changed: true, ...this.getProfile() };
     }
 
-    if (median < 13.0 && longCount === 0 && this.tier < this.maxTier) {
+    if (median <= 18.5 && longCount === 0 && this.tier < this.maxTier) {
       this.coolCounter++;
       if (this.coolCounter >= this.cooldownFrames) {
         this.tier += 1;

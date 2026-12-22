@@ -239,8 +239,8 @@ export class AtmosphereSystem {
     this.dirLight = new THREE.DirectionalLight('#fff4d6', 2.18);
     this.dirLight.position.copy(TIME_PRESETS.day.sunPos);
     this.dirLight.castShadow = true;
-    this.dirLight.shadow.mapSize.width = 1024;
-    this.dirLight.shadow.mapSize.height = 1024;
+    this.dirLight.shadow.mapSize.width = 1536;
+    this.dirLight.shadow.mapSize.height = 1536;
     this.dirLight.shadow.camera.near = 2;
     this.dirLight.shadow.camera.far = 52;
     const d = 10.2;
@@ -250,7 +250,7 @@ export class AtmosphereSystem {
     this.dirLight.shadow.camera.bottom = -d;
     this.dirLight.shadow.bias = -0.00045;
     this.dirLight.shadow.normalBias = 0.022;
-    this.dirLight.shadow.radius = 1.5;
+    this.dirLight.shadow.radius = 2.0;
     this._shadowTarget = new THREE.Object3D();
     scene.add(this._shadowTarget);
     this.dirLight.target = this._shadowTarget;
