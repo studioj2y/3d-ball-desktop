@@ -50,31 +50,18 @@ export function shouldAutoShowIntro(opts = {}) {
   } catch {
     // 忽略 sessionStorage 异常
   }
-  try {
-    if (localStorage.getItem(_INTRO_SKIP_PREF_KEY) === '1') return false;
-  } catch {
-    // 忽略 localStorage 异常
-  }
+  if (DesktopBridge.getPref?.(_INTRO_SKIP_PREF_KEY) === '1') return false;
   if (opts?.initialCompact === true) return false;
   if (opts?.desktopIntroDismissed === true) return false;
   return true;
 }
 
 function _introReadSkipPref() {
-  try {
-    return localStorage.getItem(_INTRO_SKIP_PREF_KEY) === '1';
-  } catch {
-    return false;
-  }
+  return DesktopBridge.getPref?.(_INTRO_SKIP_PREF_KEY) === '1';
 }
 
 function _introWriteSkipPref(val) {
-  try {
-    if (val) localStorage.setItem(_INTRO_SKIP_PREF_KEY, '1');
-    else localStorage.removeItem(_INTRO_SKIP_PREF_KEY);
-  } catch {
-    // 忽略存储权限异常
-  }
+  DesktopBridge.setPref?.(_INTRO_SKIP_PREF_KEY, val ? '1' : null);
 }
 
 function _introMarkSessionSeen() {

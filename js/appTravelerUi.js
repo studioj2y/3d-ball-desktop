@@ -23,6 +23,7 @@ import {
 } from './guidance.js';
 import { getTravelerAvatarUrl } from './travelerArt.js';
 import { isIntroScreenOpen } from './introScreen.js';
+import { DesktopBridge } from './desktopBridge.js';
 import { SCENE_RULES } from './sceneRules.js';
 import {
   renderTravelerAvatar,
@@ -1072,9 +1073,7 @@ export function installAppTravelerUiMethods(proto) {
       const card = document.getElementById('quick-controls-card');
       if (!card || this.state?.prefs?.compactMode) return;
       if (!force) {
-        try {
-          if (localStorage.getItem('shiooto_controls_tip_seen_v1') === '1') return;
-        } catch {}
+        if (DesktopBridge.getPref?.('shiooto_controls_tip_seen_v1') === '1') return;
       }
       if (this._controlsCardTimer) {
         clearTimeout(this._controlsCardTimer);
@@ -1094,9 +1093,7 @@ export function installAppTravelerUiMethods(proto) {
       }
       document.getElementById('quick-controls-card')?.classList.add('hidden');
       if (persist) {
-        try {
-          localStorage.setItem('shiooto_controls_tip_seen_v1', '1');
-        } catch {}
+        DesktopBridge.setPref?.('shiooto_controls_tip_seen_v1', '1');
       }
     },
 
