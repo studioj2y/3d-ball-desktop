@@ -1,7 +1,8 @@
-"""一键打包 Windows 独立桌面程序（潮音电车箱.exe）"""
+"""一键打包 Windows 独立桌面程序（潮音电车箱.exe / 潮音电车箱_Demo.exe）"""
 
 from __future__ import annotations
 
+import argparse
 import os
 import subprocess
 import sys
@@ -15,23 +16,40 @@ from make_icon import generate_icon
 BASE_DIR = Path(__file__).resolve().parent
 
 
-def main() -> int:
-    print("1/3 正在生成最新单文件前端...")
-    if ENABLE_SPRITE_STACK:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="打包 Windows 独立可执行程序（完整版或锁定 Demo 版）")
+    parser.add_argument("--edition", choices=("full", "demo"), default="full", help="打包完整版或第 1 章试玩版")
+    parser.add_argument("--version", default="", help="版本标识（例如 demo-v0.1.0）")
+    args = parser.parse_args(argv)
+
+    is_demo = args.edition == "demo"
+    exe_name = "潮音电车箱_Demo" if is_demo else "潮音电车箱"
+    bundle_3d_path = BASE_DIR / ("dist/web-demo/index.html" if is_demo else "diorama_3d_standalone.html")
+
+    print(f"1/3 正在生成最新单文件前端（edition={args.edition}）...")
+    if is_demo:
+        build_3d_standalone(edition="demo", version=args.version or "demo-v0.1.0", out_path=bundle_3d_path)
+    elif ENABLE_SPRITE_STACK:
         build_standalone_htmls()
     else:
-        build_3d_standalone()
+        build_3d_standalone(edition="full", version=args.version)
 
     print("2/3 正在生成多尺寸 Windows 应用图标...")
     icon_path = generate_icon(BASE_DIR / "assets" / "shiooto.ico")
     print(f"图标就绪: {icon_path}")
 
-    print("3/3 正在调用 PyInstaller 打包绿色免服务 Windows 可执行文件...")
+    print(f"3/3 正在调用 PyInstaller 打包绿色免服务 Windows 可执行文件 ({exe_name}.exe)...")
     dist_dir = BASE_DIR / "dist"
     work_dir = BASE_DIR / "build_pyinstaller"
     spec_dir = BASE_DIR / "build_pyinstaller"
     dist_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
+
+    # PyWebView desktop_app.py 固定加载 web_bundle/diorama_3d_standalone.html
+    staged_html = bundle_3d_path
+    if is_demo:
+        staged_html = work_dir / "diorama_3d_standalone.html"
+        staged_html.write_bytes(bundle_3d_path.read_bytes())
 
     cmd = [
         sys.executable,
@@ -42,7 +60,7 @@ def main() -> int:
         "--windowed",
         "--onefile",
         "--name",
-        "潮音电车箱",
+        exe_name,
         "--icon",
         str(icon_path),
         "--distpath",
@@ -52,8 +70,8 @@ def main() -> int:
         "--specpath",
         str(spec_dir),
         "--add-data",
-        f"{BASE_DIR / 'diorama_3d_standalone.html'};web_bundle",
-        *(["--add-data", f"{BASE_DIR / 'sprite_stack_standalone.html'};web_bundle"] if ENABLE_SPRITE_STACK else []),
+        f"{staged_html};web_bundle",
+        *(["--add-data", f"{BASE_DIR / 'sprite_stack_standalone.html'};web_bundle"] if (ENABLE_SPRITE_STACK and not is_demo) else []),
         "--add-data",
         f"{icon_path};assets",
         "--collect-all",
@@ -72,7 +90,7 @@ def main() -> int:
         print(f"PyInstaller 打包失败，退出码: {proc.returncode}", file=sys.stderr)
         return proc.returncode
 
-    exe_path = dist_dir / "潮音电车箱.exe"
+    exe_path = dist_dir / f"{exe_name}.exe"
     if not exe_path.exists():
         print(f"未找到预期输出文件: {exe_path}", file=sys.stderr)
         return 2

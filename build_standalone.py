@@ -1,9 +1,16 @@
+import argparse
 import base64
 import json
 import re
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
+
+DEMO_WISH_ALLOWLIST = (
+    "wish_loop_bridge",
+    "wish_crossing_sakura",
+    "wish_first_switch",
+)
 
 JS_ORDER_SS = [
     "js/constants.js",
@@ -114,15 +121,87 @@ def strip_esm(code: str) -> str:
     return escape_script_close(code).strip()
 
 
-def bundle_modules(js_order: list[str], extra_prefix_chunks: list[str] | None = None) -> str:
+def _extract_json_const(raw_js: str, const_name: str) -> dict:
+    marker = f"export const {const_name} ="
+    idx = raw_js.find(marker)
+    if idx < 0:
+        raise RuntimeError(f"未找到导出常量 {const_name}")
+    start = raw_js.find("{", idx + len(marker))
+    if start < 0:
+        raise RuntimeError(f"未能定位 {const_name} JSON 起始括号")
+    decoder = json.JSONDecoder()
+    obj, _ = decoder.raw_decode(raw_js, start)
+    if not isinstance(obj, dict):
+        raise RuntimeError(f"{const_name} 不是 JSON 对象")
+    return obj
+
+
+def prune_traveler_art_for_demo(raw_js: str) -> str:
+    traveler_art = _extract_json_const(raw_js, "TRAVELER_ART_DATA")
+    pruned_travelers = {}
+    for wish_id in DEMO_WISH_ALLOWLIST:
+        entry = traveler_art.get(wish_id)
+        if not isinstance(entry, dict) or "3d" not in entry:
+            raise RuntimeError(f"Demo 白名单旅人资源缺失: {wish_id}")
+        pruned_travelers[wish_id] = {"3d": entry["3d"]}
+    return (
+        "// Demo 版构建期裁剪：仅保留第 1 章 3 位旅人 3D 资源\n"
+        f"export const TRAVELER_ART_DATA = {json.dumps(pruned_travelers, ensure_ascii=False, separators=(',', ':'))};\n"
+        "export const SCENE_ART_DATA = {};\n"
+    )
+
+
+def prune_intro_art_for_demo(raw_js: str) -> str:
+    intro_art = _extract_json_const(raw_js, "INTRO_ART_DATA")
+    pruned = {"3d": intro_art.get("3d", "")}
+    return (
+        "// Demo 版构建期裁剪：仅保留 3D 封面主视觉\n"
+        f"export const INTRO_ART_DATA = {json.dumps(pruned, ensure_ascii=False, separators=(',', ':'))};\n"
+    )
+
+
+def wrap_edition_config(edition: str, version: str = "", wishlist_url: str = "") -> str:
+    if edition == "demo":
+        payload = {
+            "mode": "demo",
+            "version": version or "demo-v0.1.0",
+            "maxChapter": 1,
+            "allowExport": False,
+            "allowMultiSlots": False,
+            "allowFreeBuildAllTools": False,
+            "savePrefix": "shiooto_demo_",
+            "wishlistUrl": wishlist_url or "",
+        }
+    else:
+        payload = {
+            "mode": "full",
+            "version": version or "preview",
+            "maxChapter": None,
+            "allowExport": True,
+            "allowMultiSlots": True,
+            "allowFreeBuildAllTools": True,
+            "savePrefix": "",
+            "wishlistUrl": wishlist_url or "",
+        }
+    return f"window.__SHIOOTO_EDITION__ = {json.dumps(payload, ensure_ascii=False, separators=(',', ':'))};"
+
+
+def bundle_modules(
+    js_order: list[str],
+    extra_prefix_chunks: list[str] | None = None,
+    file_transforms: dict | None = None,
+) -> str:
     seen_symbols = {}
     chunks = ["(function () {", "'use strict';"]
     if extra_prefix_chunks:
         chunks.extend(extra_prefix_chunks)
 
+    transforms = file_transforms or {}
     module_chunks = []
     for rel in js_order:
         raw = (BASE_DIR / rel).read_text(encoding="utf-8")
+        if rel in transforms:
+            raw = transforms[rel](raw)
         cleaned = strip_esm(raw)
         for m in re.finditer(r"^(?:const|let|var|function|class)\s+([A-Za-z0-9_$]+)", cleaned, flags=re.MULTILINE):
             sym = m.group(1)
@@ -253,12 +332,28 @@ def build_ss() -> Path:
     return out_path
 
 
-def build_3d() -> Path:
+def build_3d(
+    edition: str = "full",
+    version: str = "",
+    out_path: Path | str | None = None,
+    wishlist_url: str = "",
+) -> Path:
+    norm_edition = "demo" if edition == "demo" else "full"
     html = (BASE_DIR / "index.html").read_text(encoding="utf-8")
     css = (BASE_DIR / "style.css").read_text(encoding="utf-8")
+
+    transforms = None
+    if norm_edition == "demo":
+        transforms = {
+            "js/travelerArtData.js": prune_traveler_art_for_demo,
+            "js/introArtData.js": prune_intro_art_for_demo,
+        }
+
     bundle_js = bundle_modules(
         JS_ORDER_3D,
         extra_prefix_chunks=[
+            f"// === edition config ({norm_edition}) ===",
+            wrap_edition_config(norm_edition, version=version, wishlist_url=wishlist_url),
             "// === assets/bgm/*.m4a ===",
             wrap_bgm_data(),
             "// === vendor/three.module.min.js ===",
@@ -266,12 +361,15 @@ def build_3d() -> Path:
             "// === vendor/OrbitControls.js ===",
             wrap_orbit_controls(),
         ],
+        file_transforms=transforms,
     )
 
-    html = html.replace(
-        "<title>潮音电车箱 · Shio-oto Diorama</title>",
-        "<title>潮音电车箱 · 3D 免服务单文件版</title>",
+    title_replacement = (
+        "<title>潮音电车箱 · 试玩版 Demo</title>"
+        if norm_edition == "demo"
+        else "<title>潮音电车箱 · 3D 免服务单文件版</title>"
     )
+    html = html.replace("<title>潮音电车箱 · Shio-oto Diorama</title>", title_replacement)
     html = html.replace(
         '<link rel="icon" href="./assets/shiooto.ico" type="image/x-icon" />',
         inline_favicon_link(),
@@ -292,11 +390,13 @@ def build_3d() -> Path:
         f"<script>\n{bundle_js}\n  </script>",
     )
 
-    verify_standalone_html(html, "diorama_3d_standalone.html")
-    out_path = BASE_DIR / "diorama_3d_standalone.html"
-    out_path.write_text(html, encoding="utf-8")
-    print(f"已生成 3D 单文件版: {out_path} ({out_path.stat().st_size} bytes)")
-    return out_path
+    target_path = Path(out_path) if out_path else (BASE_DIR / "diorama_3d_standalone.html")
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    verify_standalone_html(html, target_path.name)
+    target_path.write_text(html, encoding="utf-8")
+    label = "Demo 单文件版" if norm_edition == "demo" else "3D 单文件版"
+    print(f"已生成 {label}: {target_path} ({target_path.stat().st_size} bytes)")
+    return target_path
 
 
 def build():
@@ -304,5 +404,26 @@ def build():
     build_3d()
 
 
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="构建《潮音电车箱》免服务单文件 HTML（完整版 / 锁定 Demo 版）")
+    parser.add_argument("--edition", choices=("full", "demo"), default=None, help="指定构建版本；不传则按旧行为构建双画风完整版")
+    parser.add_argument("--version", default="", help="版本标识（例如 demo-v0.1.0 或 git short sha）")
+    parser.add_argument("--out", default="", help="输出 HTML 路径（默认 diorama_3d_standalone.html）")
+    parser.add_argument("--wishlist-url", default="", help="可选：完整版心愿单链接")
+    args = parser.parse_args(argv)
+
+    if args.edition is None and not args.out:
+        build()
+        return 0
+
+    build_3d(
+        edition=args.edition or "full",
+        version=args.version,
+        out_path=args.out or None,
+        wishlist_url=args.wishlist_url,
+    )
+    return 0
+
+
 if __name__ == "__main__":
-    build()
+    raise SystemExit(main())
