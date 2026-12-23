@@ -30,9 +30,23 @@
 
 ---
 
-## 本地运行与桌面端打包
+## 跨电脑交接文档
 
-- **本地浏览器试玩**：运行 `python launch_server.py` 或双击 `启动潮音电车箱.bat`。
+每次代码变更后都会同步更新仓库根目录的 [HANDOFF.md](HANDOFF.md)（配合 `AGENTS.md` 自动规则）：
+- **换电脑在线直看**：`https://github.com/studioj2y/3d-ball-desktop/blob/main/HANDOFF.md`
+- **另一台电脑同步**：执行 `git pull` 后直接阅读 `HANDOFF.md`，或让 AI 助手先读该文件继续推进。
+
+---
+
+## 本地运行、双版本 Web 与桌面端打包
+
+- **本地浏览器自测（完整版）**：运行 `python launch_server.py` 或双击 `启动潮音电车箱.bat`。
+- **一键构建「锁定公开 Demo Web + 自测完整 Web + 单文件 HTML」**：
+  ```bash
+  python scripts/build_web_releases.py --demo-version demo-v0.1.0
+  ```
+  - 公开试玩包：`dist/web-demo/index.html` 与 `dist/web-demo/shiooto-demo-web.zip`（构建期已物理裁剪第 2/3 章与隐藏场景美术，仅开放第 1 章）。
+  - 自测完整版：`dist/web-preview/index.html` 与 `diorama_3d_standalone.html`。
 - **重新生成免服务单文件 HTML**：
   ```bash
   python build_standalone.py
@@ -40,6 +54,12 @@
 - **构建 Windows 独立 `.exe`（PyInstaller + WebView2）**：
   ```bash
   python build_windows_exe.py
+  # 如需单独打第 1 章试玩版桌面程序：
+  python build_windows_exe.py --edition demo --version demo-v0.1.0
+  ```
+- **刷新交接文档实时快照**：
+  ```bash
+  node scripts/update_handoff.mjs --test-summary "147/147 unit + 11/11 smoke PASS"
   ```
 
 ---
