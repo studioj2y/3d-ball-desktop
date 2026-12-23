@@ -22,6 +22,7 @@ import {
   findNearestSafeLandCell,
 } from './guidance.js';
 import { SCENE_RULES } from './sceneRules.js';
+import { isDemoEdition } from './editionConfig.js';
 
 export const TRAVELER_VISUALS = {
   wish_loop_bridge: {
@@ -696,7 +697,7 @@ export class TravelerStateMachine {
    * 终章后定期检测并派遣未听闻且未实现的线索旅者
    */
   syncClueTravelers(state, dt, opts = {}) {
-    if (!state || !state.finaleShown) {
+    if (isDemoEdition() || !state || !state.finaleShown) {
       this._clueCooldownElapsed = 0;
       return null;
     }

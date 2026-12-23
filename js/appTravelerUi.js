@@ -24,6 +24,7 @@ import {
 import { getTravelerAvatarUrl } from './travelerArt.js';
 import { isIntroScreenOpen } from './introScreen.js';
 import { DesktopBridge } from './desktopBridge.js';
+import { getEditionConfig, isDemoEdition } from './editionConfig.js';
 import { SCENE_RULES } from './sceneRules.js';
 import {
   renderTravelerAvatar,
@@ -828,6 +829,31 @@ export function installAppTravelerUiMethods(proto) {
     },
 
     _maybeShowFinaleAfterCard(wishId) {
+      if (isDemoEdition()) {
+        const pacing = getActiveChapterAndDueWishes(this.state);
+        if (pacing.demoComplete && DesktopBridge.getPref?.('demo_finale_shown_v1') !== '1') {
+          DesktopBridge.setPref?.('demo_finale_shown_v1', '1');
+          const modal = document.getElementById('modal-finale');
+          if (modal) {
+            const head = modal.querySelector('.modal-head h3');
+            const badge = modal.querySelector('.finale-hero-badge');
+            const sub = modal.querySelector('.finale-subtitle');
+            const story = modal.querySelector('.finale-story');
+            const edition = getEditionConfig();
+            if (head) head.textContent = '🌊 潮音电车箱 · 第一章试玩完结';
+            if (badge) badge.textContent = `🚃 试玩版纪念章 · ${edition.version}`;
+            if (sub) sub.textContent = '第一章 3 位旅人的心愿已全部寄出！';
+            if (story) {
+              story.innerHTML =
+                '感谢搭乘本班潮音电车！试玩版引导内容到这里就告一段落啦。<br />' +
+                '完整版还将带来 <strong>温泉山谷、海边灯塔、山顶神社、夏日祭烟花与更多旅人故事</strong>。你仍可继续在这座岛上自由铺轨与建设！';
+            }
+            modal.classList.remove('hidden');
+          }
+          this.audio.playDiscoveryChime();
+        }
+        return;
+      }
       if (wishId === 'wish_grand_town' && !this.state.finaleShown) {
         this.state.finaleShown = true;
         this.refreshActiveScenes(false);

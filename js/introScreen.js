@@ -8,6 +8,7 @@ import { ENABLE_SPRITE_STACK, WISHES } from './constants.js';
 import { INTRO_ART_DATA } from './introArtData.js';
 import { TRAVELER_ART_DATA } from './travelerArtData.js';
 import { DesktopBridge } from './desktopBridge.js';
+import { getEditionConfig, isDemoEdition } from './editionConfig.js';
 
 const _INTRO_SESSION_SEEN_KEY = 'shiooto_intro_seen_v1';
 const _INTRO_SKIP_PREF_KEY = 'shiooto_skip_intro_v1';
@@ -80,7 +81,13 @@ function _introEnsureDom() {
 
   const scene3d = INTRO_ART_DATA?.['3d'] || '';
   const sceneSs = INTRO_ART_DATA?.ss || '';
-  const dual = Boolean(ENABLE_SPRITE_STACK);
+  const demoMode = isDemoEdition();
+  const edition = getEditionConfig();
+  const dual = Boolean(ENABLE_SPRITE_STACK) && !demoMode;
+  const ticketStamp = demoMode ? `试玩版 Demo · 第 1 章` : '潮音駅 · 第 1 班';
+  const eyebrowText = demoMode
+    ? `🫧 SHIO-OTO DIORAMA DEMO (${edition.version}) · 海滨微缩箱庭`
+    : '🫧 SHIO-OTO DIORAMA · 海滨微缩箱庭';
 
   overlay.innerHTML = `
     <div id="intro-stage" class="intro-stage ${dual ? '' : 'single-style'}">
@@ -100,11 +107,11 @@ function _introEnsureDom() {
       </div>
 
       <section id="intro-panel" class="intro-panel" role="dialog" aria-label="潮音电车箱开场">
-        <div class="intro-eyebrow">🫧 SHIO-OTO DIORAMA · 海滨微缩箱庭</div>
+        <div class="intro-eyebrow">${eyebrowText}</div>
 
         <div class="intro-title-row">
           <h1 class="intro-title">潮音电车箱</h1>
-          <span class="intro-ticket-stamp">潮音駅 · 第 1 班</span>
+          <span class="intro-ticket-stamp">${ticketStamp}</span>
         </div>
 
         <div class="intro-rail-wrap" aria-hidden="true">

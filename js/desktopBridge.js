@@ -7,6 +7,7 @@
 import {
   detectPlatformDriver,
 } from './platformAdapter.js';
+import { getSavePrefix } from './editionConfig.js';
 
 export const UNIFIED_SAVE_KEY = 'shiooto_unified_save_v3';
 export const UNIFIED_POSTCARD_KEY = 'shiooto_unified_save_v3_postcards';
@@ -42,7 +43,7 @@ export const DesktopBridge = {
 
   _resolveSavePrefix() {
     if (typeof this._savePrefix === 'string') return this._savePrefix;
-    return '';
+    return getSavePrefix();
   },
 
   setSavePrefix(prefix) {

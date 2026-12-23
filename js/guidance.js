@@ -17,6 +17,10 @@ import {
   PORTAL_WEST,
   PORTAL_EAST,
 } from './railGraph.js';
+import {
+  getEditionConfig,
+  isToolAllowedInEdition,
+} from './editionConfig.js';
 
 export const NATURE_VARIANTS = [
   { id: 'sakura', icon: '🌸', label: '樱花' },
@@ -222,6 +226,8 @@ function _gdPickAdjacentWaitable(state, cx, cz, stations, occupied, useEightDirs
 export function isToolUnlocked(toolId, state) {
   const tool = TOOLS.find(t => t.id === toolId);
   if (!tool) return false;
+  const edition = getEditionConfig();
+  if (!isToolAllowedInEdition(toolId, edition)) return false;
   if (!tool.unlock) return true;
   if (state?.prefs?.freeBuild === true) return true;
   if (state?.unlockedTools?.has?.(toolId)) return true;
@@ -250,10 +256,12 @@ export function syncUnlockedTools(state, opts = {}) {
     }
   }
 
+  const edition = getEditionConfig();
   const wishCount = Array.isArray(state.completedWishes) ? state.completedWishes.length : 0;
   const newlyUnlocked = [];
   for (const tool of TOOLS) {
     if (!tool.unlock) continue;
+    if (!isToolAllowedInEdition(tool.id, edition)) continue;
     if (state.unlockedTools.has(tool.id)) continue;
     const byWishes = wishCount >= (tool.unlock.wishes || 0);
     const byTiles = includeTiles && tileBuildingTypes.has(tool.id);
@@ -270,7 +278,11 @@ export function syncUnlockedTools(state, opts = {}) {
  */
 export function getUnlockHintText(toolId) {
   const tool = TOOLS.find(t => t.id === toolId);
-  if (!tool || !tool.unlock) return '';
+  if (!tool) return '';
+  if (!isToolAllowedInEdition(toolId)) {
+    return '该建筑将在完整版中解锁';
+  }
+  if (!tool.unlock) return '';
   const n = tool.unlock.wishes || 1;
   if (n === 1) return '完成 1 个旅人心愿后解锁';
   if (n === 3) return '完成第一章 3 个旅人心愿后解锁';
@@ -284,10 +296,15 @@ export function getUnlockHintText(toolId) {
  * - 第 3 章先同台出场「阿梅」与「小晴」，完成后迎来揭示心愿「烟火师阿夏」，前 9 位旅人心愿全部完成后才压轴迎来终章「站长喵丸」
  */
 export function getActiveChapterAndDueWishes(state) {
+  const edition = getEditionConfig();
+  const maxChapter = Number.isFinite(edition.maxChapter) ? edition.maxChapter : null;
+  const eligibleWishes = maxChapter ? WISHES.filter(w => w.chapter <= maxChapter) : WISHES;
   const done = new Set(Array.isArray(state?.completedWishes) ? state.completedWishes : []);
-  const pending = WISHES.filter(w => !done.has(w.id));
+  const pending = eligibleWishes.filter(w => !done.has(w.id));
   if (pending.length === 0) {
-    return { chapter: null, dueWishIds: [] };
+    return edition.mode === 'demo'
+      ? { chapter: null, dueWishIds: [], demoComplete: true }
+      : { chapter: null, dueWishIds: [] };
   }
   const minChapter = Math.min(...pending.map(w => w.chapter));
   const inChapter = pending.filter(w => w.chapter === minChapter);

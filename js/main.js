@@ -30,6 +30,7 @@ import { computeMiniatureDofParams, createIdlePowerLimiter } from './uxHelpers.j
 import { AudioEngine } from './audioEngine.js';
 import { setTextureAnisotropy } from './proceduralTextures.js';
 import { DesktopBridge } from './desktopBridge.js';
+import { getEditionConfig } from './editionConfig.js';
 import { isToolUnlocked, syncUnlockedTools } from './guidance.js';
 import { TravelerSystem } from './travelerSystem.js';
 import {
@@ -888,6 +889,15 @@ class DioramaApp {
   }
 
   initUI() {
+    const edition = getEditionConfig();
+    if (!edition.allowMultiSlots) {
+      document.getElementById('save-slots-section')?.classList.add('hidden');
+    }
+    if (!edition.allowExport) {
+      document.querySelector('.share-code-row')?.classList.add('hidden');
+      document.getElementById('btn-export-json')?.classList.add('hidden');
+      document.getElementById('input-import-json')?.closest('label')?.classList.add('hidden');
+    }
     // 1. 建造工具栏（跳过 interact：默认无工具即观赏模式）
     const toolList = document.getElementById('tool-list');
     if (toolList) {

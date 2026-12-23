@@ -408,7 +408,8 @@ export async function renderTravelerPostcardAsync(wishId, style = '3d') {
   const task = (async () => {
     const meta = getTravelerMeta(wishId);
     const entry = TRAVELER_ART_DATA[wishId] || TRAVELER_ART_DATA.wish_loop_bridge;
-    const art = entry[normStyle];
+    const art = entry?.[normStyle] || entry?.['3d'];
+    if (!art?.scene || !art?.avatar) return '';
     const [sceneImg, avatarImg] = await Promise.all([
       _taLoadDecodedImage(art.scene),
       _taLoadDecodedImage(art.avatar),
@@ -432,7 +433,7 @@ export function getTravelerPostcardUrl(wishId, style = '3d') {
   // 异步后台合成并缓存，当前先返回插画底图保障立即可见
   renderTravelerPostcardAsync(wishId, normStyle).catch(() => {});
   const entry = TRAVELER_ART_DATA[wishId] || TRAVELER_ART_DATA.wish_loop_bridge;
-  return entry?.[normStyle]?.scene || '';
+  return entry?.[normStyle]?.scene || entry?.['3d']?.scene || '';
 }
 
 export function getScenePostcardUrl(sceneId) {

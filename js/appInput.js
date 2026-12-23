@@ -27,6 +27,7 @@ import {
 import { encodeShareCode, decodeShareCode } from './shareCodec.js';
 import { downloadDataUrl } from './postcard.js';
 import { DesktopBridge } from './desktopBridge.js';
+import { getEditionConfig } from './editionConfig.js';
 import { isToolUnlocked, syncUnlockedTools } from './guidance.js';
 import { openIntroScreen, isIntroScreenOpen } from './introScreen.js';
 import { notifyTravelerCardClosed, updateSpacePillUi } from './sharedUi.js';
@@ -658,6 +659,10 @@ export function installAppInputMethods(proto) {
         this.showToast('🔗', `已生成电车岛分享码（${code.length} 字符）`);
       });
       document.getElementById('btn-import-share')?.addEventListener('click', () => {
+        if (!getEditionConfig().allowExport) {
+          this.showToast('ℹ️', '试玩版暂不支持导入外部海岛分享码');
+          return;
+        }
         const inputEl = document.getElementById('input-share-code');
         const res = decodeShareCode(inputEl?.value || '');
         if (!res.ok) {
@@ -680,11 +685,20 @@ export function installAppInputMethods(proto) {
         DesktopBridge.openSaveFolder();
       });
       document.getElementById('btn-export-json').addEventListener('click', () => {
+        if (!getEditionConfig().allowExport) {
+          this.showToast('ℹ️', '试玩版暂不支持导出存档文件');
+          return;
+        }
         this.syncPrefsToState('3d');
         const json = JSON.stringify(this.state.serialize(), null, 2);
         DesktopBridge.exportJsonText(json, `shiooto-world-${Date.now()}.json`);
       });
       document.getElementById('input-import-json').addEventListener('change', e => {
+        if (!getEditionConfig().allowExport) {
+          this.showToast('ℹ️', '试玩版暂不支持导入外部存档');
+          e.target.value = '';
+          return;
+        }
         const file = e.target.files?.[0];
         if (!file) return;
         const reader = new FileReader();

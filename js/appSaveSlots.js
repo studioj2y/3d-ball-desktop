@@ -1,4 +1,5 @@
 import { DesktopBridge } from './desktopBridge.js';
+import { getEditionConfig } from './editionConfig.js';
 import { VALID_SLOT_IDS, sanitizeSlotName } from './saveMigration.js';
 import { syncTopBannerBodyClass } from './uxHelpers.js';
 
@@ -246,6 +247,12 @@ export function installAppSaveSlotsMethods(proto) {
     },
 
     async renderSaveSlotsPanel() {
+      if (!getEditionConfig().allowMultiSlots) {
+        if (typeof document !== 'undefined') {
+          document.getElementById('save-slots-section')?.classList.add('hidden');
+        }
+        return;
+      }
       this._aslResetSlotUiState();
       try {
         const slots = await DesktopBridge.listSaveSlots();
