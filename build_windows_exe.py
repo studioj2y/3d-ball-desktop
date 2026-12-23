@@ -45,11 +45,18 @@ def main(argv: list[str] | None = None) -> int:
     dist_dir.mkdir(parents=True, exist_ok=True)
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    # PyWebView desktop_app.py 固定加载 web_bundle/diorama_3d_standalone.html
+    # PyWebView desktop_app.py 固定加载 web_bundle/diorama_3d_standalone.html；Demo 版写入 edition.json 隔离 %APPDATA%
     staged_html = bundle_3d_path
+    edition_meta_path = None
     if is_demo:
+        import json as _json
         staged_html = work_dir / "diorama_3d_standalone.html"
         staged_html.write_bytes(bundle_3d_path.read_bytes())
+        edition_meta_path = work_dir / "edition.json"
+        edition_meta_path.write_text(
+            _json.dumps({"mode": "demo", "version": args.version or "demo-v0.1.0"}, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
     cmd = [
         sys.executable,
@@ -71,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
         str(spec_dir),
         "--add-data",
         f"{staged_html};web_bundle",
+        *(["--add-data", f"{edition_meta_path};web_bundle"] if edition_meta_path else []),
         *(["--add-data", f"{BASE_DIR / 'sprite_stack_standalone.html'};web_bundle"] if (ENABLE_SPRITE_STACK and not is_demo) else []),
         "--add-data",
         f"{icon_path};assets",

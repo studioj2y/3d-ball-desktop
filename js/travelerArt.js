@@ -88,8 +88,9 @@ export function getTravelerMeta(wishId) {
 
 export function getTravelerAvatarUrl(wishId, style = '3d') {
   const normStyle = style === 'ss' ? 'ss' : '3d';
-  const entry = TRAVELER_ART_DATA[wishId] || TRAVELER_ART_DATA.wish_loop_bridge;
-  return entry?.[normStyle]?.avatar || '';
+  const entry = TRAVELER_ART_DATA[wishId];
+  if (!entry) return '';
+  return entry?.[normStyle]?.avatar || entry?.['3d']?.avatar || '';
 }
 
 function _taLoadDecodedImage(src) {
@@ -407,7 +408,7 @@ export async function renderTravelerPostcardAsync(wishId, style = '3d') {
 
   const task = (async () => {
     const meta = getTravelerMeta(wishId);
-    const entry = TRAVELER_ART_DATA[wishId] || TRAVELER_ART_DATA.wish_loop_bridge;
+    const entry = TRAVELER_ART_DATA[wishId];
     const art = entry?.[normStyle] || entry?.['3d'];
     if (!art?.scene || !art?.avatar) return '';
     const [sceneImg, avatarImg] = await Promise.all([
@@ -432,7 +433,8 @@ export function getTravelerPostcardUrl(wishId, style = '3d') {
   if (_taCardCache.has(key)) return _taCardCache.get(key);
   // 异步后台合成并缓存，当前先返回插画底图保障立即可见
   renderTravelerPostcardAsync(wishId, normStyle).catch(() => {});
-  const entry = TRAVELER_ART_DATA[wishId] || TRAVELER_ART_DATA.wish_loop_bridge;
+  const entry = TRAVELER_ART_DATA[wishId];
+  if (!entry) return '';
   return entry?.[normStyle]?.scene || entry?.['3d']?.scene || '';
 }
 

@@ -8,6 +8,7 @@ import {
 } from './travelerArt.js';
 import { getClueStage } from './sceneRules.js';
 import { downloadDataUrl } from './postcard.js';
+import { getEditionConfig, getEligibleWishes, isDemoEdition } from './editionConfig.js';
 
 export const TIME_CYCLE_SEQ = ['day', 'sunset', 'night'];
 export const WEATHER_CYCLE_SEQ = ['sakura', 'clear', 'rain', 'snow'];
@@ -84,22 +85,27 @@ export function renderWishListContent(wishTab, opts) {
   const onIslandSet = onIslandIds
     ? (onIslandIds instanceof Set ? onIslandIds : new Set(onIslandIds))
     : null;
+  const edition = getEditionConfig();
+  const demoMaxChapter = edition.mode === 'demo' ? (edition.maxChapter || 1) : null;
   wishTab.innerHTML = '';
   for (const ch of [1, 2, 3]) {
     const chList = wishStatuses.filter(w => w.chapter === ch);
     if (chList.length === 0) continue;
+    const isDemoLockedCh = Boolean(demoMaxChapter && ch > demoMaxChapter);
     const block = document.createElement('div');
     block.className = 'chapter-block';
-    block.innerHTML = `<div class="chapter-header">${chList[0].chapterName}</div>`;
+    block.innerHTML = `<div class="chapter-header">${chList[0].chapterName}${isDemoLockedCh ? ' · 完整版开放' : ''}</div>`;
     for (const w of chList) {
       const wIdx = wishStatuses.findIndex(x => x.id === w.id);
-      const unlockedCard = w.completed || state?.unlockedTravelerCards?.has(w.id);
-      const avUrl = getTravelerAvatarUrl(w.id, currentStyle);
-      const isFutureChapter = Boolean(activeChapter && w.chapter > activeChapter && !w.completed);
-      const isOffIslandPending = Boolean(onIslandSet && !w.completed && !isFutureChapter && !onIslandSet.has(w.id));
-      const canLocate = !isFutureChapter && (!onIslandSet || onIslandSet.has(w.id));
+      const unlockedCard = !isDemoLockedCh && (w.completed || state?.unlockedTravelerCards?.has(w.id));
+      const avUrl = isDemoLockedCh ? '' : getTravelerAvatarUrl(w.id, currentStyle);
+      const isFutureChapter = !isDemoLockedCh && Boolean(activeChapter && w.chapter > activeChapter && !w.completed);
+      const isOffIslandPending = !isDemoLockedCh && Boolean(onIslandSet && !w.completed && !isFutureChapter && !onIslandSet.has(w.id));
+      const canLocate = !isDemoLockedCh && !isFutureChapter && (!onIslandSet || onIslandSet.has(w.id));
       let statusTagHtml = '';
-      if (w.completed) {
+      if (isDemoLockedCh) {
+        statusTagHtml = '<span class="chap-tag">🔒 完整版解锁</span>';
+      } else if (w.completed) {
         statusTagHtml = '<span class="done-tag">✔ 已完成</span>';
       } else if (isFutureChapter) {
         statusTagHtml = `<span class="chap-tag">第 ${w.chapter} 章解锁</span>`;
@@ -110,9 +116,12 @@ export function renderWishListContent(wishTab, opts) {
       }
       const row = document.createElement('div');
       row.className = 'wish-row-card' + (w.completed ? ' done' : '');
+      const avatarHtml = avUrl
+        ? `<img class="wish-row-avatar ${currentStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />`
+        : `<div class="wish-row-avatar" style="display:flex;align-items:center;justify-content:center;background:rgba(120,108,92,0.12);font-size:16px;">🔒</div>`;
       row.innerHTML = `
         <div class="wish-row-main">
-          <img class="wish-row-avatar ${currentStyle === 'ss' ? 'pixel-art' : ''}" src="${avUrl}" alt="${w.traveler}" />
+          ${avatarHtml}
           <div>
             <strong>${w.title}</strong>（${w.traveler}）
             <div style="color:var(--ink-soft);margin-top:2px;">${w.hint} · <span style="color:var(--accent-warm);">${w.rewardText}</span></div>
@@ -146,9 +155,13 @@ export function renderPostcardsCollection(cardWrap, opts) {
 
   cardWrap.innerHTML = '';
 
-  const unlockedSet = new Set(state.completedWishes || []);
+  const eligibleWishes = getEligibleWishes(WISHES);
+  const eligibleIds = new Set(eligibleWishes.map(w => w.id));
+  const unlockedSet = new Set((state.completedWishes || []).filter(id => eligibleIds.has(id)));
   if (state.unlockedTravelerCards) {
-    for (const wid of state.unlockedTravelerCards) unlockedSet.add(wid);
+    for (const wid of state.unlockedTravelerCards) {
+      if (eligibleIds.has(wid)) unlockedSet.add(wid);
+    }
   }
 
   const activeGalleryStyle = ENABLE_SPRITE_STACK && galleryStyle === 'ss' ? 'ss' : '3d';
@@ -158,7 +171,7 @@ export function renderPostcardsCollection(cardWrap, opts) {
   header.className = 'collection-head-row';
   header.innerHTML = `
     <div>
-      <strong>📮 ${ENABLE_SPRITE_STACK ? '旅人双画风明信片' : '旅人明信片'}（${unlockedSet.size} / ${WISHES.length}）</strong>
+      <strong>📮 ${ENABLE_SPRITE_STACK ? '旅人双画风明信片' : '旅人明信片'}（${unlockedSet.size} / ${eligibleWishes.length}）</strong>
       <div class="collection-sub">${ENABLE_SPRITE_STACK
         ? '达成心愿同时收录手绘水彩与像素切片两款明信片'
         : '达成旅人心愿即可收录专属纪念明信片'}</div>
@@ -177,7 +190,7 @@ export function renderPostcardsCollection(cardWrap, opts) {
 
   const tGrid = document.createElement('div');
   tGrid.className = 'traveler-card-grid';
-  for (const w of WISHES) {
+  for (const w of eligibleWishes) {
     const unlocked = unlockedSet.has(w.id);
     const meta = getTravelerMeta(w.id);
     const avUrl = getTravelerAvatarUrl(w.id, activeGalleryStyle);
@@ -380,7 +393,8 @@ export function showScenePostcardModal(rule) {
 export function renderClueLibrary(wrap, opts = {}) {
   if (!wrap) return;
   const { state, rules = [], onOpenScenePostcard } = opts;
-  const unlocked = Boolean(state?.scenesUnlocked || state?.prefs?.freeBuild || state?.finaleShown);
+  const demoMode = isDemoEdition();
+  const unlocked = !demoMode && Boolean(state?.scenesUnlocked || state?.prefs?.freeBuild || state?.finaleShown);
   wrap.innerHTML = '';
 
   if (!unlocked) {
@@ -389,7 +403,7 @@ export function renderClueLibrary(wrap, opts = {}) {
       <div class="clue-locked-panel">
         <div class="clue-locked-icon">🔒</div>
         <div class="clue-locked-title">「线索库」暂未开启</div>
-        <div class="clue-locked-desc">完成第三章特别心愿后解锁「线索库」</div>
+        <div class="clue-locked-desc">${demoMode ? '「线索库」与隐藏涌现场景将在完整版中开放' : '完成第三章特别心愿后解锁「线索库」'}</div>
       </div>
     `;
     return;

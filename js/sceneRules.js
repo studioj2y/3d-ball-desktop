@@ -1,5 +1,6 @@
 import { DIRS, DIR_INFO, LEVEL_H } from './constants.js';
 import { isTaikoBridge } from './railGraph.js';
+import { isDemoEdition } from './editionConfig.js';
 
 export const FESTIVAL_MIN_SHOPS = 4;
 export const SAKURA_APPROACH_MIN_TREES = 4;
@@ -497,6 +498,7 @@ export const SCENE_RULES = [
  */
 export function isSceneMechanicUnlocked(state, sceneId, opts = {}) {
   if (opts?.ignoreLock) return true;
+  if (isDemoEdition()) return false;
   if (state?.scenesUnlocked || state?.prefs?.freeBuild || state?.finaleShown) return true;
   if (sceneId === 'summer_festival' && state?.heardWishes?.has?.('wish_summer_festival')) return true;
   return false;

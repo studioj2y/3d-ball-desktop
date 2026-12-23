@@ -5,6 +5,7 @@ import {
   createPyWebViewPlatformDriver,
   createElectronPlatformDriver,
   detectPlatformDriver,
+  shouldRemoveKeyForEdition,
 } from '../js/platformAdapter.js';
 import { DesktopBridge } from '../js/desktopBridge.js';
 
@@ -138,4 +139,18 @@ test('Electron driver forwards unlockAchievement and save calls via DesktopBridg
   } finally {
     DesktopBridge.setDriver(null);
   }
+});
+
+test('shouldRemoveKeyForEdition isolates Demo reset from Full localStorage keys and vice versa', () => {
+  // Demo reset must ONLY remove shiooto_demo_* keys, never Full saves/slots
+  assert.equal(shouldRemoveKeyForEdition('shiooto_demo_shiooto_unified_save_v3', 'shiooto_demo_'), true);
+  assert.equal(shouldRemoveKeyForEdition('shiooto_demo_shiooto_skip_intro_v1', 'shiooto_demo_'), true);
+  assert.equal(shouldRemoveKeyForEdition('shiooto_unified_save_v3', 'shiooto_demo_'), false);
+  assert.equal(shouldRemoveKeyForEdition('shiooto_save_slot_slot_1', 'shiooto_demo_'), false);
+
+  // Full reset removes Full shiooto_* keys without wiping shiooto_demo_* keys
+  assert.equal(shouldRemoveKeyForEdition('shiooto_unified_save_v3', ''), true);
+  assert.equal(shouldRemoveKeyForEdition('shiooto_save_slot_slot_1', ''), true);
+  assert.equal(shouldRemoveKeyForEdition('shiooto_demo_shiooto_unified_save_v3', ''), false);
+  assert.equal(shouldRemoveKeyForEdition('unrelated_key', ''), false);
 });

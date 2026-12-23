@@ -19,6 +19,7 @@ import {
 } from './railGraph.js';
 import { syncTopBannerBodyClass } from './uxHelpers.js';
 import { planThemedTown } from './townGrower.js';
+import { isToolAllowedInEdition } from './editionConfig.js';
 import {
   NATURE_VARIANTS,
   isToolUnlocked,
@@ -711,7 +712,13 @@ export function installAppBuildToolsMethods(proto) {
       if (patch.trackMask !== undefined) cur.trackMask = patch.trackMask;
       if (patch.switchIdx !== undefined) cur.switchIdx = patch.switchIdx;
       if (patch.road !== undefined) cur.road = patch.road;
-      if (patch.building !== undefined) cur.building = patch.building ? { ...patch.building } : null;
+      if (patch.building !== undefined) {
+        if (patch.building && !isToolAllowedInEdition(patch.building.type)) {
+          cur.building = null;
+        } else {
+          cur.building = patch.building ? { ...patch.building } : null;
+        }
+      }
       if (patch.nature !== undefined) cur.nature = patch.nature ? { ...patch.nature } : null;
     },
 

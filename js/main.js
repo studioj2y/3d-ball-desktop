@@ -30,6 +30,7 @@ import { computeMiniatureDofParams, createIdlePowerLimiter } from './uxHelpers.j
 import { AudioEngine } from './audioEngine.js';
 import { setTextureAnisotropy } from './proceduralTextures.js';
 import { DesktopBridge } from './desktopBridge.js';
+import { shouldRemoveKeyForEdition } from './platformAdapter.js';
 import { getEditionConfig } from './editionConfig.js';
 import { isToolUnlocked, syncUnlockedTools } from './guidance.js';
 import { TravelerSystem } from './travelerSystem.js';
@@ -429,15 +430,21 @@ class DioramaApp {
         this.scheduleAutoSave();
       },
       onResetFresh: async () => {
+        const savePrefix = DesktopBridge._resolveSavePrefix?.() || '';
         try {
-          for (const store of [window.localStorage, window.sessionStorage]) {
-            const keys = [];
-            for (let i = 0; i < store.length; i++) {
-              const k = store.key(i);
-              if (k && k.startsWith('shiooto_')) keys.push(k);
-            }
-            for (const k of keys) store.removeItem(k);
+          const localKeys = [];
+          for (let i = 0; i < window.localStorage.length; i++) {
+            const k = window.localStorage.key(i);
+            if (k && shouldRemoveKeyForEdition(k, savePrefix)) localKeys.push(k);
           }
+          for (const k of localKeys) window.localStorage.removeItem(k);
+
+          const sessKeys = [];
+          for (let i = 0; i < window.sessionStorage.length; i++) {
+            const k = window.sessionStorage.key(i);
+            if (k && (k === 'shiooto_intro_seen_v1' || shouldRemoveKeyForEdition(k, savePrefix))) sessKeys.push(k);
+          }
+          for (const k of sessKeys) window.sessionStorage.removeItem(k);
         } catch {
           // 忽略存储清理异常
         }
@@ -897,6 +904,12 @@ class DioramaApp {
       document.querySelector('.share-code-row')?.classList.add('hidden');
       document.getElementById('btn-export-json')?.classList.add('hidden');
       document.getElementById('input-import-json')?.closest('label')?.classList.add('hidden');
+    }
+    if (edition.mode === 'demo') {
+      document.querySelector('.preset-btn[data-preset="valley"]')?.classList.add('hidden');
+      document.querySelectorAll('.grow-theme-btn[data-grow-theme="onsen_valley"], .grow-theme-btn[data-grow-theme="lighthouse_harbor"], .grow-theme-btn[data-grow-theme="starry_grand"]').forEach(el => {
+        el.classList.add('hidden');
+      });
     }
     // 1. 建造工具栏（跳过 interact：默认无工具即观赏模式）
     const toolList = document.getElementById('tool-list');

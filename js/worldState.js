@@ -15,6 +15,7 @@ import {
   PORTAL_EAST,
 } from './railGraph.js';
 import { DesktopBridge, UNIFIED_SAVE_KEY } from './desktopBridge.js';
+import { isToolAllowedInEdition } from './editionConfig.js';
 import {
   CURRENT_SAVE_SCHEMA_VERSION,
   migrateSavePayload,
@@ -337,8 +338,12 @@ export class WorldState {
       for (const [x, z, type] of decor) {
         if (isInsideBottle(x, z)) this.getTile(x, z).nature = { type, seed: x * 31 + z * 17 };
       }
-      this.getTile(7, 4).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
-      this.getTile(10, 13).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+      if (isToolAllowedInEdition('onsen')) {
+        this.getTile(7, 4).building = { type: 'onsen', color: 'wood', floors: 1, variant: 0 };
+      }
+      if (isToolAllowedInEdition('shrine')) {
+        this.getTile(10, 13).building = { type: 'shrine', color: 'vermilion', floors: 1, variant: 0 };
+      }
       this.getTile(PORTAL_WEST.gx, PORTAL_WEST.gz).trackMask = DIR_W | DIR_E;
       this.getTile(1, PORTAL_WEST.gz).trackMask = DIR_W;
       this.getTile(PORTAL_EAST.gx, PORTAL_EAST.gz).trackMask = DIR_W | DIR_E;

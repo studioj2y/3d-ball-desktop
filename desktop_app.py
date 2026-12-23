@@ -62,11 +62,26 @@ def get_bundle_dir() -> Path:
     return Path(__file__).resolve().parent
 
 
-def get_default_save_dir() -> Path:
+def detect_bundle_edition(bundle_dir: Path | None = None) -> dict:
+    base = bundle_dir if bundle_dir is not None else get_bundle_dir()
+    meta_path = base / "edition.json"
+    if meta_path.exists():
+        try:
+            data = json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("mode") == "demo":
+                return {"mode": "demo", "version": str(data.get("version") or "demo-v0.1.0")}
+        except (OSError, json.JSONDecodeError):
+            pass
+    return {"mode": "full", "version": ""}
+
+
+def get_default_save_dir(edition: dict | None = None) -> Path:
+    ed = edition if isinstance(edition, dict) else detect_bundle_edition()
+    folder = "ShiootoDioramaDemo" if ed.get("mode") == "demo" else "ShiootoDiorama"
     appdata = os.environ.get("APPDATA")
     if appdata:
-        return Path(appdata) / "ShiootoDiorama"
-    return Path.home() / "AppData" / "Roaming" / "ShiootoDiorama"
+        return Path(appdata) / folder
+    return Path.home() / "AppData" / "Roaming" / folder
 
 
 def get_icon_path() -> Path | None:
@@ -923,8 +938,10 @@ def launch_desktop() -> None:
     import webview
 
     bundle_dir = get_bundle_dir()
-    store = SaveStore(get_default_save_dir())
+    edition = detect_bundle_edition(bundle_dir)
+    store = SaveStore(get_default_save_dir(edition))
     prefs = store.read_prefs()
+    win_title = f"{APP_TITLE} · 试玩版 Demo" if edition.get("mode") == "demo" else APP_TITLE
 
     style = "ss" if (ENABLE_SPRITE_STACK and prefs.get("renderStyle") == "ss") else "3d"
     compact = bool(prefs.get("compactMode", False))
@@ -956,7 +973,7 @@ def launch_desktop() -> None:
 
     api = DesktopApi(store, bundle_dir, (full_x, full_y, full_w, full_h), compact, on_top)
     window = webview.create_window(
-        APP_TITLE,
+        win_title,
         url=start_html.resolve().as_uri(),
         js_api=api,
         width=win_w,

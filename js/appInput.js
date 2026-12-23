@@ -359,7 +359,12 @@ export function installAppInputMethods(proto) {
         }
         this.refreshActiveScenes(false);
         this.scheduleAutoSave();
-        this.showToast('🧩', this.state.prefs.freeBuild ? '自由建造已开启：工具全解锁' : '已恢复心愿解锁节奏');
+        this.showToast(
+          '🧩',
+          this.state.prefs.freeBuild
+            ? (getEditionConfig().mode === 'demo' ? '自由建造已开启：第一章工具全解锁' : '自由建造已开启：工具全解锁')
+            : '已恢复心愿解锁节奏'
+        );
       });
       document.getElementById('btn-onboarding-skip')?.addEventListener('click', () => {
         this.finishOnboarding();

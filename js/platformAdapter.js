@@ -973,6 +973,15 @@ export function createElectronPlatformDriver(bridge, opts = {}) {
   };
 }
 
+export function shouldRemoveKeyForEdition(key, savePrefix = '') {
+  if (!key || typeof key !== 'string') return false;
+  const prefix = typeof savePrefix === 'string' ? savePrefix : '';
+  if (prefix) {
+    return key.startsWith(prefix);
+  }
+  return key.startsWith('shiooto_') && !key.startsWith('shiooto_demo_');
+}
+
 export function detectPlatformDriver(win = typeof window !== 'undefined' ? window : null, opts = {}) {
   const electronBridge = win?.shiootoElectron;
   if (electronBridge && typeof electronBridge === 'object') {

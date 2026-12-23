@@ -4,6 +4,8 @@
  * - Demo 模式锁定开放第 1 章（3 位旅人 + 基础工具与町屋），独立存档命名空间 shiooto_demo_
  */
 
+import { WISHES } from './constants.js';
+
 export const DEMO_CHAPTER1_WISH_IDS = Object.freeze([
   'wish_loop_bridge',
   'wish_crossing_sakura',
@@ -92,4 +94,16 @@ export function isToolAllowedInEdition(toolId, edition = getEditionConfig()) {
     return false;
   }
   return true;
+}
+
+export function getEligibleWishes(wishes = WISHES, edition = getEditionConfig()) {
+  const list = Array.isArray(wishes) ? wishes : [];
+  const maxChapter = Number.isFinite(edition?.maxChapter) ? edition.maxChapter : null;
+  return maxChapter ? list.filter(w => w && w.chapter <= maxChapter) : list;
+}
+
+export function formatWishlistUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return /^https:\/\/[^\s"'<>]+$/i.test(trimmed) ? trimmed : '';
 }

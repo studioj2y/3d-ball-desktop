@@ -24,7 +24,7 @@ import {
 import { getTravelerAvatarUrl } from './travelerArt.js';
 import { isIntroScreenOpen } from './introScreen.js';
 import { DesktopBridge } from './desktopBridge.js';
-import { getEditionConfig, isDemoEdition } from './editionConfig.js';
+import { getEditionConfig, getEligibleWishes, formatWishlistUrl, isDemoEdition } from './editionConfig.js';
 import { SCENE_RULES } from './sceneRules.js';
 import {
   renderTravelerAvatar,
@@ -848,6 +848,21 @@ export function installAppTravelerUiMethods(proto) {
                 '感谢搭乘本班潮音电车！试玩版引导内容到这里就告一段落啦。<br />' +
                 '完整版还将带来 <strong>温泉山谷、海边灯塔、山顶神社、夏日祭烟花与更多旅人故事</strong>。你仍可继续在这座岛上自由铺轨与建设！';
             }
+            const safeWishlist = formatWishlistUrl(edition.wishlistUrl);
+            const actions = modal.querySelector('.finale-actions');
+            if (actions) {
+              actions.querySelector('#btn-finale-wishlist')?.remove();
+              if (safeWishlist) {
+                const link = document.createElement('a');
+                link.id = 'btn-finale-wishlist';
+                link.className = 'action-btn secondary';
+                link.href = safeWishlist;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                link.textContent = '⭐ 加入完整版心愿单';
+                actions.prepend(link);
+              }
+            }
             modal.classList.remove('hidden');
           }
           this.audio.playDiscoveryChime();
@@ -971,14 +986,19 @@ export function installAppTravelerUiMethods(proto) {
       this.syncDiscoveryAndWishes(true);
       const { wishStatuses, progression } = this.lastScanResult;
 
-      document.getElementById('tab-wish-cnt').textContent = `${this.state.completedWishes.length}/${WISHES.length}`;
+      const eligibleWishes = getEligibleWishes(WISHES);
+      const eligibleIds = new Set(eligibleWishes.map(w => w.id));
+      const completedEligible = (this.state.completedWishes || []).filter(id => eligibleIds.has(id)).length;
+      document.getElementById('tab-wish-cnt').textContent = `${completedEligible}/${eligibleWishes.length}`;
       document.getElementById('tab-disc-count').textContent = `${this.state.discovered.size}/${DISCOVERIES.length}`;
       const clueCountEl = document.getElementById('tab-clue-count');
       if (clueCountEl) {
         clueCountEl.textContent = `${this.state.discoveredScenes.size}/${SCENE_RULES.length}`;
       }
-      const unlockedCardCount = new Set([...this.state.completedWishes, ...this.state.unlockedTravelerCards]).size;
-      document.getElementById('tab-card-count').textContent = `${unlockedCardCount}/${WISHES.length}+${this.state.postcards.length}`;
+      const unlockedCardCount = new Set(
+        [...this.state.completedWishes, ...this.state.unlockedTravelerCards].filter(id => eligibleIds.has(id))
+      ).size;
+      document.getElementById('tab-card-count').textContent = `${unlockedCardCount}/${eligibleWishes.length}+${this.state.postcards.length}`;
 
       const ov = document.getElementById('tab-overview');
       const r = progression.curRank;

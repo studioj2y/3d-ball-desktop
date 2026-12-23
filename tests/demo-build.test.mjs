@@ -38,3 +38,25 @@ test('build_standalone.py --edition demo prunes ch2/ch3 art, injects demo config
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('desktop_app.py isolates Demo %APPDATA% save directory when web_bundle/edition.json marks demo', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shiooto-desktop-edition-'));
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'edition.json'), JSON.stringify({ mode: 'demo', version: 'demo-v0.1.0' }), 'utf8');
+    const py = [
+      'import sys, pathlib',
+      'from desktop_app import detect_bundle_edition, get_default_save_dir',
+      `ed = detect_bundle_edition(pathlib.Path(${JSON.stringify(tmpDir)}))`,
+      'd_demo = str(get_default_save_dir(ed))',
+      'd_full = str(get_default_save_dir({"mode": "full"}))',
+      'assert ed.get("mode") == "demo", ed',
+      'assert d_demo.endswith("ShiootoDioramaDemo"), d_demo',
+      'assert d_full.endswith("ShiootoDiorama"), d_full',
+      'print("OK", d_demo)',
+    ].join('; ');
+    const r = spawnSync('python', ['-c', py], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr || r.stdout);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

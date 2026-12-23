@@ -8,15 +8,24 @@ import { ENABLE_SPRITE_STACK, WISHES } from './constants.js';
 import { INTRO_ART_DATA } from './introArtData.js';
 import { TRAVELER_ART_DATA } from './travelerArtData.js';
 import { DesktopBridge } from './desktopBridge.js';
-import { getEditionConfig, isDemoEdition } from './editionConfig.js';
+import { getEditionConfig, getEligibleWishes, isDemoEdition } from './editionConfig.js';
 
 const _INTRO_SESSION_SEEN_KEY = 'shiooto_intro_seen_v1';
 const _INTRO_SKIP_PREF_KEY = 'shiooto_skip_intro_v1';
-const _INTRO_FAN_ITEMS = [
+const _INTRO_FAN_ITEMS_FULL = [
   { id: 'wish_loop_bridge', label: '01 · 海风栈桥', tilt: '-7deg' },
   { id: 'wish_crossing_sakura', label: '02 · 落樱道口', tilt: '1deg' },
   { id: 'wish_onsen_lighthouse', label: '06 · 山海汤灯', tilt: '8deg' },
 ];
+const _INTRO_FAN_ITEMS_DEMO = [
+  { id: 'wish_loop_bridge', label: '01 · 海风栈桥', tilt: '-7deg' },
+  { id: 'wish_crossing_sakura', label: '02 · 落樱道口', tilt: '1deg' },
+  { id: 'wish_first_switch', label: '03 · 分岔站台', tilt: '8deg' },
+];
+
+export function getIntroFanItems(demoMode = isDemoEdition()) {
+  return demoMode ? _INTRO_FAN_ITEMS_DEMO : _INTRO_FAN_ITEMS_FULL;
+}
 
 const _introRuntime = {
   opts: null,
@@ -147,7 +156,7 @@ function _introEnsureDom() {
           <div class="intro-feat-card">
             <span class="feat-ico">📮</span>
             <div>
-              <strong>${WISHES.length} 位旅人明信片</strong>
+              <strong>${getEligibleWishes(WISHES).length} 位旅人明信片</strong>
               <span>实现心愿，收藏水彩手账与纪念邮戳</span>
             </div>
           </div>
@@ -199,7 +208,7 @@ function _introEnsureDom() {
       </section>
 
       <div id="intro-postcard-fan" class="intro-postcard-fan" aria-hidden="true">
-        ${_INTRO_FAN_ITEMS.map((item, idx) => `
+        ${getIntroFanItems(demoMode).map((item, idx) => `
           <div class="intro-mini-card card-${idx + 1}" style="--fan-rot:${item.tilt};" data-wish-id="${item.id}">
             <img class="intro-mini-thumb" alt="${item.label}" draggable="false" />
             <div class="intro-mini-cap">${item.label}</div>
@@ -267,7 +276,8 @@ function _introSyncTheme(style) {
     const wid = card.dataset.wishId;
     const img = card.querySelector('.intro-mini-thumb');
     if (!img || !wid) return;
-    const src = TRAVELER_ART_DATA?.[wid]?.[normStyle]?.scene || '';
+    const src = TRAVELER_ART_DATA?.[wid]?.[normStyle]?.scene || TRAVELER_ART_DATA?.[wid]?.['3d']?.scene || '';
+    card.classList.toggle('hidden', !src);
     if (src && img.src !== src) img.src = src;
     img.classList.toggle('pixel-art', normStyle === 'ss');
   });
@@ -280,7 +290,7 @@ function _introUpdateSummaryUi() {
   if (!labelEl || !pillEl) return;
 
   const summary = typeof opts?.getSummary === 'function' ? opts.getSummary() : null;
-  const totalCards = WISHES.length;
+  const totalCards = getEligibleWishes(WISHES).length;
   if (summary && summary.hasProgress) {
     labelEl.textContent = '🚂 继续箱庭之旅';
     const rankIcon = summary.rankIcon || '🌊';
