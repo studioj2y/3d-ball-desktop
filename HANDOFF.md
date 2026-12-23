@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `71e6cc1` (2026-12-23 16:07:21 +0800) |
-| 锁定试玩版 Tag | 尚未打标（运行 `git tag -a demo-v0.1.0` 锁定） |
-| 最近验证结果 | pending full verification |
-| 自动刷新时间 (UTC) | `2026-12-23T08:08:23Z` |
+| 最新提交 | `a4cd8a4` (2026-12-23 16:30:58 +0800) |
+| 锁定试玩版 Tag | `demo-v0.1.0` |
+| 最近验证结果 | 150/150 unit + WebGL smoke + day/sunset/night strict Visual QA + Demo Chrome check PASS |
+| 自动刷新时间 (UTC) | `2026-12-23T08:33:06Z` |
 
 ### 最近提交记录
+- `a4cd8a4 fix: harden demo boundary, cross-edition save isolation, and desktop appdata separation`
+- `b0fdb19 docs: add cross-PC HANDOFF.md, workspace AGENTS.md rule, and auto-refresh script`
 - `71e6cc1 build: add locked chapter-1 demo pruning pipeline and dual web release script`
 - `9b67870 feat: add edition config and chapter-1 locked demo boundary`
 - `77d6263 refactor: extract pluggable platform adapter layer for web, pywebview, and future electron`
 - `2db0be1 fix: restore sharp native-res visuals, directional FXAA, soft shadows, and zero-grain post-pass`
 - `60779d5 art: replace title cover with 2K-supersampled 1080p 3D diorama key art`
 - `b79215b perf: 9x-10x GPU speedup via unified post-pass, draw-call batching, and lightweight water/shadows`
-- `5e70078 test(visual-qa): add deterministic frame metrics gate and integrate into WebGL smoke test`
-- `f05bcc9 feat(atmosphere): add near-camera particle cull, daytime sea cloud shadows, resting petals/snow, and chimney smoke`
 <!-- AUTO:END -->
 
 ---
