@@ -163,7 +163,7 @@ export class TrainCabinRig {
     this.cabinLight = new THREE.PointLight('#ffdca0', 0, 1.8, 1.4);
     this.cabinLight.position.set(0, 0.39, 0);
     this.cabinLight.castShadow = false;
-    this.cabinLight.visible = false;
+    this.cabinLight.visible = true;
     this.root.add(this.cabinLight);
 
     this._floorMat = new THREE.MeshLambertMaterial({ color: '#a87d56' });
@@ -334,7 +334,6 @@ export class TrainCabinRig {
 
     const warmGlow = Math.max(tunnel, nightAmt * 0.95, sunsetAmt * 0.52);
     this.cabinLight.intensity = warmGlow > 0.005 ? warmGlow * 1.15 : 0;
-    this.cabinLight.visible = this.cabinLight.intensity > 0;
     this._lampMat.emissiveIntensity = 0.08 + warmGlow * 1.45;
   }
 

@@ -100,7 +100,7 @@ export function _trAttachEndLights(car, skin, zDir, trainId) {
 
   const headSpot = new THREE.SpotLight('#ffe8a6', 0, 5.8, Math.PI * 0.25, 0.72, 1.6);
   headSpot.castShadow = false;
-  headSpot.visible = false;
+  headSpot.visible = true;
   headSpot.position.set(0, 0.22, zDir * 0.38);
   headSpot.target.position.set(0, 0.05, zDir * 3.2);
   car.add(headSpot);
@@ -124,8 +124,7 @@ export function _trSetEndLightState(endRig, isLeading, lightGain, carAlpha) {
   }
   if (endRig.headSpot) {
     const hsInt = isLeading ? lightGain * 3.8 * carAlpha : 0;
-    endRig.headSpot.intensity = hsInt;
-    endRig.headSpot.visible = hsInt > 0.03;
+    endRig.headSpot.intensity = hsInt > 0.03 ? hsInt : 0;
   }
 }
 

@@ -320,7 +320,7 @@ class DioramaApp {
     this.inkPipeline = new InkPostPipeline(this.renderer, window.innerWidth, window.innerHeight);
     this.tunnelLight = new THREE.PointLight('#ffd28a', 0, 3.8, 1.8);
     this.tunnelLight.castShadow = false;
-    this.tunnelLight.visible = false;
+    this.tunnelLight.visible = true;
     this.scene.add(this.tunnelLight);
     this.applyQualityProfile(this.qualityGov.getProfile());
   }
@@ -1237,7 +1237,8 @@ class DioramaApp {
       }
     }
 
-    const shadowStep = Math.max(1, this.qualityGov.getProfile()?.shadowRefreshStep || 1);
+    const baseShadowStep = Math.max(1, this.qualityGov.getProfile()?.shadowRefreshStep || 1);
+    const shadowStep = !this.atmosphere?._timeConverged ? Math.max(4, baseShadowStep) : baseShadowStep;
     this._shadowFrame = (this._shadowFrame + 1) % shadowStep;
     if (this._shadowFrame === 0) {
       const hasDynamicShadowMover =

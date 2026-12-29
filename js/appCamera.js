@@ -76,7 +76,6 @@ export function installAppCameraMethods(proto) {
         this.audio.setTunnelMuffle(0);
         if (this.tunnelLight) {
           this.tunnelLight.intensity = 0;
-          this.tunnelLight.visible = false;
         }
         this.camera.near = 0.1;
         this.onWindowResize();
@@ -371,7 +370,6 @@ export function installAppCameraMethods(proto) {
       this.audio?.setTunnelMuffle?.(0);
       if (this.tunnelLight) {
         this.tunnelLight.intensity = 0;
-        this.tunnelLight.visible = false;
       }
 
       this.camera.near = this._savedPossessNear ?? 0.1;
@@ -443,7 +441,6 @@ export function installAppCameraMethods(proto) {
       this.audio?.setTunnelMuffle?.(0);
       if (this.tunnelLight) {
         this.tunnelLight.intensity = 0;
-        this.tunnelLight.visible = false;
       }
       const pose = this.trainSys.getPossessedPose();
       if (pose) {
@@ -527,8 +524,7 @@ export function installAppCameraMethods(proto) {
         if (this.tunnelLight) {
           this.tunnelLight.position.set(clampedX + fwdX * 0.65, tr.headPos.y + 0.34, tr.headPos.z + fwdZ * 0.65);
           const tInt = this.tunnelCamBlend * 2.4;
-          this.tunnelLight.intensity = tInt;
-          this.tunnelLight.visible = tInt > 0.03;
+          this.tunnelLight.intensity = tInt > 0.03 ? tInt : 0;
         }
         const inTunnelNow = this.tunnelCamBlend > 0.55;
         if (inTunnelNow !== this._lastBannerInTunnel) {
@@ -539,8 +535,7 @@ export function installAppCameraMethods(proto) {
         this.tunnelCamBlend = snap ? 0 : Math.max(0, this.tunnelCamBlend - dt * 5.0);
         if (this.tunnelLight) {
           const tInt = this.tunnelCamBlend * 2.4;
-          this.tunnelLight.intensity = tInt;
-          this.tunnelLight.visible = tInt > 0.03;
+          this.tunnelLight.intensity = tInt > 0.03 ? tInt : 0;
         }
         if (this._lastBannerInTunnel && this.tunnelCamBlend <= 0.25) {
           this._lastBannerInTunnel = false;
@@ -718,8 +713,7 @@ export function installAppCameraMethods(proto) {
       if (this.tunnelLight) {
         this.tunnelLight.position.set(clampedX + fwdX * 0.65, tr.headPos.y + 0.34, tr.headPos.z + fwdZ * 0.65);
         const tInt = this.tunnelCamBlend * 2.4;
-        this.tunnelLight.intensity = tInt;
-        this.tunnelLight.visible = tInt > 0.03;
+        this.tunnelLight.intensity = tInt > 0.03 ? tInt : 0;
       }
 
       const aspect = window.innerWidth / Math.max(1, window.innerHeight);

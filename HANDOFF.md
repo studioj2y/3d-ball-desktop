@@ -34,11 +34,12 @@
 
 ## 当前进度与本轮完成项
 
-- **Blender → GLB → Three.js 极简资产管线与首个试点模型（潮音岬灯塔）**：
-  - **可复现 Blender 建模脚本（`scripts/blender/build_lighthouse.py`）+ 标准资产（`assets/models/lighthouse.glb`，2,398 三角面 / 171 KB）**：建立 Shio-oto Blender Asset Spec v1 规范（1 单位 = 1 地块、底面贴齐 Y=0、`shiooto_<matKey>` 材质命名槽位、`BeaconOrigin` 空物体光束锚点、独立场景导出防串场），手工打造含八角石基、红白腰线塔身、黄铜舷窗、守塔人附建海滨小屋、悬挑持送り铁艺观景台、弧形红穹顶与风向标的潮音岬灯塔。
-  - **零依赖原生 GLB 2.0 加载器与资产注册表（`js/glbAssetLoader.js` + `js/modelRegistry.js`）**：支持标准 `.glb` 二进制解析、节点静态变换烘焙、自动剥离 Blender `.001` 后缀并映射至 `SceneAssets.mat(...)` 水彩材质（自动继承冷暖偏移与夜晚暖光联动）、共享模板几何防误释放保护（`userData.shared = true`）以及与 `staticWorldBatch.js` 零损耗跨格合批。
-  - **全端接入与 Demo 裁剪闭环（`js/meshBuildings.js` + `js/main.js` + `build_standalone.py`）**：开发服异步热替换 + 单文件 HTML `window.__SHIOOTO_GLB_DATA__` Base64 同步零延迟水合 + 探照体积光束红线保持；`build_standalone.py --edition demo` 自动按 `DEMO_LOCKED_MODELS` 物理剥离第 2/3 章 GLB 模型。
-  - **单元测试与真机视觉验收**：新增 `tests/glb-pipeline.test.mjs`（实测 `lighthouse.glb` 契约、占地、面数、材质映射、体积光束红线、静态合批与 Demo 裁剪），全量 154/154 单测 + 双端 WebGL 冒烟 + 昼/黄昏/夜严格画质指标全部通过。
+- **Blender → GLB → Three.js 极简资产管线与淡彩灯塔 v2（潮音岬灯塔）**：
+  - **可复现 Blender 建模脚本（`scripts/blender/build_lighthouse.py`）+ 标准资产（`assets/models/lighthouse.glb`，2,604 三角面 / 139 KB）**：采用 16 段平滑法线 + 38° 锐边折分消除竖向棱线，配色全面对齐全岛吉卜力淡彩调色板（奶油白灰泥塔身 `wallCream` + 单道柔和珊瑚陶红彩带与钟罩顶 `roof_vermilion` + 海蓝陶瓷瓦守塔人小屋 `roof_slate` + 蜂蜜原木门窗 `woodWarm` + 轻盈灰蓝细铁栏杆 `catenaryPole` + `windowWarm` 格栅暖窗），复用 `assets.getPaletteRoofMat(...)` 陶瓷瓦纹理与昼夜暖光联动。
+  - **零依赖原生 GLB 2.0 加载器与资产注册表（`js/glbAssetLoader.js` + `js/modelRegistry.js`）**：支持标准 `.glb` 二进制解析、静态变换烘焙、`shiooto_roof_*` 与 `shiooto_*` 水彩材质映射、共享几何防释放保护及 `staticWorldBatch.js` 零损耗合批；`build_standalone.py --edition demo` 自动按 `DEMO_LOCKED_MODELS` 物理裁剪。
+- **昼夜切换零卡顿与全时段 60fps 帧预算优化**：
+  - **彻底消除昼夜切换 WebGL 着色器重编译卡顿**：保持 `townLights`（精简为 4 盏宽覆盖暖光点光源）、`tunnelLight`、`lh.spotLight`、`train.headSpot` 与 `cabinLight` 始终 `visible = true` 仅调节 `intensity`，并取消 `_applyEnvMap` 重复 `needsUpdate = true`；Intel UHD 620 实测昼/黄昏/夜切换着色器零重编译、稳态锁定 **60fps（P50 = 16.7 ms）**。
+  - **全时段天空早退与画质档位均衡**：`inkRenderer.js` 扩展黄昏/夜晚天空像素早退（保留原汁淡彩提亮与暗角）、收窄近景 `seamEdge` 采样范围；`motionAndQuality.js` 微调像素预算与降档阈值（`31 ms` / `longCount >= 4`），过渡期阴影刷新节流。
 - **前期已完成基线**：
   - 平台适配层（`js/platformAdapter.js` + `js/desktopBridge.js`）、第 1 章锁定试玩版 Demo（Tag `demo-v0.1.0`）与双 Web 构建脚本（`scripts/build_web_releases.py`）、跨电脑交接文档与自动化刷新。
 

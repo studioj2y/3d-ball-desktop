@@ -305,6 +305,13 @@ export function resolveGlbMaterial(item, assets, opts = {}) {
   if (matKey === 'roof' && opts?.roofMat) {
     return opts.roofMat;
   }
+  if (matKey.startsWith('roof_') && assets && typeof assets.getPaletteRoofMat === 'function') {
+    const colorId = matKey.slice('roof_'.length);
+    if (colorId && colorId !== 'charcoal') {
+      const roofMat = assets.getPaletteRoofMat(colorId);
+      if (roofMat) return roofMat;
+    }
+  }
   if (matKey && assets && typeof assets.mat === 'function') {
     const existing = assets.mats?.[matKey];
     if (existing) return existing;

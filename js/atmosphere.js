@@ -259,21 +259,19 @@ export class AtmosphereSystem {
     this._sunOffset = TIME_PRESETS.day.sunPos.clone();
     scene.add(this.dirLight);
 
-    // 6 盏恒定数量柔光点光源（decay=1，不投射阴影避免重编译，随建筑聚落自动分布点亮黄昏与夜晚）
+    // 4 盏恒定可见的柔光点光源（保持 visible=true 仅调节 intensity，彻底杜绝昼夜切换触发 WebGL 着色器重编译卡顿）
     this.townLights = [];
     this._activeTownLights = 2;
     const defaultAnchors = [
-      [-1.2, 1.5, 0.2],
+      [-1.5, 1.5, 0.4],
       [1.8, 1.5, -0.8],
-      [-3.5, 1.5, -0.5],
-      [3.5, 1.5, 0.5],
-      [0.0, 1.5, 3.0],
-      [0.0, 1.5, -3.0],
+      [-2.8, 1.5, -2.0],
+      [2.6, 1.5, 2.2],
     ];
     for (const [lx, ly, lz] of defaultAnchors) {
-      const pl = new THREE.PointLight('#ffb266', 0, 6.8, 1.0);
+      const pl = new THREE.PointLight('#ffb266', 0, 7.6, 1.0);
       pl.castShadow = false;
-      pl.visible = false;
+      pl.visible = true;
       pl.position.set(lx, ly, lz);
       scene.add(pl);
       this.townLights.push(pl);
@@ -657,9 +655,10 @@ export class AtmosphereSystem {
     if (!tex || !this._envMaterials) return;
     for (const m of this._envMaterials) {
       if (m.envMap !== tex) {
+        const firstBind = !m.envMap;
         m.envMap = tex;
         m.envMapIntensity = 0.65;
-        m.needsUpdate = true;
+        if (firstBind) m.needsUpdate = true;
       }
     }
   }
@@ -681,7 +680,6 @@ export class AtmosphereSystem {
           pl.position.set(fallback[i][0], fallback[i][1], fallback[i][2]);
         } else {
           pl.intensity = 0;
-          pl.visible = false;
         }
       }
       return;
@@ -693,7 +691,6 @@ export class AtmosphereSystem {
         pl.position.set(picked[i].x, picked[i].y, picked[i].z);
       } else {
         pl.intensity = 0;
-        pl.visible = false;
       }
     }
   }
@@ -863,7 +860,7 @@ export class AtmosphereSystem {
   update(dt, time, cameraPos = null, state = null) {
     const target = TIME_PRESETS[this.timeMode] || TIME_PRESETS.day;
     if (!this._timeConverged) {
-      const lerpSpeed = Math.min(1, dt * 3.2);
+      const lerpSpeed = Math.min(1, dt * 4.2);
       this.skyMat.uniforms.uTopColor.value.lerp(target.skyTop, lerpSpeed);
       this.skyMat.uniforms.uMidColor.value.lerp(target.skyMid, lerpSpeed);
       this.skyMat.uniforms.uBotColor.value.lerp(target.skyBot, lerpSpeed);
@@ -894,13 +891,12 @@ export class AtmosphereSystem {
         const pl = this.townLights[i];
         const on = i < this._activeTownLights && plVis;
         pl.intensity = on ? plInt : 0;
-        pl.visible = on;
       }
 
       if (
-        Math.abs(target.nightAmt - this.currentNightAmt) < 0.0008 &&
-        Math.abs((target.sunsetAmt || 0) - this.currentSunsetAmt) < 0.0008 &&
-        this._sunOffset.distanceToSquared(target.sunPos) < 1e-4
+        Math.abs(target.nightAmt - this.currentNightAmt) < 0.004 &&
+        Math.abs((target.sunsetAmt || 0) - this.currentSunsetAmt) < 0.004 &&
+        this._sunOffset.distanceToSquared(target.sunPos) < 1e-3
       ) {
         this.currentNightAmt = target.nightAmt;
         this.currentSunsetAmt = target.sunsetAmt || 0;
@@ -928,7 +924,6 @@ export class AtmosphereSystem {
           const pl = this.townLights[i];
           const on = i < this._activeTownLights && finalPlInt > 0.03;
           pl.intensity = on ? finalPlInt : 0;
-          pl.visible = on;
         }
         this._timeConverged = true;
       }

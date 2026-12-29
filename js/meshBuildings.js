@@ -1164,7 +1164,7 @@ function _mbldAttachLighthouseBeacon(bGroup, gx, gz, beaconPos, dynamicRefs) {
 
   const spotLight = new THREE.SpotLight('#ffe49e', 0, 12.0, Math.PI * 0.22, 0.72, 1.45);
   spotLight.castShadow = false;
-  spotLight.visible = false;
+  spotLight.visible = true;
   spotLight.position.set(0, 0, 0);
   spotLight.target.position.set(0, -0.55, 3.6);
   beamPivot.add(spotLight);

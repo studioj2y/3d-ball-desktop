@@ -45,26 +45,34 @@ function createMockAssets() {
   const mats = {};
   const colors = {
     stone: '#d4c7b4',
+    roadStone: '#dfd9cd',
     stoneDark: '#b3a596',
     white: '#f6f0e4',
     wallCream: '#fbf5e8',
     vermilion: '#e64f3e',
+    roof_vermilion: '#eb5c48',
+    roof_slate: '#4e84b0',
     woodWarm: '#a67048',
     woodDark: '#6e4831',
     charcoal: '#3c3430',
+    catenaryPole: '#5f6b75',
     copper: '#9c7846',
+    windowWarm: '#f4e8ce',
     lampWarm: '#ffdf93',
   };
   for (const [k, hex] of Object.entries(colors)) {
     const m = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: hex }));
-    if (k === 'lampWarm') {
+    if (k === 'lampWarm' || k === 'windowWarm') {
       m.emissive = new THREE.Color('#ffcf6c');
-      m.emissiveIntensity = 0.65;
+      m.emissiveIntensity = k === 'lampWarm' ? 0.65 : 0.16;
     }
     mats[k] = m;
   }
   return {
     mats,
+    getPaletteRoofMat(colorId) {
+      return mats[`roof_${colorId}`] || mats.roof_slate;
+    },
     mat(key) {
       return mats[key] || mats.white;
     },
@@ -80,7 +88,7 @@ test('assets/models/lighthouse.glb 符合 Shio-oto Blender 导出契约与低模
   assert.equal(gltf.asset?.version, '2.0');
 
   const tpl = extractGlbTemplate(ab);
-  assert.equal(tpl.meshes.length, 10, '应包含 10 个按材质分桶的灯塔网格且无多余场景对象');
+  assert.equal(tpl.meshes.length, 12, '应包含 12 个按水彩材质分桶的灯塔网格且无多余场景对象');
   assert.equal(tpl.meshes.some(m => /plane|floor|studio/i.test(m.name)), false, '不应带入其他 Blender 场景的地板对象');
   assert.ok(tpl.stats.triangleCount >= 800 && tpl.stats.triangleCount <= 3500, `三角面数应在低模预算内，实测 ${tpl.stats.triangleCount}`);
 
@@ -113,6 +121,14 @@ test('resolveGlbMaterial 正确剥离 Blender .001 后缀并映射水彩材质�
   assert.equal(
     resolveGlbMaterial({ materialName: 'shiooto_vermilion.002' }, assets),
     assets.mats.vermilion
+  );
+  assert.equal(
+    resolveGlbMaterial({ materialName: 'shiooto_roof_slate.001' }, assets),
+    assets.mats.roof_slate
+  );
+  assert.equal(
+    resolveGlbMaterial({ materialName: 'shiooto_roof_vermilion' }, assets),
+    assets.mats.roof_vermilion
   );
 
   const customMat = resolveGlbMaterial(
@@ -154,7 +170,8 @@ test('buildLighthouseMesh 在内联 GLB 加载后使用 Blender 模型并保留�
     assert.equal(glbRefs.lighthouses.length, 1);
     const lhRef = glbRefs.lighthouses[0];
     // 校验探照光束锚点精确对齐 Blender BeaconOrigin
-    assert.ok(Math.abs(lhRef.beamPivot.position.y - 1.1865) < 0.02);
+    assert.ok(Math.abs(lhRef.beamPivot.position.y - 1.166) < 0.03);
+    assert.equal(lhRef.spotLight.visible, true, '灯塔聚光灯应保持常驻可见仅调 intensity，避免昼夜切换重编译着色器');
     // 校验体积光束红线：无阴影、无深度写入、无射线拾取、不参与合并
     assert.equal(lhRef.beamPivot.userData.noMerge, true);
     assert.equal(lhRef.beamMat.depthWrite, false);

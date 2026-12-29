@@ -499,8 +499,7 @@ export class TrainAndLifeSystem {
       }
       if (lh.spotLight) {
         const sInt = (idx < 2 && nightAmt > 0.05) ? (0.25 + nightAmt * 8.2) : 0;
-        lh.spotLight.intensity = sInt;
-        lh.spotLight.visible = sInt > 0.03;
+        lh.spotLight.intensity = sInt > 0.03 ? sInt : 0;
       }
     });
 

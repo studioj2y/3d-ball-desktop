@@ -148,4 +148,20 @@ test('AtmosphereSystem.setShadowMapSize updates shadow resolution idempotently a
 
   atmo.initEnvironment({});
   assert.equal(waterMat.envMap, null);
+
+  // 城镇点光源在所有时刻都必须保持 visible=true（仅通过 intensity 开关），避免切换昼夜触发着色器重编译卡顿
+  assert.equal(atmo.townLights.length, 4);
+  for (const pl of atmo.townLights) {
+    assert.equal(pl.visible, true);
+  }
+  atmo.setTimeMode('night');
+  atmo.update(0.5, 1.0);
+  for (const pl of atmo.townLights) {
+    assert.equal(pl.visible, true);
+  }
+  atmo.setTimeMode('day');
+  atmo.update(2.0, 3.0);
+  for (const pl of atmo.townLights) {
+    assert.equal(pl.visible, true);
+  }
 });

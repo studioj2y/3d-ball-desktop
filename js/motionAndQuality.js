@@ -48,10 +48,10 @@ const _MQ_TIER_PROFILES = {
   3: {
     tier: 3,
     label: '高清手绘',
-    dprCap: 1.75,
-    maxPixels: 2600000,
+    dprCap: 1.5,
+    maxPixels: 2200000,
     halfResInk: false,
-    shadowRefreshStep: 2,
+    shadowRefreshStep: 3,
     shadowMapSize: 2048,
     inkSamples: 2,
     waterSimHz: 30,
@@ -59,21 +59,21 @@ const _MQ_TIER_PROFILES = {
   2: {
     tier: 2,
     label: '均衡流畅',
-    dprCap: 1.5,
-    maxPixels: 2100000,
+    dprCap: 1.25,
+    maxPixels: 1650000,
     halfResInk: false,
-    shadowRefreshStep: 3,
-    shadowMapSize: 1536,
+    shadowRefreshStep: 4,
+    shadowMapSize: 1024,
     inkSamples: 0,
     waterSimHz: 30,
   },
   1: {
     tier: 1,
     label: '轻享省电',
-    dprCap: 1.25,
-    maxPixels: 1350000,
+    dprCap: 1.0,
+    maxPixels: 1150000,
     halfResInk: false,
-    shadowRefreshStep: 4,
+    shadowRefreshStep: 5,
     shadowMapSize: 1024,
     inkSamples: 0,
     waterSimHz: 24,
@@ -179,7 +179,7 @@ export class AdaptiveQualityGovernor {
       if (this.windowFrames[i] > longThresh) longCount++;
     }
 
-    if ((longCount >= 6 || median > 38) && this.tier > 1) {
+    if ((longCount >= 4 || median > 31) && this.tier > 1) {
       this.tier -= 1;
       this.settleFrames = 14;
       this.coolCounter = 0;

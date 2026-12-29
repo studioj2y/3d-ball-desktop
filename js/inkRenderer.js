@@ -138,11 +138,28 @@ const _INK_FRAG = /* glsl */ `
     float dC = readLinearDepth(vUv);
     bool needNightBloom = (uSunsetAmt > 0.05 || uNightAmt > 0.08);
 
-    // 0) 白天天空像素极速早退（约 55%~65% 屏幕像素跳过模糊/FXAA/AO/墨线/gobo）
-    if (dC > 108.0 && !needNightBloom) {
+    // 0) 全时段天空像素极速早退（约 55%~65% 屏幕像素跳过 DoF/FXAA/AO/墨线/gobo，保持原汁淡彩抬亮与暗角）
+    if (dC > 108.0) {
+      vec3 skyCol = cM;
+      if (needNightBloom) {
+        vec3 blurCol = texture2D(tBlur, vUv).rgb;
+        float blurLum = smoothstep(0.36, 0.94, luma(blurCol));
+        float blurWarm = smoothstep(-0.02, 0.22, blurCol.r - blurCol.b * 0.80);
+        float bloomGain = 0.24 * clamp(uSunsetAmt, 0.0, 1.0) + 0.48 * clamp(uNightAmt, 0.0, 1.0);
+        skyCol += blurCol * blurLum * mix(0.24, 1.0, blurWarm) * bloomGain;
+        float skyLum = luma(skyCol);
+        float skyDayF = 1.0 - clamp(uSunsetAmt + uNightAmt, 0.0, 1.0);
+        skyCol = max(vec3(0.0), mix(vec3(skyLum), skyCol, mix(0.84, 0.97, skyDayF)));
+        float skyPivot = mix(0.48, 0.34, clamp(uNightAmt, 0.0, 1.0));
+        skyCol = max(vec3(0.0), (skyCol - skyPivot) * mix(0.92, 1.01, skyDayF) + skyPivot);
+        vec3 skyLift = mix(vec3(0.14, 0.07, 0.14), vec3(0.06, 0.09, 0.19), clamp(uNightAmt, 0.0, 1.0));
+        skyCol += skyLift * 0.042 * (1.0 - smoothstep(0.0, 0.48, skyLum));
+      }
       vec2 centeredSky = vUv - 0.5;
-      float skyVig = clamp(dot(centeredSky, centeredSky) * 1.48, 0.0, 1.0) * 0.045;
-      vec3 skyCol = cM * mix(vec3(1.0), vec3(0.34, 0.25, 0.18), skyVig);
+      float vigStrength = mix(0.045, 0.11, clamp(uSunsetAmt * 0.5 + uNightAmt, 0.0, 1.0));
+      float skyVig = clamp(dot(centeredSky, centeredSky) * 1.48, 0.0, 1.0) * vigStrength;
+      vec3 skyVigTint = mix(vec3(0.34, 0.25, 0.18), vec3(0.10, 0.13, 0.26), clamp(uNightAmt, 0.0, 1.0));
+      skyCol *= mix(vec3(1.0), skyVigTint, skyVig);
       gl_FragColor = vec4(skyCol, 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -226,13 +243,13 @@ const _INK_FRAG = /* glsl */ `
           float depthEdge = smoothstep(mix(0.44, 0.64, farFactor), mix(1.32, 1.68, farFactor), d2) * fgMask;
 
           float seamEdge = 0.0;
-          if (dC < 24.0) {
+          if (dC < 18.0) {
             vec3 sL = texture2D(tColor, clamp(vUv - vec2(uTexel.x * 0.9, 0.0), vec2(0.001), vec2(0.999))).rgb;
             vec3 sR = texture2D(tColor, clamp(vUv + vec2(uTexel.x * 0.9, 0.0), vec2(0.001), vec2(0.999))).rgb;
             vec3 sU = texture2D(tColor, clamp(vUv - vec2(0.0, uTexel.y * 0.9), vec2(0.001), vec2(0.999))).rgb;
             vec3 sD = texture2D(tColor, clamp(vUv + vec2(0.0, uTexel.y * 0.9), vec2(0.001), vec2(0.999))).rgb;
             float cGrad = length(sR - sL) + length(sD - sU);
-            float closeMask = 1.0 - smoothstep(13.0, 24.0, dC);
+            float closeMask = 1.0 - smoothstep(11.0, 18.0, dC);
             seamEdge = smoothstep(0.42, 0.98, cGrad) * closeMask * 0.22;
           }
 

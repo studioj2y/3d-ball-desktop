@@ -40,6 +40,7 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
   '.svg': 'image/svg+xml',
   '.m4a': 'audio/mp4',
+  '.glb': 'model/gltf-binary',
 };
 
 const MIN_SCREENSHOT_BYTES = 15 * 1024;
