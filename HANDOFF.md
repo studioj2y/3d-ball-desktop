@@ -14,26 +14,38 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `fd5f7f8` (2026-12-29 14:50:25 +0800) |
+| 最新提交 | `36e5124` (2026-12-29 15:45:33 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 157/157 unit + matte faceted Blender trains (4 skins) + day/sunset/night strict Visual QA PASS |
-| 自动刷新时间 (UTC) | `2026-12-29T06:50:27Z` |
+| 最近验证结果 | 158/158 unit + P1 4 houses & 2 coastal props 40-house UHD620 60fps (p50=16.7ms) + day/sunset/night strict Visual QA PASS |
+| 自动刷新时间 (UTC) | `2026-12-29T07:45:34Z` |
 
 ### 最近提交记录
+- `36e5124 feat(art+perf): add 4 Blender Machiya house variants, 2 coastal props, NoCast shadow culling, and zero-alloc batching`
+- `bdaf163 chore: update HANDOFF.md snapshot for matte faceted train polish`
 - `fd5f7f8 art: refine Blender trains to matte watercolor faceted wooden craftsmanship`
 - `0652b24 chore: update HANDOFF.md snapshot for P2 original Blender trains`
 - `4c416de feat(art): add original Blender coastal tram and steam locomotive GLBs`
 - `8da1494 chore: update HANDOFF.md snapshot for all 4 Blender landmarks`
 - `403bd69 feat(art): add handcrafted Blender station, onsen, and shrine GLB landmarks`
 - `26f0afd chore: update HANDOFF.md snapshot after time-switch perf and lighthouse v2 polish`
-- `a7b99e6 perf+art: eliminate time-switch shader stalls and harmonize Blender lighthouse watercolor palette`
-- `fef94e7 chore: update HANDOFF.md snapshot for Blender GLB lighthouse pilot`
 <!-- AUTO:END -->
 
 ---
 
 ## 当前进度与本轮完成项
 
+- **P1 町屋四变体 + 海边装饰小件 Blender 升级与 5 条性能护栏全部落地**：
+  - 编写可复用脚本 `scripts/blender/build_houses_and_props.py`（全哑光手造折面 + 自动 `_NoCast` 阴影分级拆分 + 100% 复用既有 `shiooto_*` 材质与动态 `shiooto_roof`），生成 6 套 Ch1 轻量 GLB（原始合计仅 315 KB）并全部纳入 Git 与单文件打包：
+    - `assets/models/house_machiya_2f.glb`（66 KB / 788 面 / 仅 **116 阴影面**；木造二层町屋，出挑木格栏阳台 + 阶梯腰檐 + 朱红暖帘 + 暖光提灯 + `CatOrigin` 屋脊猫锚点）
+    - `assets/models/house_cafe.glb`（69 KB / 748 面 / 仅 **104 阴影面**；海滨咖啡馆，动态色条纹遮阳棚 + 宽景橱窗 + 黑板 A 字牌 + 户外咖啡小圆桌与绣球花箱 + 红砖烟囱）
+    - `assets/models/house_fishshop.glb`（64 KB / 708 面 / 仅 **92 阴影面**；渔港鲜鱼铺，深杉木下墙 + 蓝白渔港暖帘 + 冰鲜银鱼木柜台 + 编织鱼篓 + 暖红提灯）
+    - `assets/models/house_bookstore.glb`（66 KB / 700 面 / 仅 **128 阴影面**；街角小书店，屋顶迷你老虎窗 + 悬挑木招牌 + 阶梯木书架与淡彩书脊 + 门口暖光壁灯）
+    - `assets/models/prop_coastal_bench.glb`（20 KB / 192 面 / **0 阴影面**；海滨石板路海侧自动点缀的木质观景长椅 + 复古鹅颈路灯 + 花盆，零新增 `PointLight`）
+    - `assets/models/prop_fishing_boat.glb`（23 KB / 244 面 / 仅 **66 阴影面**；平缓浅滩岸边自动点缀的凹舱和舟小渔船 + 蓝边船舷 + 木桨/鱼篓/浮漂/系泊木桩）
+  - **底层管线同步加固与提速**：
+    - `js/modelRegistry.js` 支持 `_NoCast` 网格名自动关闭阴影投射与 `disableRaycast` 非拾取透传；
+    - `js/staticWorldBatch.js` 升级为零临时几何体分配的原地矩阵变换（消除索引 GLB 反复 `toNonIndexed()` + `clone()` GC 抖动，40 栋全量合批提速 **2.8 倍**）；
+    - **Intel UHD 620 实机 40 栋密集城镇压测验证**：稳态仍锁定 **60 fps（P50 = 16.7 ms、P90 = 16.9 ms）**，静态合批仅 `+1` Draw Call（`47 → 48`），总阴影面反而低于基线（`28,062 < 34,664`）。
 - **P2 原创海滨电车与复古小蒸机 Blender 资产全部落地（去江之电化 + 四大涂装全覆盖）**：
   - 编写可复用脚本 `scripts/blender/build_trains.py` 并扩展 `scripts/blender/shiooto_common.py` 动态车厢材质槽（`shiooto_train_primary/secondary/roof/accent/dark/wheel/insulator/window`），生成 3 套与全岛昭和手造木构统一风格的**折角哑光淡彩微缩车厢**并全部纳入 Git 与单文件打包：
     - `assets/models/train_tram_car.glb`（131 KB / 1,868 面，Ch1 完整版与 Demo 版均内联；大正/昭和 45° 折角三面观景鼻 + 外露暗木角柱 + 三段折角飞檐遮阳眉 + 折面出挑采光天窗顶 Clerestory + 八角黄铜头灯罩与竖栅排障器 + 单臂 Z 型受电弓 + 后端折棚贯通道，供「潮音松绿号」「银河夜行电车」及「夕阳复古蒸汽」后节客厢复用；蒸汽客厢自动剔除 `Pantograph_*` 受电弓）。
@@ -59,11 +71,12 @@
 
 ## 下一步优先事项
 
-1. **体验 P2 原创电车四涂装实机效果并推进下一批资产升级**：
-   - 打开 `dist/web-preview/index.html`（完整版含全部 7 套 Blender 模型：4 地标 + 3 列车）与 `dist/web-demo/index.html`（Demo 版已同步升级车站 + 潮音松绿号 + 海风樱花号并物理裁剪第 2/3 章资产）检查整体观感。
+1. **体验全岛 13 套 Blender 资产实机风貌（4 地标 + 3 列车 + 4 町屋变体 + 2 海边小件）**：
+   - 打开 `dist/web-preview/index.html`（完整版含全部 13 套 Blender 模型）与 `dist/web-demo/index.html`（Demo 版含第 1 章全部 9 套资产并物理裁剪第 2/3 章地标与蒸汽机车）检查整体小镇街景与海滨质感。
    - **下一优先级推荐**：
-     1. **町屋变体与海边装饰小件（P1 重点）**：按已评估的 5 条性能护栏（单栋 `700~950` 面、`_NoCast` 细件阴影剔除压回 `200~300` 阴影面、复用 `shiooto_*` 材质与共享招牌图集、零新增真光源）补齐 3~4 套差异化 Blender 町屋（海滨咖啡馆、鱼铺、木造二层町屋、街角小书店）与海边小件。
-     2. **原创手绘立绘/明信片与设置面板画质切换（P2 收尾）**：逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。
+     1. **设置面板手动画质档位切换（自动 / 高清手绘 / 均衡流畅 / 轻享省电）**：低风险高体验收益，让玩家在核显/独显/手机上均可按偏好锁档。
+     2. **旅人立绘与明信片原创手绘替代方案（P2 收尾）**：逐步替换早期 AI 生成的 2D 旅人立绘与明信片，完成全栈原创合规闭环。
+     3. **商业化发行前再迁 Electron（P3）**：基于已预留的 `createElectronPlatformDriver` 对接 `steamworks.js`、手柄与英日双语本地化。
 2. **中长期产品化主线（按风险优先级）**：
    - **P1 内容深度与建造表达力**：扩展建筑变体/装饰小件/更多涌现场景（雪祭、花火、港市扩展）与季节轮换（保持零数值原则）。
    - **P2 美术原创化与合规**：电车外观原创化；逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。
