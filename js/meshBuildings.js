@@ -219,6 +219,15 @@ export function buildSlidingWoodDoor(w, h, assets) {
 }
 
 export function buildStationMesh(bGroup, roofMat, assets, gx, gz) {
+  const glbRes = instantiateModelIntoGroup('station', bGroup, assets, {
+    gx,
+    gz,
+    roofMat,
+    interactType: 'building',
+    noCastShadowKeys: new Set(['lampWarm', 'windowWarm', 'stationSignMat', 'vendingGlow', 'yellowSign']),
+  });
+  if (glbRes.ok) return;
+
   // 砌石侧壁月台基座 + 顶面石板铺装
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.11, 0.86), assets.mat('stone'));
   plinth.position.set(0, 0.055, 0.04);
@@ -887,6 +896,23 @@ function _mbldAttachSnowOnsenDecor(state, gx, gz, bGroup, assets) {
 }
 
 export function buildOnsenMesh(state, bGroup, roofMat, assets, gx, gz, baseY, dynamicRefs, sceneContext = null) {
+  const glbRes = instantiateModelIntoGroup('onsen', bGroup, assets, {
+    gx,
+    gz,
+    roofMat,
+    interactType: 'onsen',
+    noCastShadowKeys: new Set(['lanternWarm', 'windowWarm', 'onsenNorenMat', 'onsenWater']),
+  });
+  if (glbRes.ok) {
+    if (sceneContext?.snowOnsenCells?.has(`${gx},${gz}`)) {
+      _mbldAttachSnowOnsenDecor(state, gx, gz, bGroup, assets);
+    }
+    const { wx, wz } = gridToWorld(gx, gz);
+    const steamY = glbRes.anchors?.SteamOrigin?.[1] ?? 0.18;
+    dynamicRefs.onsens.push({ gx, gz, wx, wy: baseY + steamY, wz, timer: Math.random() });
+    return;
+  }
+
   // 石砌台基 + 原木框架汤屋主楼
   const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.80, 0.045, 0.44), assets.mat('stone'));
   plinth.position.set(0, 0.0225, -0.2);
@@ -997,6 +1023,14 @@ export function buildOnsenMesh(state, bGroup, roofMat, assets, gx, gz, baseY, dy
 }
 
 export function buildShrineMesh(bGroup, assets, gx, gz) {
+  const glbRes = instantiateModelIntoGroup('shrine', bGroup, assets, {
+    gx,
+    gz,
+    interactType: 'building',
+    noCastShadowKeys: new Set(['lanternWarm', 'windowWarm', 'paperWhite']),
+  });
+  if (glbRes.ok) return;
+
   // 石板参道与两侧缘石
   const path = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, 0.84), assets.mat('roadStone'));
   path.position.set(0, 0.014, 0);

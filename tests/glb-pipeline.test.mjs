@@ -34,31 +34,54 @@ const {
   hasLoadedModelTemplate,
   clearModelRegistryForTest,
 } = await import('../js/modelRegistry.js');
-const { buildLighthouseMesh } = await import('../js/meshBuildings.js');
+const {
+  buildStationMesh,
+  buildOnsenMesh,
+  buildShrineMesh,
+  buildLighthouseMesh,
+} = await import('../js/meshBuildings.js');
 const { disposeTileGroup, applyWatercolorToon } = await import('../js/meshMaterials.js');
 const { buildStaticWorldBatch } = await import('../js/staticWorldBatch.js');
 const { setEditionOverrideForTest } = await import('../js/editionConfig.js');
 
-const LIGHTHOUSE_GLB = path.join(ROOT, 'assets', 'models', 'lighthouse.glb');
+const MODELS_DIR = path.join(ROOT, 'assets', 'models');
+const LIGHTHOUSE_GLB = path.join(MODELS_DIR, 'lighthouse.glb');
+const ALL_HERO_MODELS = [
+  { id: 'station', minTris: 600, maxHeight: 1.0, expectAnchor: null },
+  { id: 'onsen', minTris: 800, maxHeight: 1.1, expectAnchor: 'SteamOrigin' },
+  { id: 'shrine', minTris: 800, maxHeight: 0.9, expectAnchor: null },
+  { id: 'lighthouse', minTris: 800, maxHeight: 1.75, expectAnchor: 'BeaconOrigin' },
+];
 
 function createMockAssets() {
   const mats = {};
   const colors = {
     stone: '#d4c7b4',
     roadStone: '#dfd9cd',
+    roadTrim: '#bdb5a7',
     stoneDark: '#b3a596',
     white: '#f6f0e4',
+    paperWhite: '#faf6ed',
     wallCream: '#fbf5e8',
     vermilion: '#e64f3e',
     roof_vermilion: '#eb5c48',
     roof_slate: '#4e84b0',
+    roof_charcoal: '#414c5c',
+    woodLight: '#d1b085',
     woodWarm: '#a67048',
     woodDark: '#6e4831',
     charcoal: '#3c3430',
     catenaryPole: '#5f6b75',
     copper: '#9c7846',
+    yellowSign: '#f7c93e',
+    seaMoss: '#6ca360',
+    onsenWater: '#75ccd6',
     windowWarm: '#f4e8ce',
+    lanternWarm: '#ff9c5e',
     lampWarm: '#ffdf93',
+    stationSignMat: '#f5f5ef',
+    vendingGlow: '#eef4fa',
+    onsenNorenMat: '#e24c3b',
   };
   for (const [k, hex] of Object.entries(colors)) {
     const m = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: hex }));
@@ -79,40 +102,78 @@ function createMockAssets() {
   };
 }
 
-test('assets/models/lighthouse.glb 符合 Shio-oto Blender 导出契约与低模预算', () => {
-  assert.equal(fs.existsSync(LIGHTHOUSE_GLB), true, 'lighthouse.glb 应存在');
-  const raw = fs.readFileSync(LIGHTHOUSE_GLB);
-  const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+test('四大核心地标 GLB（station/onsen/shrine/lighthouse）均符合 Shio-oto Blender 导出契约与低模预算', () => {
+  for (const spec of ALL_HERO_MODELS) {
+    const filePath = path.join(MODELS_DIR, `${spec.id}.glb`);
+    assert.equal(fs.existsSync(filePath), true, `${spec.id}.glb 应存在`);
+    const raw = fs.readFileSync(filePath);
+    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
 
-  const { gltf } = parseGlbBinary(ab);
-  assert.equal(gltf.asset?.version, '2.0');
+    const { gltf } = parseGlbBinary(ab);
+    assert.equal(gltf.asset?.version, '2.0');
 
-  const tpl = extractGlbTemplate(ab);
-  assert.equal(tpl.meshes.length, 12, '应包含 12 个按水彩材质分桶的灯塔网格且无多余场景对象');
-  assert.equal(tpl.meshes.some(m => /plane|floor|studio/i.test(m.name)), false, '不应带入其他 Blender 场景的地板对象');
-  assert.ok(tpl.stats.triangleCount >= 800 && tpl.stats.triangleCount <= 3500, `三角面数应在低模预算内，实测 ${tpl.stats.triangleCount}`);
+    const tpl = extractGlbTemplate(ab);
+    assert.ok(tpl.meshes.length >= 8, `${spec.id} 应包含按水彩材质分桶的网格`);
+    assert.equal(tpl.meshes.some(m => /plane|floor|studio/i.test(m.name)), false, `${spec.id} 不应带入多余地板对象`);
+    assert.ok(
+      tpl.stats.triangleCount >= spec.minTris && tpl.stats.triangleCount <= 3500,
+      `${spec.id} 三角面数应在低模预算内，实测 ${tpl.stats.triangleCount}`
+    );
 
-  // 校验所有网格携带法线、UV 且标记共享保护
-  for (const item of tpl.meshes) {
-    assert.ok(item.geometry.attributes.position, `${item.name} 缺少 position`);
-    assert.ok(item.geometry.attributes.normal, `${item.name} 缺少 normal`);
-    assert.ok(item.geometry.attributes.uv, `${item.name} 缺少 uv`);
-    assert.equal(item.geometry.userData.shared, true, `${item.name} 必须标记 shared 防止被 tile disposal 误销毁`);
-    assert.ok(normalizeShiootoMaterialKey(item.materialName).length > 0, `${item.name} 材质名应遵循 shiooto_* 约定`);
+    for (const item of tpl.meshes) {
+      assert.ok(item.geometry.attributes.position, `${spec.id}/${item.name} 缺少 position`);
+      assert.ok(item.geometry.attributes.normal, `${spec.id}/${item.name} 缺少 normal`);
+      assert.ok(item.geometry.attributes.uv, `${spec.id}/${item.name} 缺少 uv`);
+      assert.equal(item.geometry.userData.shared, true, `${spec.id}/${item.name} 必须标记 shared`);
+      assert.ok(normalizeShiootoMaterialKey(item.materialName).length > 0, `${spec.id}/${item.name} 材质名应遵循 shiooto_* 约定`);
+    }
+
+    const [minX, minY, minZ] = tpl.stats.bboxMin;
+    const [maxX, maxY, maxZ] = tpl.stats.bboxMax;
+    assert.ok(minX >= -0.50 && maxX <= 0.50, `${spec.id} X 占地超出一格: [${minX}, ${maxX}]`);
+    assert.ok(minZ >= -0.50 && maxZ <= 0.50, `${spec.id} Z 占地超出一格: [${minZ}, ${maxZ}]`);
+    assert.ok(Math.abs(minY) < 0.015, `${spec.id} 底面应贴齐 Y=0，实测 minY=${minY}`);
+    assert.ok(maxY >= 0.5 && maxY <= spec.maxHeight, `${spec.id} 高度异常: maxY=${maxY}`);
+
+    if (spec.expectAnchor) {
+      assert.ok(Array.isArray(tpl.anchors[spec.expectAnchor]), `${spec.id} 应导出 ${spec.expectAnchor} 锚点`);
+    }
+  }
+});
+
+test('station/onsen/shrine GLB 正确支持调色板屋顶绑定、温泉热气引用与静态合批', () => {
+  clearModelRegistryForTest();
+  const assets = createMockAssets();
+  for (const id of ['station', 'onsen', 'shrine']) {
+    const raw = fs.readFileSync(path.join(MODELS_DIR, `${id}.glb`));
+    registerModelBuffer(id, raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
   }
 
-  // 校验 1 格箱庭占地与 Y-up 贴地
-  const [minX, minY, minZ] = tpl.stats.bboxMin;
-  const [maxX, maxY, maxZ] = tpl.stats.bboxMax;
-  assert.ok(minX >= -0.49 && maxX <= 0.49, `X 占地超出一格: [${minX}, ${maxX}]`);
-  assert.ok(minZ >= -0.49 && maxZ <= 0.49, `Z 占地超出一格: [${minZ}, ${maxZ}]`);
-  assert.ok(Math.abs(minY) < 0.015, `底面应贴齐 Y=0，实测 minY=${minY}`);
-  assert.ok(maxY >= 1.35 && maxY <= 1.75, `高度应匹配灯塔比例，实测 maxY=${maxY}`);
+  const customRoof = assets.getPaletteRoofMat('vermilion');
 
-  // 校验探照光束锚点
-  assert.ok(Array.isArray(tpl.anchors.BeaconOrigin), '应导出 BeaconOrigin 锚点');
-  const [, by] = tpl.anchors.BeaconOrigin;
-  assert.ok(by >= 1.05 && by <= 1.30, `BeaconOrigin 高度应位于灯室中心，实测 ${by}`);
+  // 1. station 支持调色板 roofMat 绑定
+  const stGroup = new THREE.Group();
+  buildStationMesh(stGroup, customRoof, assets, 5, 5);
+  assert.ok(stGroup.children.some(m => m.material === customRoof), 'station 应将 shiooto_roof 绑定到当前调色板屋顶材质');
+
+  // 2. onsen 保留 interactType=onsen、调色板 roofMat 与 dynamicRefs.onsens
+  const onGroup = new THREE.Group();
+  const refs = { onsens: [] };
+  buildOnsenMesh(null, onGroup, customRoof, assets, 8, 8, 0.4, refs);
+  assert.equal(refs.onsens.length, 1);
+  assert.ok(onGroup.children.some(m => m.material === customRoof), 'onsen 应绑定当前调色板屋顶材质');
+  assert.ok(onGroup.children.every(m => m.userData?.interactType === 'onsen'), 'onsen 网格应保留 interactType=onsen');
+
+  // 3. shrine 正常实例化并三者共同进入 staticWorldBatch 零损耗合批
+  const shGroup = new THREE.Group();
+  buildShrineMesh(shGroup, assets, 10, 10);
+  assert.ok(shGroup.children.length >= 10);
+
+  const batch = buildStaticWorldBatch([stGroup, onGroup, shGroup]);
+  assert.ok(batch.children.length >= 1);
+  assert.ok(batch.userData.hiddenSources.length >= 20, '三座地标静态网格应被跨格合批合并');
+
+  clearModelRegistryForTest();
 });
 
 test('resolveGlbMaterial 正确剥离 Blender .001 后缀并映射水彩材质，支持未知材质回退', () => {

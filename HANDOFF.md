@@ -34,9 +34,14 @@
 
 ## 当前进度与本轮完成项
 
-- **Blender → GLB → Three.js 极简资产管线与淡彩灯塔 v2（潮音岬灯塔）**：
-  - **可复现 Blender 建模脚本（`scripts/blender/build_lighthouse.py`）+ 标准资产（`assets/models/lighthouse.glb`，2,604 三角面 / 139 KB）**：采用 16 段平滑法线 + 38° 锐边折分消除竖向棱线，配色全面对齐全岛吉卜力淡彩调色板（奶油白灰泥塔身 `wallCream` + 单道柔和珊瑚陶红彩带与钟罩顶 `roof_vermilion` + 海蓝陶瓷瓦守塔人小屋 `roof_slate` + 蜂蜜原木门窗 `woodWarm` + 轻盈灰蓝细铁栏杆 `catenaryPole` + `windowWarm` 格栅暖窗），复用 `assets.getPaletteRoofMat(...)` 陶瓷瓦纹理与昼夜暖光联动。
-  - **零依赖原生 GLB 2.0 加载器与资产注册表（`js/glbAssetLoader.js` + `js/modelRegistry.js`）**：支持标准 `.glb` 二进制解析、静态变换烘焙、`shiooto_roof_*` 与 `shiooto_*` 水彩材质映射、共享几何防释放保护及 `staticWorldBatch.js` 零损耗合批；`build_standalone.py --edition demo` 自动按 `DEMO_LOCKED_MODELS` 物理裁剪。
+- **四大核心地标全部完成 Blender 低模淡彩升级（车站 / 温泉 / 神社 / 灯塔）**：
+  - 建立共享工具库 `scripts/blender/shiooto_common.py`（38° 锐边平滑法线、封闭三棱柱山墙、反宇微翘日式瓦顶、精确 `[0..1]` 招牌/暖帘平面 UV 与独立场景防串场导出）。
+  - **四大资产全部落地 Git 与单文件打包**：
+    - `assets/models/station.glb`（87 KB / 1,140 面，第 1 章开放，完整版与 Demo 版均内联；支持调色板屋顶 `shiooto_roof`、「潮音町」站牌、复古邮筒、自动贩卖机与斜雨棚吊灯）
+    - `assets/models/onsen.glb`（109 KB / 1,532 面，第 2 章开放，Demo 构建期自动裁剪；反宇双坡瓦顶 + 汤气楼 + 雕塑溪石苔藓露天汤池 + 竹挂樋桧木桶 + 「ゆ」字暖帘 + 五段石灯笼，保留 `SteamOrigin` 热气锚点与雪见装饰）
+    - `assets/models/shrine.glb`（100 KB / 1,444 面，第 3 章开放，Demo 构建期自动裁剪；柔和日光朱红反翘明神鸟居 + 注连绳白纸垂 + 桧木高台社殿与黄铜千木/坚鱼木/神乐铃 + 双六角石灯笼）
+    - `assets/models/lighthouse.glb`（139 KB / 2,604 面，第 3 章开放，Demo 构建期自动裁剪；奶油白灰泥塔身 + 珊瑚彩带与钟罩顶 + 海蓝瓦守塔人小屋 + `BeaconOrigin` 体积光束锚点）
+  - **零依赖原生 GLB 2.0 加载器与资产注册表（`js/glbAssetLoader.js` + `js/modelRegistry.js`）**：自动映射 `shiooto_roof` / `shiooto_roof_*` / `shiooto_*` 至水彩材质与程序化贴图，共享几何防误释放，全量吃上 `staticWorldBatch.js` 跨格合批。
 - **昼夜切换零卡顿与全时段 60fps 帧预算优化**：
   - **彻底消除昼夜切换 WebGL 着色器重编译卡顿**：保持 `townLights`（精简为 4 盏宽覆盖暖光点光源）、`tunnelLight`、`lh.spotLight`、`train.headSpot` 与 `cabinLight` 始终 `visible = true` 仅调节 `intensity`，并取消 `_applyEnvMap` 重复 `needsUpdate = true`；Intel UHD 620 实测昼/黄昏/夜切换着色器零重编译、稳态锁定 **60fps（P50 = 16.7 ms）**。
   - **全时段天空早退与画质档位均衡**：`inkRenderer.js` 扩展黄昏/夜晚天空像素早退（保留原汁淡彩提亮与暗角）、收窄近景 `seamEdge` 采样范围；`motionAndQuality.js` 微调像素预算与降档阈值（`31 ms` / `longCount >= 4`），过渡期阴影刷新节流。
@@ -47,9 +52,11 @@
 
 ## 下一步优先事项
 
-1. **验收首个 Blender 试点灯塔并确定下一批模型优先级**：
-   - 打开 `dist/web-preview/index.html`（或本地 `python launch_server.py`）近距离查看海岬灯塔在昼/黄昏/夜下的水彩着色、墨线轮廓、附建守塔人小屋与旋转光束效果。
-   - 按 `scripts/blender/build_lighthouse.py` 的同一规范，逐步用 Blender 低模替换下一批高辨识度核心资产：优先推荐 **原创化海滨电车（去江之电特征，双端对称）**、**昭和海滨小车站**、**温泉旅馆**、**山丘神社鸟居** 与 **町屋变体/海边装饰小件**。
+1. **体验四大 Blender 地标实机效果并推进下一批资产升级**：
+   - 打开 `dist/web-preview/index.html`（完整版含全部 4 座地标）与 `dist/web-demo/index.html`（Demo 版已同步升级第 1 章昭和小车站并物理裁剪第 2/3 章地标）检查整体风貌。
+   - **下一优先级推荐**：
+     1. **原创化海滨电车（P2 重点）**：用同一套 Blender 管线重做原创流线型复古海滨电车（去除江之电特征，双端对称，支持全皮肤调色板与车灯/光束无缝对接）。
+     2. **町屋变体与海边装饰小件（P1 重点）**：为 `house` 补齐 3~4 套差异化 Blender 低模变体（海滨咖啡馆、鱼铺、木造二层町屋、街角小书店），进一步拉高城镇手工丰富度。
 2. **中长期产品化主线（按风险优先级）**：
    - **P1 内容深度与建造表达力**：扩展建筑变体/装饰小件/更多涌现场景（雪祭、花火、港市扩展）与季节轮换（保持零数值原则）。
    - **P2 美术原创化与合规**：电车外观原创化；逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。

@@ -8,6 +8,21 @@ import {
 } from './glbAssetLoader.js';
 
 export const MODEL_ASSET_MANIFEST = {
+  station: {
+    id: 'station',
+    url: './assets/models/station.glb',
+    toolId: 'station',
+  },
+  onsen: {
+    id: 'onsen',
+    url: './assets/models/onsen.glb',
+    toolId: 'onsen',
+  },
+  shrine: {
+    id: 'shrine',
+    url: './assets/models/shrine.glb',
+    toolId: 'shrine',
+  },
   lighthouse: {
     id: 'lighthouse',
     url: './assets/models/lighthouse.glb',
