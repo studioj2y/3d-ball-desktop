@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `a4cd8a4` (2026-12-23 16:30:58 +0800) |
+| 最新提交 | `f9744bb` (2026-12-29 12:17:42 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 150/150 unit + WebGL smoke + day/sunset/night strict Visual QA + Demo Chrome check PASS |
-| 自动刷新时间 (UTC) | `2026-12-23T08:33:06Z` |
+| 最近验证结果 | 154/154 unit + WebGL smoke (Pass 1/2) + day/sunset/night strict Visual QA PASS |
+| 自动刷新时间 (UTC) | `2026-12-29T04:17:44Z` |
 
 ### 最近提交记录
+- `f9744bb feat: add Blender-to-Three.js GLB pipeline and handcrafted lighthouse pilot asset`
+- `ecb61df chore: update HANDOFF.md snapshot for demo-v0.1.0`
 - `a4cd8a4 fix: harden demo boundary, cross-edition save isolation, and desktop appdata separation`
 - `b0fdb19 docs: add cross-PC HANDOFF.md, workspace AGENTS.md rule, and auto-refresh script`
 - `71e6cc1 build: add locked chapter-1 demo pruning pipeline and dual web release script`
 - `9b67870 feat: add edition config and chapter-1 locked demo boundary`
 - `77d6263 refactor: extract pluggable platform adapter layer for web, pywebview, and future electron`
 - `2db0be1 fix: restore sharp native-res visuals, directional FXAA, soft shadows, and zero-grain post-pass`
-- `60779d5 art: replace title cover with 2K-supersampled 1080p 3D diorama key art`
-- `b79215b perf: 9x-10x GPU speedup via unified post-pass, draw-call batching, and lightweight water/shadows`
 <!-- AUTO:END -->
 
 ---
