@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `a7b99e6` (2026-12-29 12:35:55 +0800) |
+| 最新提交 | `403bd69` (2026-12-29 12:55:50 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 154/154 unit + UHD620 60fps time-switch bench (p50=16.7ms) + day/sunset/night strict Visual QA PASS |
-| 自动刷新时间 (UTC) | `2026-12-29T04:35:56Z` |
+| 最近验证结果 | 155/155 unit + 4 Blender landmarks 60fps UHD620 (p50=16.7ms) + day/sunset/night strict Visual QA PASS |
+| 自动刷新时间 (UTC) | `2026-12-29T04:55:51Z` |
 
 ### 最近提交记录
+- `403bd69 feat(art): add handcrafted Blender station, onsen, and shrine GLB landmarks`
+- `26f0afd chore: update HANDOFF.md snapshot after time-switch perf and lighthouse v2 polish`
 - `a7b99e6 perf+art: eliminate time-switch shader stalls and harmonize Blender lighthouse watercolor palette`
 - `fef94e7 chore: update HANDOFF.md snapshot for Blender GLB lighthouse pilot`
 - `f9744bb feat: add Blender-to-Three.js GLB pipeline and handcrafted lighthouse pilot asset`
 - `ecb61df chore: update HANDOFF.md snapshot for demo-v0.1.0`
 - `a4cd8a4 fix: harden demo boundary, cross-edition save isolation, and desktop appdata separation`
 - `b0fdb19 docs: add cross-PC HANDOFF.md, workspace AGENTS.md rule, and auto-refresh script`
-- `71e6cc1 build: add locked chapter-1 demo pruning pipeline and dual web release script`
-- `9b67870 feat: add edition config and chapter-1 locked demo boundary`
 <!-- AUTO:END -->
 
 ---
