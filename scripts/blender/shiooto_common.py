@@ -47,15 +47,15 @@ MATERIAL_SPECS: dict[str, tuple[tuple[float, float, float, float], float, float]
     "shiooto_stationSignMat": ((0.95, 0.95, 0.92, 1.0), 0.65, 0.0),
     "shiooto_vendingGlow": ((0.92, 0.95, 0.98, 1.0), 0.40, 0.45),
     "shiooto_onsenNorenMat": ((0.88, 0.34, 0.26, 1.0), 0.88, 0.0),
-    # 原创海滨电车 / 蒸汽机车动态涂装材质槽（Three.js 按 TRAIN_SKINS 自动着淡彩）
-    "shiooto_train_primary": ((0.25, 0.46, 0.32, 1.0), 0.72, 0.0),
-    "shiooto_train_secondary": ((0.96, 0.93, 0.84, 1.0), 0.76, 0.0),
-    "shiooto_train_roof": ((0.43, 0.47, 0.49, 1.0), 0.82, 0.0),
-    "shiooto_train_accent": ((0.84, 0.64, 0.28, 1.0), 0.46, 0.0),
-    "shiooto_train_dark": ((0.17, 0.18, 0.20, 1.0), 0.80, 0.0),
-    "shiooto_train_wheel": ((0.29, 0.31, 0.35, 1.0), 0.64, 0.0),
-    "shiooto_train_insulator": ((0.96, 0.94, 0.91, 1.0), 0.60, 0.0),
-    "shiooto_train_window": ((1.00, 0.93, 0.76, 1.0), 0.32, 0.85),
+    # 原创海滨电车 / 蒸汽机车动态涂装材质槽（哑光水彩手感，与全岛建筑统一）
+    "shiooto_train_primary": ((0.25, 0.46, 0.32, 1.0), 0.90, 0.0),
+    "shiooto_train_secondary": ((0.96, 0.93, 0.84, 1.0), 0.92, 0.0),
+    "shiooto_train_roof": ((0.43, 0.47, 0.49, 1.0), 0.92, 0.0),
+    "shiooto_train_accent": ((0.84, 0.64, 0.28, 1.0), 0.80, 0.0),
+    "shiooto_train_dark": ((0.24, 0.21, 0.20, 1.0), 0.90, 0.0),
+    "shiooto_train_wheel": ((0.33, 0.34, 0.36, 1.0), 0.86, 0.0),
+    "shiooto_train_insulator": ((0.96, 0.94, 0.91, 1.0), 0.88, 0.0),
+    "shiooto_train_window": ((1.00, 0.93, 0.76, 1.0), 0.55, 0.75),
 }
 
 DEFAULT_SMOOTH_KEYS = {

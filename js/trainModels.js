@@ -135,8 +135,8 @@ function _trResolveTrainSlotColor(matKey, skin, baseColorFactor) {
   if (matKey === 'train_secondary') return new THREE.Color(skin?.secondary || '#f4ecd6');
   if (matKey === 'train_roof') return new THREE.Color(skin?.roof || '#6d777e');
   if (matKey === 'train_accent') return new THREE.Color(skin?.accent || '#d6a447');
-  if (matKey === 'train_dark') return new THREE.Color('#2b2e33');
-  if (matKey === 'train_wheel') return new THREE.Color('#464a52');
+  if (matKey === 'train_dark') return new THREE.Color('#3c3634');
+  if (matKey === 'train_wheel') return new THREE.Color('#54565c');
   if (matKey === 'train_insulator') return new THREE.Color('#f4f0e8');
   if (Array.isArray(baseColorFactor) && baseColorFactor.length >= 3) {
     return new THREE.Color().setRGB(baseColorFactor[0], baseColorFactor[1], baseColorFactor[2]);
@@ -207,10 +207,11 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
     emissive: '#ffcf6b',
     emissiveIntensity: 0.65,
   });
+  // 哑光手绘水彩质感（关闭高光 sheen，与全岛木造车站/神社/町屋材质完全统一）
   const bodyMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), {
     vibrant: true,
-    sheen: 0.36,
-    gloss: 46.0,
+    toneProfile: 'wood',
+    sheen: 0,
   });
 
   // 优先使用 Blender 原创海滨电车 / 复古小蒸机 GLB 模板（按涂装皮肤实时着淡彩，保持双 Draw Call）
