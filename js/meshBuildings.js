@@ -16,6 +16,7 @@ import {
   mergeStaticGroupByMaterial,
   createVolumetricBeamMaterial,
 } from './meshMaterials.js';
+import { instantiateModelIntoGroup } from './modelRegistry.js';
 
 function _mbldDirToYaw(dir) {
   if (dir === DIR_S) return 0;
@@ -1132,7 +1133,69 @@ export function buildShrineMesh(bGroup, assets, gx, gz) {
   }
 }
 
+function _mbldAttachLighthouseBeacon(bGroup, gx, gz, beaconPos, dynamicRefs) {
+  // 旋转金色探照体积光束 + 真实局部聚光灯（永不投射阴影、柔软边缘，绝不产生固体影子）
+  const beamPivot = new THREE.Group();
+  beamPivot.userData.noMerge = true;
+  beamPivot.position.set(beaconPos[0], beaconPos[1], beaconPos[2]);
+
+  const beamMat = createVolumetricBeamMaterial('#ffe89c', 0.03);
+  const beamGeo = new THREE.ConeGeometry(0.62, 3.2, 18, 1, true);
+  beamGeo.translate(0, -1.6, 0);
+  beamGeo.rotateX(-Math.PI / 2);
+  const beamMesh = new THREE.Mesh(beamGeo, beamMat);
+  beamMesh.userData.noShadow = true;
+  beamMesh.userData.noCastShadow = true;
+  beamMesh.castShadow = false;
+  beamMesh.receiveShadow = false;
+  beamMesh.raycast = () => {};
+  beamPivot.add(beamMesh);
+
+  const innerGeo = new THREE.ConeGeometry(0.28, 2.0, 14, 1, true);
+  innerGeo.translate(0, -1.0, 0);
+  innerGeo.rotateX(-Math.PI / 2);
+  const innerMesh = new THREE.Mesh(innerGeo, beamMat);
+  innerMesh.userData.noShadow = true;
+  innerMesh.userData.noCastShadow = true;
+  innerMesh.castShadow = false;
+  innerMesh.receiveShadow = false;
+  innerMesh.raycast = () => {};
+  beamPivot.add(innerMesh);
+
+  const spotLight = new THREE.SpotLight('#ffe49e', 0, 12.0, Math.PI * 0.22, 0.72, 1.45);
+  spotLight.castShadow = false;
+  spotLight.visible = false;
+  spotLight.position.set(0, 0, 0);
+  spotLight.target.position.set(0, -0.55, 3.6);
+  beamPivot.add(spotLight);
+  beamPivot.add(spotLight.target);
+
+  bGroup.add(beamPivot);
+
+  dynamicRefs.lighthouses.push({
+    gx,
+    gz,
+    beamPivot,
+    beamMat,
+    spotLight,
+    phase: (gx + gz) * 0.7,
+  });
+}
+
 export function buildLighthouseMesh(bGroup, assets, gx, gz, baseY, dynamicRefs) {
+  // 优先实例化 Blender 导出的精修低模灯塔（assets/models/lighthouse.glb），未就绪时无缝回退程序化几何
+  const glbRes = instantiateModelIntoGroup('lighthouse', bGroup, assets, {
+    gx,
+    gz,
+    interactType: 'building',
+    noCastShadowKeys: new Set(['lampWarm']),
+  });
+  if (glbRes.ok) {
+    const beaconPos = glbRes.anchors?.BeaconOrigin || [0, 1.19, 0];
+    _mbldAttachLighthouseBeacon(bGroup, gx, gz, beaconPos, dynamicRefs);
+    return;
+  }
+
   // 纹理石基座 + 小台阶与红门
   const base = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.38, 0.14, 12), assets.mat('stone'));
   base.position.y = 0.07;
@@ -1212,50 +1275,5 @@ export function buildLighthouseMesh(bGroup, assets, gx, gz, baseY, dynamicRefs) 
   spire.userData.noCastShadow = true;
   bGroup.add(spire);
 
-  // 旋转金色探照体积光束 + 真实局部聚光灯（永不投射阴影、柔软边缘，绝不产生固体影子）
-  const beamPivot = new THREE.Group();
-  beamPivot.userData.noMerge = true;
-  beamPivot.position.y = curY + 0.13;
-
-  const beamMat = createVolumetricBeamMaterial('#ffe89c', 0.03);
-  const beamGeo = new THREE.ConeGeometry(0.62, 3.2, 18, 1, true);
-  beamGeo.translate(0, -1.6, 0);
-  beamGeo.rotateX(-Math.PI / 2);
-  const beamMesh = new THREE.Mesh(beamGeo, beamMat);
-  beamMesh.userData.noShadow = true;
-  beamMesh.userData.noCastShadow = true;
-  beamMesh.castShadow = false;
-  beamMesh.receiveShadow = false;
-  beamMesh.raycast = () => {};
-  beamPivot.add(beamMesh);
-
-  const innerGeo = new THREE.ConeGeometry(0.28, 2.0, 14, 1, true);
-  innerGeo.translate(0, -1.0, 0);
-  innerGeo.rotateX(-Math.PI / 2);
-  const innerMesh = new THREE.Mesh(innerGeo, beamMat);
-  innerMesh.userData.noShadow = true;
-  innerMesh.userData.noCastShadow = true;
-  innerMesh.castShadow = false;
-  innerMesh.receiveShadow = false;
-  innerMesh.raycast = () => {};
-  beamPivot.add(innerMesh);
-
-  const spotLight = new THREE.SpotLight('#ffe49e', 0, 12.0, Math.PI * 0.22, 0.72, 1.45);
-  spotLight.castShadow = false;
-  spotLight.visible = false;
-  spotLight.position.set(0, 0, 0);
-  spotLight.target.position.set(0, -0.55, 3.6);
-  beamPivot.add(spotLight);
-  beamPivot.add(spotLight.target);
-
-  bGroup.add(beamPivot);
-
-  dynamicRefs.lighthouses.push({
-    gx,
-    gz,
-    beamPivot,
-    beamMat,
-    spotLight,
-    phase: (gx + gz) * 0.7,
-  });
+  _mbldAttachLighthouseBeacon(bGroup, gx, gz, [0, curY + 0.13, 0], dynamicRefs);
 }

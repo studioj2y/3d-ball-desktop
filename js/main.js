@@ -32,6 +32,7 @@ import { setTextureAnisotropy } from './proceduralTextures.js';
 import { DesktopBridge } from './desktopBridge.js';
 import { shouldRemoveKeyForEdition } from './platformAdapter.js';
 import { getEditionConfig } from './editionConfig.js';
+import { preloadInlineModels, preloadModelAssets } from './modelRegistry.js';
 import { isToolUnlocked, syncUnlockedTools } from './guidance.js';
 import { TravelerSystem } from './travelerSystem.js';
 import {
@@ -169,12 +170,14 @@ class DioramaApp {
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
 
+    preloadInlineModels();
     this.initScene();
     this.initUI();
     this.bootWorld();
     initIntroScreen(this._buildIntroOpts());
     this.bindEvents();
     this.hydrateDesktopAsync();
+    this.preloadModelsAsync();
     if (!isIntroScreenOpen() && !this.state.prefs.compactMode) {
       this.showQuickControlsCard(false);
     }
@@ -517,6 +520,25 @@ class DioramaApp {
       this.applyCompactMode(Boolean(info.compact), false);
       this.applyAlwaysOnTop(Boolean(info.alwaysOnTop), false);
       if (info.compact && isIntroScreenOpen()) closeIntroScreenSilently();
+    }
+  }
+
+  async preloadModelsAsync() {
+    const loadedIds = await preloadModelAssets();
+    if (!loadedIds.length || this._stopped) return;
+    const loadedSet = new Set(loadedIds);
+    const affected = [];
+    for (let z = 0; z < GRID_SIZE; z++) {
+      for (let x = 0; x < GRID_SIZE; x++) {
+        const bType = this.state.getTile(x, z)?.building?.type;
+        if (bType && loadedSet.has(bType)) {
+          affected.push([x, z]);
+        }
+      }
+    }
+    if (affected.length > 0) {
+      this.rebuildAffectedRegion(affected, [], false);
+      this.requestShadowRefresh();
     }
   }
 

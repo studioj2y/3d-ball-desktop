@@ -34,27 +34,25 @@
 
 ## 当前进度与本轮完成项
 
-- **平台适配层（`js/platformAdapter.js` + `js/desktopBridge.js`）**：
-  - 将原先耦合在 `desktopBridge.js` 中的底层驱动抽离为 `createWebPlatformDriver`、`createPyWebViewPlatformDriver`、`createElectronPlatformDriver`（预留 `window.shiootoElectron` + `unlockAchievement` 契约）三套可插拔驱动。
-  - 统一 `savePrefix` 命名空间隔离（完整自测版与 Demo 版同源互不串档），并将 `introScreen.js` / `appTravelerUi.js` 的偏好读写收敛至 `DesktopBridge.getPref` / `setPref`。
-- **Demo 锁定版边界与构建期裁剪（`js/editionConfig.js` + `build_standalone.py` + `scripts/build_web_releases.py`）**：
-  - 锁定公开试玩版仅开放 **第 1 章（3 位旅人：`wish_loop_bridge` / `wish_crossing_sakura` / `wish_first_switch` + 基础工具与町屋）**，`onsen` / `shrine` / `lighthouse` 强制锁定（含 `freeBuild` 与外部存档绕过拦截），通关第 1 章后展示「第一章试玩完结纪念卡」。
-  - `build_standalone.py --edition demo` 在构建阶段**物理剔除**第 2/3 章与隐藏场景的 `TRAVELER_ART_DATA` / `SCENE_ART_DATA` / `ss` 封面资源（单文件瘦身约 1.3 MB+），杜绝完整版美术随试玩 HTML 泄漏。
-  - `scripts/build_web_releases.py` 一键同时产出公开试玩包（`dist/web-demo/index.html` + `shiooto-demo-web.zip`）与自测完整 Web 版（`dist/web-preview/index.html` + 根目录 `diorama_3d_standalone.html`）。
-- **上轮画质与性能基准**：
-  - 恢复原生 1080p 渲染预算、方向性 FXAA 3.11、8 邻域柔和接触 AO、`PCFSoftShadowMap` 软阴影与零颗粒纸纹；保留跨区块静态合批、水体轻量 Lambert、智能阴影分摊与开场暂停渲染。
+- **Blender → GLB → Three.js 极简资产管线与首个试点模型（潮音岬灯塔）**：
+  - **可复现 Blender 建模脚本（`scripts/blender/build_lighthouse.py`）+ 标准资产（`assets/models/lighthouse.glb`，2,398 三角面 / 171 KB）**：建立 Shio-oto Blender Asset Spec v1 规范（1 单位 = 1 地块、底面贴齐 Y=0、`shiooto_<matKey>` 材质命名槽位、`BeaconOrigin` 空物体光束锚点、独立场景导出防串场），手工打造含八角石基、红白腰线塔身、黄铜舷窗、守塔人附建海滨小屋、悬挑持送り铁艺观景台、弧形红穹顶与风向标的潮音岬灯塔。
+  - **零依赖原生 GLB 2.0 加载器与资产注册表（`js/glbAssetLoader.js` + `js/modelRegistry.js`）**：支持标准 `.glb` 二进制解析、节点静态变换烘焙、自动剥离 Blender `.001` 后缀并映射至 `SceneAssets.mat(...)` 水彩材质（自动继承冷暖偏移与夜晚暖光联动）、共享模板几何防误释放保护（`userData.shared = true`）以及与 `staticWorldBatch.js` 零损耗跨格合批。
+  - **全端接入与 Demo 裁剪闭环（`js/meshBuildings.js` + `js/main.js` + `build_standalone.py`）**：开发服异步热替换 + 单文件 HTML `window.__SHIOOTO_GLB_DATA__` Base64 同步零延迟水合 + 探照体积光束红线保持；`build_standalone.py --edition demo` 自动按 `DEMO_LOCKED_MODELS` 物理剥离第 2/3 章 GLB 模型。
+  - **单元测试与真机视觉验收**：新增 `tests/glb-pipeline.test.mjs`（实测 `lighthouse.glb` 契约、占地、面数、材质映射、体积光束红线、静态合批与 Demo 裁剪），全量 154/154 单测 + 双端 WebGL 冒烟 + 昼/黄昏/夜严格画质指标全部通过。
+- **前期已完成基线**：
+  - 平台适配层（`js/platformAdapter.js` + `js/desktopBridge.js`）、第 1 章锁定试玩版 Demo（Tag `demo-v0.1.0`）与双 Web 构建脚本（`scripts/build_web_releases.py`）、跨电脑交接文档与自动化刷新。
 
 ---
 
 ## 下一步优先事项
 
-1. **体验与测试刚锁定的 Demo 与自测 Web 版**：
-   - 打开 `dist/web-demo/index.html` 走完第 1 章 3 位旅人心愿，确认试玩版邮戳、工具锁定文案、第 1 章完结感谢卡和独立存档空间（`shiooto_demo_`）体验自然。
-   - 打开 Vercel 关联 `main` 的自测 Web 预览（或本地 `dist/web-preview/index.html` / `dist/潮音电车箱.exe`）检查最新画质与帧率。
+1. **验收首个 Blender 试点灯塔并确定下一批模型优先级**：
+   - 打开 `dist/web-preview/index.html`（或本地 `python launch_server.py`）近距离查看海岬灯塔在昼/黄昏/夜下的水彩着色、墨线轮廓、附建守塔人小屋与旋转光束效果。
+   - 按 `scripts/blender/build_lighthouse.py` 的同一规范，逐步用 Blender 低模替换下一批高辨识度核心资产：优先推荐 **原创化海滨电车（去江之电特征，双端对称）**、**昭和海滨小车站**、**温泉旅馆**、**山丘神社鸟居** 与 **町屋变体/海边装饰小件**。
 2. **中长期产品化主线（按风险优先级）**：
    - **P1 内容深度与建造表达力**：扩展建筑变体/装饰小件/更多涌现场景（雪祭、花火、港市扩展）与季节轮换（保持零数值原则）。
-   - **P2 美术原创化与合规**：电车外观原创化去江之电特征；逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。
-   - **P3 商业化发行前再迁 Electron**：利用本轮已建好的 `createElectronPlatformDriver` 对接 Electron preload IPC、`steamworks.js`（成就/云存档/覆盖层）、手柄与英日双语本地化。
+   - **P2 美术原创化与合规**：电车外观原创化；逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。
+   - **P3 商业化发行前再迁 Electron**：利用已建好的 `createElectronPlatformDriver` 对接 Electron preload IPC、`steamworks.js`（成就/云存档/覆盖层）、手柄与英日双语本地化。
 3. **既有路线图与后期确认项**：详见 `docs/roadmap/2026-12-18-future-directions.md`。
 
 ---
@@ -110,7 +108,7 @@ node scripts/update_handoff.mjs --test-summary "填写最新单测与冒烟结�
 ```
 
 ### 4. Git 追踪 vs 本地忽略资源说明（换电脑不会缺文件）
-- **已纳入 Git 追踪（`git clone` 即开箱可运行、可构建）**：全部 `js/`（含已压缩内嵌的 `js/introArtData.js`、`js/travelerArtData.js`）、`assets/bgm/*.m4a`、`assets/shiooto.ico`、`vendor/`、`tests/`、`scripts/`、`docs/`、`vercel.json`、`HANDOFF.md`、`AGENTS.md`。
+- **已纳入 Git 追踪（`git clone` 即开箱可运行、可构建）**：全部 `js/`（含已压缩内嵌的 `js/introArtData.js`、`js/travelerArtData.js`）、`assets/models/*.glb`、`assets/bgm/*.m4a`、`assets/shiooto.ico`、`vendor/`、`tests/`、`scripts/`（含 `scripts/blender/*.py`）、`docs/`、`vercel.json`、`HANDOFF.md`、`AGENTS.md`。
 - **已 `.gitignore` 忽略（无需同步，均可由脚本重建或仅为原始素材）**：`dist/`、`build_pyinstaller/`、`diorama_3d_standalone.html`、`sprite_stack_standalone.html`、`tmp/`、原始未压缩 `assets/bgm/*.mp3` / `assets/intro/` / `assets/traveler_art/`、`windkeeper/`。
 
 ---

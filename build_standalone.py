@@ -12,6 +12,12 @@ DEMO_WISH_ALLOWLIST = (
     "wish_first_switch",
 )
 
+DEMO_LOCKED_MODELS = {
+    "onsen",
+    "shrine",
+    "lighthouse",
+}
+
 JS_ORDER_SS = [
     "js/constants.js",
     "js/saveMigration.js",
@@ -37,6 +43,8 @@ JS_ORDER_SS = [
     "js/waterMath.js",
     "js/waterSystem.js",
     "js/meshMaterials.js",
+    "js/glbAssetLoader.js",
+    "js/modelRegistry.js",
     "js/staticWorldBatch.js",
     "js/meshDioramaBase.js",
     "js/meshBuildings.js",
@@ -82,6 +90,8 @@ JS_ORDER_3D = [
     "js/waterMath.js",
     "js/waterSystem.js",
     "js/meshMaterials.js",
+    "js/glbAssetLoader.js",
+    "js/modelRegistry.js",
     "js/staticWorldBatch.js",
     "js/meshDioramaBase.js",
     "js/meshBuildings.js",
@@ -278,6 +288,24 @@ def wrap_bgm_data() -> str:
     return f"window.__SHIOOTO_BGM_DATA__ = {json.dumps(payload, separators=(',', ':'))};"
 
 
+def wrap_glb_data(edition: str = "full") -> str:
+    models_dir = BASE_DIR / "assets" / "models"
+    payload = {}
+    total_raw = 0
+    if models_dir.exists():
+        for glb_path in sorted(models_dir.glob("*.glb")):
+            model_id = glb_path.stem
+            if edition == "demo" and model_id in DEMO_LOCKED_MODELS:
+                continue
+            raw = glb_path.read_bytes()
+            total_raw += len(raw)
+            payload[model_id] = base64.b64encode(raw).decode("ascii")
+    if payload:
+        sizes = ", ".join(f"{k}={(models_dir / f'{k}.glb').stat().st_size}B" for k in payload)
+        print(f"已内嵌 Blender GLB 模型 ({edition}: {sizes}, 原始合计 {total_raw} bytes)")
+    return f"window.__SHIOOTO_GLB_DATA__ = {json.dumps(payload, separators=(',', ':'))};"
+
+
 def inline_favicon_link() -> str:
     ico = BASE_DIR / "assets" / "shiooto.ico"
     if not ico.exists():
@@ -356,6 +384,8 @@ def build_3d(
             wrap_edition_config(norm_edition, version=version, wishlist_url=wishlist_url),
             "// === assets/bgm/*.m4a ===",
             wrap_bgm_data(),
+            f"// === assets/models/*.glb ({norm_edition}) ===",
+            wrap_glb_data(norm_edition),
             "// === vendor/three.module.min.js ===",
             wrap_three_module(),
             "// === vendor/OrbitControls.js ===",
