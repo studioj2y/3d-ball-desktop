@@ -14,26 +14,33 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `403bd69` (2026-12-29 12:55:50 +0800) |
+| 最新提交 | `4c416de` (2026-12-29 14:41:40 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 155/155 unit + 4 Blender landmarks 60fps UHD620 (p50=16.7ms) + day/sunset/night strict Visual QA PASS |
-| 自动刷新时间 (UTC) | `2026-12-29T04:55:51Z` |
+| 最近验证结果 | 157/157 unit + 3 original Blender trains (4 skins) 60fps UHD620 (p50=16.7ms) + day/sunset/night strict Visual QA PASS |
+| 自动刷新时间 (UTC) | `2026-12-29T06:41:41Z` |
 
 ### 最近提交记录
+- `4c416de feat(art): add original Blender coastal tram and steam locomotive GLBs`
+- `8da1494 chore: update HANDOFF.md snapshot for all 4 Blender landmarks`
 - `403bd69 feat(art): add handcrafted Blender station, onsen, and shrine GLB landmarks`
 - `26f0afd chore: update HANDOFF.md snapshot after time-switch perf and lighthouse v2 polish`
 - `a7b99e6 perf+art: eliminate time-switch shader stalls and harmonize Blender lighthouse watercolor palette`
 - `fef94e7 chore: update HANDOFF.md snapshot for Blender GLB lighthouse pilot`
 - `f9744bb feat: add Blender-to-Three.js GLB pipeline and handcrafted lighthouse pilot asset`
 - `ecb61df chore: update HANDOFF.md snapshot for demo-v0.1.0`
-- `a4cd8a4 fix: harden demo boundary, cross-edition save isolation, and desktop appdata separation`
-- `b0fdb19 docs: add cross-PC HANDOFF.md, workspace AGENTS.md rule, and auto-refresh script`
 <!-- AUTO:END -->
 
 ---
 
 ## 当前进度与本轮完成项
 
+- **P2 原创海滨电车与复古小蒸机 Blender 资产全部落地（去江之电化 + 四大涂装全覆盖）**：
+  - 编写可复用脚本 `scripts/blender/build_trains.py` 并扩展 `scripts/blender/shiooto_common.py` 动态车厢材质槽（`shiooto_train_primary/secondary/roof/accent/dark/wheel/insulator/window`），生成 3 套原创高精度淡彩微缩车厢并全部纳入 Git 与单文件打包：
+    - `assets/models/train_tram_car.glb`（127 KB / 2,084 面，Ch1 完整版与 Demo 版均内联；流线圆角观景鼻 + 三面环景前窗 + 标志性采光天窗双层弧顶 Clerestory + 潮音黄铜翼形徽章 + 单臂 Z 型受电弓 + 后端手风琴折棚贯通道，供「潮音松绿号」「银河夜行电车」及「夕阳复古蒸汽」后节客厢复用；蒸汽客厢自动剔除 `Pantograph_*` 受电弓）。
+    - `assets/models/train_tram_single.glb`（150 KB / 2,480 面，Ch1 完整版与 Demo 版均内联；双端流线观景鼻 + 居中对称采光天窗与菱形受电弓，供单节双头「海风樱花号」使用）。
+    - `assets/models/train_steam_loco.glb`（118 KB / 2,348 面，Ch2 开放，Demo 构建期自动裁剪；郁金香喇叭口大烟囱精确对齐白烟发射口 + 黄铜蒸汽包与三道锅炉箍环 + 红铜轮心大动轮连杆 + 双圆黄铜前舷窗驾驶室）。
+  - **零增 Draw Call 与全系统兼容**：`js/trainModels.js` 按 `TRAIN_SKINS` 实时将 Blender 模板烘焙为单一顶点色水彩车身 + 独立发光车窗（保持每节车厢仅 2 Draw Call），完整兼容 `setCarAlpha` 球门淡入淡出、双端车灯/体积光束/常驻 `SpotLight` 零重编译、第一人称 `TrainCabinRig` 双 Pass 隔离及皮肤切换几何/材质释放；将默认涂装名由「江之电复古绿」原创化为「潮音松绿号」（保留内部 `id: 'enoden'` 存档与测试 100% 兼容）。
+  - **顺手修复静态合批隐患**：为 `js/meshMaterials.js` 的 `mergeStaticGroupByMaterial` 补齐 `!m.geometry.userData?.shared` 防误释放守卫，为后续 P1 町屋量产扫清风险。
 - **四大核心地标全部完成 Blender 低模淡彩升级（车站 / 温泉 / 神社 / 灯塔）**：
   - 建立共享工具库 `scripts/blender/shiooto_common.py`（38° 锐边平滑法线、封闭三棱柱山墙、反宇微翘日式瓦顶、精确 `[0..1]` 招牌/暖帘平面 UV 与独立场景防串场导出）。
   - **四大资产全部落地 Git 与单文件打包**：
@@ -52,11 +59,11 @@
 
 ## 下一步优先事项
 
-1. **体验四大 Blender 地标实机效果并推进下一批资产升级**：
-   - 打开 `dist/web-preview/index.html`（完整版含全部 4 座地标）与 `dist/web-demo/index.html`（Demo 版已同步升级第 1 章昭和小车站并物理裁剪第 2/3 章地标）检查整体风貌。
+1. **体验 P2 原创电车四涂装实机效果并推进下一批资产升级**：
+   - 打开 `dist/web-preview/index.html`（完整版含全部 7 套 Blender 模型：4 地标 + 3 列车）与 `dist/web-demo/index.html`（Demo 版已同步升级车站 + 潮音松绿号 + 海风樱花号并物理裁剪第 2/3 章资产）检查整体观感。
    - **下一优先级推荐**：
-     1. **原创化海滨电车（P2 重点）**：用同一套 Blender 管线重做原创流线型复古海滨电车（去除江之电特征，双端对称，支持全皮肤调色板与车灯/光束无缝对接）。
-     2. **町屋变体与海边装饰小件（P1 重点）**：为 `house` 补齐 3~4 套差异化 Blender 低模变体（海滨咖啡馆、鱼铺、木造二层町屋、街角小书店），进一步拉高城镇手工丰富度。
+     1. **町屋变体与海边装饰小件（P1 重点）**：按已评估的 5 条性能护栏（单栋 `700~950` 面、`_NoCast` 细件阴影剔除压回 `200~300` 阴影面、复用 `shiooto_*` 材质与共享招牌图集、零新增真光源）补齐 3~4 套差异化 Blender 町屋（海滨咖啡馆、鱼铺、木造二层町屋、街角小书店）与海边小件。
+     2. **原创手绘立绘/明信片与设置面板画质切换（P2 收尾）**：逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。
 2. **中长期产品化主线（按风险优先级）**：
    - **P1 内容深度与建造表达力**：扩展建筑变体/装饰小件/更多涌现场景（雪祭、花火、港市扩展）与季节轮换（保持零数值原则）。
    - **P2 美术原创化与合规**：电车外观原创化；逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。
