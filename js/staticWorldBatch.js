@@ -72,6 +72,8 @@ function _swbBuildBatchForIndices(tileGroups, indices, excludedIndices = new Set
     walk(grp, false);
   }
 
+  const normalMat = new THREE.Matrix3();
+
   for (const bucket of buckets.values()) {
     const { isFlatCol, isTintTex, flatProfile, flatVibrant, list } = bucket;
     if (!isFlatCol && !isTintTex && list.length < 2) continue;
@@ -84,16 +86,16 @@ function _swbBuildBatchForIndices(tileGroups, indices, excludedIndices = new Set
     let totalVerts = 0;
 
     for (const m of list) {
-      const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
-      g.applyMatrix4(m.matrixWorld);
+      const g = m.geometry;
+      const pAttr = g?.attributes?.position;
+      if (!pAttr) continue;
       if (!g.attributes.normal) g.computeVertexNormals();
-      const cnt = g.attributes.position?.count || 0;
+      const idxAttr = g.index;
+      const cnt = idxAttr ? idxAttr.count : pAttr.count;
       if (cnt > 0) {
         const mc = m.material?.color;
-        prepared.push({ g, cnt, r: mc ? mc.r : 1, gg: mc ? mc.g : 1, b: mc ? mc.b : 1 });
+        prepared.push({ m, g, idxAttr, cnt, r: mc ? mc.r : 1, gg: mc ? mc.g : 1, b: mc ? mc.b : 1 });
         totalVerts += cnt;
-      } else {
-        g.dispose();
       }
     }
     if (totalVerts === 0) continue;
@@ -105,37 +107,63 @@ function _swbBuildBatchForIndices(tileGroups, indices, excludedIndices = new Set
     let vOff = 0;
 
     for (const item of prepared) {
-      const { g, cnt, r, gg, b } = item;
-      const pAttr = g.attributes.position;
-      const nAttr = g.attributes.normal;
-      const uAttr = g.attributes.uv;
-      const cAttr = g.attributes.color;
-      posArr.set(pAttr.array.subarray(0, cnt * 3), vOff * 3);
-      normArr.set(nAttr.array.subarray(0, cnt * 3), vOff * 3);
-      if (uvArr && uAttr) {
-        uvArr.set(uAttr.array.subarray(0, cnt * 2), vOff * 2);
-      }
-      if (colArr) {
-        if (cAttr) {
-          const ca = cAttr.array;
-          for (let i = 0; i < cnt; i++) {
-            const si = i * 3;
-            const di = (vOff + i) * 3;
-            colArr[di] = ca[si] * r;
-            colArr[di + 1] = ca[si + 1] * gg;
-            colArr[di + 2] = ca[si + 2] * b;
-          }
-        } else {
-          for (let i = 0; i < cnt; i++) {
-            const di = (vOff + i) * 3;
-            colArr[di] = r;
-            colArr[di + 1] = gg;
-            colArr[di + 2] = b;
+      const { m, g, idxAttr, cnt, r, gg, b } = item;
+      const pa = g.attributes.position.array;
+      const na = g.attributes.normal.array;
+      const ua = uvArr && g.attributes.uv ? g.attributes.uv.array : null;
+      const ca = colArr && g.attributes.color ? g.attributes.color.array : null;
+      const ia = idxAttr ? idxAttr.array : null;
+
+      const e = m.matrixWorld.elements;
+      const e0 = e[0], e1 = e[1], e2 = e[2];
+      const e4 = e[4], e5 = e[5], e6 = e[6];
+      const e8 = e[8], e9 = e[9], e10 = e[10];
+      const e12 = e[12], e13 = e[13], e14 = e[14];
+
+      normalMat.getNormalMatrix(m.matrixWorld);
+      const n = normalMat.elements;
+      const n0 = n[0], n1 = n[1], n2 = n[2];
+      const n3 = n[3], n4 = n[4], n5 = n[5];
+      const n6 = n[6], n7 = n[7], n8 = n[8];
+
+      for (let i = 0; i < cnt; i++) {
+        const vi = ia ? ia[i] : i;
+        const si3 = vi * 3;
+        const di3 = (vOff + i) * 3;
+
+        const px = pa[si3], py = pa[si3 + 1], pz = pa[si3 + 2];
+        posArr[di3] = e0 * px + e4 * py + e8 * pz + e12;
+        posArr[di3 + 1] = e1 * px + e5 * py + e9 * pz + e13;
+        posArr[di3 + 2] = e2 * px + e6 * py + e10 * pz + e14;
+
+        const nx = na[si3], ny = na[si3 + 1], nz = na[si3 + 2];
+        const tnx = n0 * nx + n3 * ny + n6 * nz;
+        const tny = n1 * nx + n4 * ny + n7 * nz;
+        const tnz = n2 * nx + n5 * ny + n8 * nz;
+        const invLen = 1 / (Math.hypot(tnx, tny, tnz) || 1);
+        normArr[di3] = tnx * invLen;
+        normArr[di3 + 1] = tny * invLen;
+        normArr[di3 + 2] = tnz * invLen;
+
+        if (ua) {
+          const si2 = vi * 2;
+          const di2 = (vOff + i) * 2;
+          uvArr[di2] = ua[si2];
+          uvArr[di2 + 1] = ua[si2 + 1];
+        }
+        if (colArr) {
+          if (ca) {
+            colArr[di3] = ca[si3] * r;
+            colArr[di3 + 1] = ca[si3 + 1] * gg;
+            colArr[di3 + 2] = ca[si3 + 2] * b;
+          } else {
+            colArr[di3] = r;
+            colArr[di3 + 1] = gg;
+            colArr[di3 + 2] = b;
           }
         }
       }
       vOff += cnt;
-      g.dispose();
     }
 
     const mergedGeo = new THREE.BufferGeometry();

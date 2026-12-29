@@ -44,6 +44,36 @@ export const MODEL_ASSET_MANIFEST = {
     toolId: null,
     demoLocked: true,
   },
+  house_machiya_2f: {
+    id: 'house_machiya_2f',
+    url: './assets/models/house_machiya_2f.glb',
+    toolId: 'house',
+  },
+  house_cafe: {
+    id: 'house_cafe',
+    url: './assets/models/house_cafe.glb',
+    toolId: 'house',
+  },
+  house_fishshop: {
+    id: 'house_fishshop',
+    url: './assets/models/house_fishshop.glb',
+    toolId: 'house',
+  },
+  house_bookstore: {
+    id: 'house_bookstore',
+    url: './assets/models/house_bookstore.glb',
+    toolId: 'house',
+  },
+  prop_coastal_bench: {
+    id: 'prop_coastal_bench',
+    url: './assets/models/prop_coastal_bench.glb',
+    toolId: null,
+  },
+  prop_fishing_boat: {
+    id: 'prop_fishing_boat',
+    url: './assets/models/prop_fishing_boat.glb',
+    toolId: null,
+  },
 };
 
 const _MR_TEMPLATES = new Map();
@@ -126,7 +156,8 @@ export function instantiateModelIntoGroup(id, targetGroup, assets, opts = {}) {
 
   const gx = opts.gx;
   const gz = opts.gz;
-  const interactType = opts.interactType || 'building';
+  const interactType = opts.interactType !== undefined ? opts.interactType : 'building';
+  const disableRaycast = Boolean(opts.disableRaycast);
   const noCastKeys = opts.noCastShadowKeys instanceof Set
     ? opts.noCastShadowKeys
     : new Set(['lampWarm']);
@@ -136,16 +167,20 @@ export function instantiateModelIntoGroup(id, targetGroup, assets, opts = {}) {
     const mesh = new THREE.Mesh(item.geometry, mat);
     mesh.name = item.name;
     const matKey = normalizeShiootoMaterialKey(item.materialName);
+    const isNoCastName = typeof item.name === 'string' && item.name.includes('_NoCast');
     const ud = {};
     if (interactType && gx !== undefined && gz !== undefined) {
       ud.interactType = interactType;
       ud.gx = gx;
       ud.gz = gz;
     }
-    if (noCastKeys.has(matKey)) {
+    if (noCastKeys.has(matKey) || isNoCastName) {
       ud.noCastShadow = true;
     }
     mesh.userData = ud;
+    if (disableRaycast) {
+      mesh.raycast = () => {};
+    }
     targetGroup.add(mesh);
   }
 

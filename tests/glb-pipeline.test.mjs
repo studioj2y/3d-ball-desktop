@@ -36,15 +36,18 @@ const {
 } = await import('../js/modelRegistry.js');
 const {
   buildStationMesh,
+  buildHouseMesh,
+  resolveHouseModelId,
   buildOnsenMesh,
   buildShrineMesh,
   buildLighthouseMesh,
 } = await import('../js/meshBuildings.js');
-const { disposeTileGroup, applyWatercolorToon, mergeStaticGroupByMaterial } = await import('../js/meshMaterials.js');
-const { buildStaticWorldBatch } = await import('../js/staticWorldBatch.js');
+const { disposeTileGroup, applyWatercolorToon, mergeStaticGroupByMaterial, addCastShadow } = await import('../js/meshMaterials.js');
+const { buildStaticWorldBatch, StaticWorldBatchManager } = await import('../js/staticWorldBatch.js');
 const { setEditionOverrideForTest } = await import('../js/editionConfig.js');
 const { TRAIN_SKIN_MAP } = await import('../js/constants.js');
 const { createCarMesh, setCarAlpha } = await import('../js/trainModels.js');
+const { WorldState } = await import('../js/worldState.js');
 
 const MODELS_DIR = path.join(ROOT, 'assets', 'models');
 const LIGHTHOUSE_GLB = path.join(MODELS_DIR, 'lighthouse.glb');
@@ -377,4 +380,98 @@ test('mergeStaticGroupByMaterial 合并同材质共享 GLB 几何时绝不误释
   assert.equal(disposed, 0, '共享几何体在单格合批后不得被 dispose');
   sharedGeo.dispose();
   mat.dispose();
+});
+
+test('P1 四套町屋变体与两套海边小件 GLB 严格满足面数红线、_NoCast 阴影剔除与 40 栋合批预算', () => {
+  clearModelRegistryForTest();
+  const houseIds = ['house_machiya_2f', 'house_cafe', 'house_fishshop', 'house_bookstore'];
+  const propIds = ['prop_coastal_bench', 'prop_fishing_boat'];
+  const inlineMap = {};
+
+  for (const id of [...houseIds, ...propIds]) {
+    const glbPath = path.join(MODELS_DIR, `${id}.glb`);
+    assert.equal(fs.existsSync(glbPath), true, `缺少 P1 资产: ${id}.glb`);
+    const rawBuf = fs.readFileSync(glbPath);
+    const ab = rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength);
+    const tpl = extractGlbTemplate(ab);
+    const isHouse = id.startsWith('house_');
+    assert.ok(
+      tpl.stats.triangleCount <= (isHouse ? 950 : 320),
+      `${id} 总面数超预算 (${tpl.stats.triangleCount})`
+    );
+    assert.ok(tpl.stats.bboxMin[1] >= -0.005, `${id} 底面不应穿地`);
+    if (isHouse) {
+      assert.ok(tpl.anchors.CatOrigin, `${id} 缺少 CatOrigin 屋脊猫锚点`);
+      assert.ok(
+        tpl.meshes.some(m => m.name.includes('_NoCast')),
+        `${id} 必须拆分 _NoCast 细件以控制阴影开销`
+      );
+    }
+    inlineMap[id] = rawBuf.toString('base64');
+  }
+
+  const prevInline = globalThis.__SHIOOTO_GLB_DATA__;
+  try {
+    globalThis.__SHIOOTO_GLB_DATA__ = inlineMap;
+    const loaded = preloadInlineModels();
+    assert.equal(loaded.length, 6);
+
+    assert.equal(resolveHouseModelId({ floors: 2, variant: 0 }), 'house_machiya_2f');
+    assert.equal(resolveHouseModelId({ floors: 1, variant: 0 }), 'house_cafe');
+    assert.equal(resolveHouseModelId({ floors: 1, variant: 1 }), 'house_fishshop');
+    assert.equal(resolveHouseModelId({ floors: 1, variant: 2 }), 'house_bookstore');
+
+    const assets = createMockAssets();
+    const state = new WorldState();
+    const dynamicRefs = { cats: [] };
+    const tileGroups = new Array(18 * 18).fill(null);
+
+    // 40 栋混搭町屋压力验证：校验每栋阴影面 <= 200，总阴影面 < 6,000，静态合批零误差
+    let placed = 0;
+    for (let z = 3; z < 15 && placed < 40; z++) {
+      for (let x = 3; x < 15 && placed < 40; x++) {
+        const floors = placed % 4 === 0 ? 2 : 1;
+        const variant = placed % 3;
+        const b = { type: 'house', color: 'slate', floors, variant };
+        const roofMat = assets.getPaletteRoofMat('slate');
+        const g = new THREE.Group();
+        g.position.set(x - 8.5, 0, z - 8.5);
+        buildHouseMesh(state, x, z, b, g, roofMat, assets, dynamicRefs, 1, null);
+        addCastShadow(g);
+        mergeStaticGroupByMaterial(g, { gx: x, gz: z });
+
+        let castTris = 0;
+        let hasDynamicRoof = false;
+        g.traverse(o => {
+          if (o.isMesh && o.geometry) {
+            const t = o.geometry.index ? o.geometry.index.count / 3 : o.geometry.attributes.position.count / 3;
+            if (o.castShadow) castTris += t;
+            if (o.material === roofMat) hasDynamicRoof = true;
+          }
+        });
+        assert.ok(castTris <= 200, `第 ${placed} 栋 (${resolveHouseModelId(b)}) 阴影面超红线: ${castTris}`);
+        assert.equal(hasDynamicRoof, true, '町屋主屋顶应正确绑定动态调色板 roofMat');
+        tileGroups[z * 18 + x] = g;
+        placed++;
+      }
+    }
+
+    const mgr = new StaticWorldBatchManager(18);
+    mgr.rebuildAll(tileGroups);
+    let totalShadowTris = 0;
+    let totalRenderTris = 0;
+    for (const m of mgr.renderGroup.children) {
+      const tris = m.geometry.attributes.position.count / 3;
+      totalRenderTris += tris;
+      if (m.castShadow) totalShadowTris += tris;
+    }
+    assert.ok(totalShadowTris <= 6000, `40 栋 Blender 町屋总阴影面应 <= 6000 (实测 ${totalShadowTris})`);
+    assert.ok(totalRenderTris <= 34000, `40 栋 Blender 町屋总渲染面应 <= 34000 (实测 ${totalRenderTris})`);
+    assert.ok(mgr.getStats().renderDrawCalls <= 20, `40 栋混搭町屋静态合批 Draw Call 应 <= 20 (实测 ${mgr.getStats().renderDrawCalls})`);
+    assert.ok(Number.isFinite(mgr.getStats().lastRebuildMs) && mgr.getStats().lastRebuildMs >= 0);
+    mgr.dispose();
+  } finally {
+    globalThis.__SHIOOTO_GLB_DATA__ = prevInline;
+    clearModelRegistryForTest();
+  }
 });

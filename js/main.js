@@ -527,11 +527,17 @@ class DioramaApp {
     const loadedIds = await preloadModelAssets();
     if (!loadedIds.length || this._stopped) return;
     const loadedSet = new Set(loadedIds);
+    const hasHouseLoaded = loadedIds.some(id => id.startsWith('house_'));
+    const hasPropLoaded = loadedIds.some(id => id.startsWith('prop_'));
     const affected = [];
     for (let z = 0; z < GRID_SIZE; z++) {
       for (let x = 0; x < GRID_SIZE; x++) {
-        const bType = this.state.getTile(x, z)?.building?.type;
-        if (bType && loadedSet.has(bType)) {
+        const tile = this.state.getTile(x, z);
+        const bType = tile?.building?.type;
+        if (
+          (bType && (loadedSet.has(bType) || (bType === 'house' && hasHouseLoaded))) ||
+          (hasPropLoaded && (tile?.road || tile?.level === 0))
+        ) {
           affected.push([x, z]);
         }
       }

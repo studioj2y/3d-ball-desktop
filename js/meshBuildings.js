@@ -601,8 +601,72 @@ function _mbldAttachHarborStallFacade(state, gx, gz, tileLevel, bGroup, assets, 
   bGroup.add(stallGroup);
 }
 
+export function resolveHouseModelId(b) {
+  const floors = Math.max(1, Math.min(2, b?.floors || 1));
+  if (floors >= 2) return 'house_machiya_2f';
+  const v = (((b?.variant || 0) % 3) + 3) % 3;
+  if (v === 0) return 'house_cafe';
+  if (v === 1) return 'house_fishshop';
+  return 'house_bookstore';
+}
+
+function _mbldAttachRoofCat(gx, gz, pos, bGroup, assets, dynamicRefs) {
+  if ((gx * 7 + gz * 13) % 3 !== 0) return;
+  const cat = new THREE.Group();
+  cat.userData.noMerge = true;
+  cat.position.set(pos[0], pos[1], pos[2]);
+  const cBody = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), assets.mat('catOrange'));
+  cBody.scale.set(1.2, 0.85, 0.9);
+  cBody.userData = { interactType: 'cat', gx, gz };
+  cat.add(cBody);
+  const cHead = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), assets.mat('catOrange'));
+  cHead.position.set(0.048, 0.038, 0.015);
+  cHead.userData = { interactType: 'cat', gx, gz };
+  cat.add(cHead);
+  for (const ez of [-0.018, 0.018]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.028, 4), assets.mat('catOrange'));
+    ear.position.set(0.048, 0.075, 0.015 + ez);
+    ear.userData.noCastShadow = true;
+    cat.add(ear);
+  }
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.065, 5), assets.mat('catOrange'));
+  tail.position.set(-0.055, 0.03, 0);
+  tail.rotation.z = 0.65;
+  tail.userData.noCastShadow = true;
+  cat.add(tail);
+
+  cat.traverse(o => {
+    if (o.isMesh) {
+      o.userData = { interactType: 'cat', gx, gz, noShadow: true };
+    }
+  });
+  mergeStaticGroupByMaterial(cat, { gx, gz });
+  bGroup.add(cat);
+  dynamicRefs.cats.push({ mesh: cat, baseY: cat.position.y, gx, gz, bounceTimer: 0 });
+}
+
 export function buildHouseMesh(state, gx, gz, b, bGroup, roofMat, assets, dynamicRefs, tileLevel = 1, sceneContext = null) {
   const floors = Math.max(1, Math.min(2, b.floors || 1));
+  const glbId = resolveHouseModelId(b);
+  const glbRes = instantiateModelIntoGroup(glbId, bGroup, assets, {
+    gx,
+    gz,
+    roofMat,
+    interactType: 'building',
+    noCastShadowKeys: new Set(['lampWarm', 'lanternWarm', 'windowWarm']),
+  });
+  if (glbRes.ok) {
+    const catPos = glbRes.anchors?.CatOrigin || [0.14, floors === 2 ? 0.96 : 0.67, floors === 2 ? -0.02 : 0];
+    _mbldAttachRoofCat(gx, gz, catPos, bGroup, assets, dynamicRefs);
+    const cellKey = `${gx},${gz}`;
+    if (sceneContext?.festivalStalls?.has(cellKey)) {
+      _mbldAttachFestivalStallFacade(state, gx, gz, tileLevel, bGroup, assets, sceneContext);
+    } else if (sceneContext?.harborStalls?.has(cellKey)) {
+      _mbldAttachHarborStallFacade(state, gx, gz, tileLevel, bGroup, assets, sceneContext);
+    }
+    return;
+  }
+
   const nearRoad = DIRS.some(d => {
     const info = DIR_INFO[d];
     return state.getTile(gx + info.dx, gz + info.dz)?.road;
@@ -757,39 +821,7 @@ export function buildHouseMesh(state, gx, gz, b, bGroup, roofMat, assets, dynami
   bGroup.add(mainRoof);
 
   // 停在屋脊上方打盹的小橘猫（带小翘尾巴，旋转视角一目了然）
-  if ((gx * 7 + gz * 13) % 3 === 0) {
-    const cat = new THREE.Group();
-    cat.userData.noMerge = true;
-    cat.position.set(0.16, roofBaseY + roofH + 0.075, floors === 2 ? -0.02 : 0);
-    const cBody = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 8), assets.mat('catOrange'));
-    cBody.scale.set(1.2, 0.85, 0.9);
-    cBody.userData = { interactType: 'cat', gx, gz };
-    cat.add(cBody);
-    const cHead = new THREE.Mesh(new THREE.SphereGeometry(0.038, 8, 8), assets.mat('catOrange'));
-    cHead.position.set(0.048, 0.038, 0.015);
-    cHead.userData = { interactType: 'cat', gx, gz };
-    cat.add(cHead);
-    for (const ez of [-0.018, 0.018]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.014, 0.028, 4), assets.mat('catOrange'));
-      ear.position.set(0.048, 0.075, 0.015 + ez);
-      ear.userData.noCastShadow = true;
-      cat.add(ear);
-    }
-    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.065, 5), assets.mat('catOrange'));
-    tail.position.set(-0.055, 0.03, 0);
-    tail.rotation.z = 0.65;
-    tail.userData.noCastShadow = true;
-    cat.add(tail);
-
-    cat.traverse(o => {
-      if (o.isMesh) {
-        o.userData = { interactType: 'cat', gx, gz, noShadow: true };
-      }
-    });
-    mergeStaticGroupByMaterial(cat, { gx, gz });
-    bGroup.add(cat);
-    dynamicRefs.cats.push({ mesh: cat, baseY: cat.position.y, gx, gz, bounceTimer: 0 });
-  }
+  _mbldAttachRoofCat(gx, gz, [0.16, roofBaseY + roofH + 0.075, floors === 2 ? -0.02 : 0], bGroup, assets, dynamicRefs);
 
   const cellKey = `${gx},${gz}`;
   if (sceneContext?.festivalStalls?.has(cellKey)) {

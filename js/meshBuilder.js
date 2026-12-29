@@ -27,6 +27,7 @@ import {
 } from './meshMaterials.js';
 import { buildBuildingPart } from './meshBuildings.js';
 import { buildNaturePart } from './meshNature.js';
+import { instantiateModelIntoGroup } from './modelRegistry.js';
 
 export {
   WC_TONE_PROFILES,
@@ -273,7 +274,25 @@ function _mbAddCoastalShoreDecor(state, gx, gz, landDirs, group, assets) {
   const tz = info.dx;
   const rType = _mbCoastalRand(gx, gz, 3);
 
-  // 分支 A（65%）：随机分布位置与随机大小的海蚀礁石
+  // 分支 0（约 15% 且紧邻 1 级平缓海岸）：系泊和风木质小渔船（静态合批 + 仅船壳 66 阴影面）
+  if (nb && nb.level === 1 && !state.getTile(gx, gz)?.road && rType >= 0.50 && rType < 0.65) {
+    const boatGrp = new THREE.Group();
+    const boatRes = instantiateModelIntoGroup('prop_fishing_boat', boatGrp, assets, {
+      interactType: '',
+      disableRaycast: true,
+    });
+    if (boatRes.ok) {
+      const shoreOff = 0.14 + _mbCoastalRand(gx, gz, 31) * 0.14;
+      const tOff = (_mbCoastalRand(gx, gz, 32) - 0.5) * 0.24;
+      boatGrp.position.set(info.dx * shoreOff + tx * tOff, WATER_Y + 0.004, info.dz * shoreOff + tz * tOff);
+      const baseYaw = dir === DIR_S ? Math.PI * 0.5 : (dir === DIR_N ? -Math.PI * 0.5 : (dir === DIR_E ? 0 : Math.PI));
+      boatGrp.rotation.y = baseYaw + (_mbCoastalRand(gx, gz, 33) - 0.5) * 0.52;
+      group.add(boatGrp);
+      return;
+    }
+  }
+
+  // 分支 A（约 50%）：随机分布位置与随机大小的海蚀礁石
   if (rType < 0.65) {
     const rockGeo = assets.geo('sea_rock_poly', () => new THREE.DodecahedronGeometry(0.14, 0));
     const shore = 0.06 + _mbCoastalRand(gx, gz, 4) * 0.36;
@@ -1437,6 +1456,30 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
     }
     if (hasStarlightCape) {
       _mbAttachStarlightCapeRoadProps(group, y, capeDir, gx, gz, assets, sharedEdge, hasPoleConflict);
+    }
+  } else if (!hasFestival && !hasSakuraApproach && !tile.trackMask && _mbCoastalRand(gx, gz, 88) < 0.36) {
+    // 宁静海滨石板路海侧：自动点缀观景木长椅 + 复古鹅颈海岸路灯（全 _NoCast、静态合批零 Draw Call）
+    let seaDir = null;
+    for (const dir of DIRS) {
+      const info = DIR_INFO[dir];
+      const nb = state.getTile(gx + info.dx, gz + info.dz);
+      if (!nb || nb.level === 0) {
+        seaDir = dir;
+        break;
+      }
+    }
+    if (seaDir) {
+      const benchGrp = new THREE.Group();
+      const benchRes = instantiateModelIntoGroup('prop_coastal_bench', benchGrp, assets, {
+        interactType: '',
+        disableRaycast: true,
+      });
+      if (benchRes.ok) {
+        const sInfo = DIR_INFO[seaDir];
+        benchGrp.position.set(sInfo.dx * 0.34, y + 0.015, sInfo.dz * 0.34);
+        benchGrp.rotation.y = seaDir === DIR_S ? 0 : (seaDir === DIR_N ? Math.PI : (seaDir === DIR_E ? Math.PI * 0.5 : -Math.PI * 0.5));
+        group.add(benchGrp);
+      }
     }
   }
 }
