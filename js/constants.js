@@ -55,8 +55,8 @@ export const PALETTE_MAP = Object.fromEntries(PALETTES.map(p => [p.id, p]));
 export const TRAIN_SKINS = [
   {
     id: 'enoden',
-    name: '江之电复古绿',
-    desc: '经典绿奶油双节电车，配受电弓与暖黄车窗',
+    name: '潮音松绿号',
+    desc: '原创流线天窗松绿双节海滨电车，配单臂受电弓与暖黄采光窗',
     cars: 2,
     primary: '#3f7652',
     secondary: '#f4ecd6',

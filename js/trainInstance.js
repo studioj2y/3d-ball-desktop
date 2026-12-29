@@ -103,12 +103,29 @@ export class TrainInstance {
     this.headYaw = Math.PI * 0.5;
   }
 
-  buildVisuals() {
+  _disposeVisualCars() {
+    for (const c of this.cars) {
+      c?.group?.traverse?.(obj => {
+        if (obj.isMesh) {
+          if (obj.geometry && !obj.geometry.userData?.shared) {
+            obj.geometry.dispose();
+          }
+          if (obj.material) {
+            const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+            for (const m of mats) m?.dispose?.();
+          }
+        }
+      });
+    }
     while (this.root.children.length > 0) {
       this.root.remove(this.root.children[0]);
     }
     this.cars = [];
     this._suppressedCar = null;
+  }
+
+  buildVisuals() {
+    this._disposeVisualCars();
     const numCars = this.skin.cars || 1;
     const isSym2Car = numCars >= 2;
     const dualCab = numCars === 1;
@@ -131,6 +148,7 @@ export class TrainInstance {
   }
 
   destroy() {
+    this._disposeVisualCars();
     this.parentScene.remove(this.root);
   }
 

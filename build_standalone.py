@@ -16,6 +16,7 @@ DEMO_LOCKED_MODELS = {
     "onsen",
     "shrine",
     "lighthouse",
+    "train_steam_loco",
 }
 
 JS_ORDER_SS = [

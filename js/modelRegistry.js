@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isToolAllowedInEdition } from './editionConfig.js';
+import { isToolAllowedInEdition, isDemoEdition } from './editionConfig.js';
 import {
   decodeBase64ToArrayBuffer,
   extractGlbTemplate,
@@ -27,6 +27,22 @@ export const MODEL_ASSET_MANIFEST = {
     id: 'lighthouse',
     url: './assets/models/lighthouse.glb',
     toolId: 'lighthouse',
+  },
+  train_tram_car: {
+    id: 'train_tram_car',
+    url: './assets/models/train_tram_car.glb',
+    toolId: null,
+  },
+  train_tram_single: {
+    id: 'train_tram_single',
+    url: './assets/models/train_tram_single.glb',
+    toolId: null,
+  },
+  train_steam_loco: {
+    id: 'train_steam_loco',
+    url: './assets/models/train_steam_loco.glb',
+    toolId: null,
+    demoLocked: true,
   },
 };
 
@@ -74,6 +90,7 @@ export async function preloadModelAssets(ids = null) {
     const entry = MODEL_ASSET_MANIFEST[id];
     if (!entry) return;
     if (entry.toolId && !isToolAllowedInEdition(entry.toolId)) return;
+    if (entry.demoLocked && isDemoEdition()) return;
 
     if (_MR_PENDING.has(id)) {
       await _MR_PENDING.get(id);

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { createVolumetricBeamMaterial, applyWatercolorToon } from './meshMaterials.js';
+import { normalizeShiootoMaterialKey } from './glbAssetLoader.js';
+import { getLoadedModelTemplate } from './modelRegistry.js';
 
 export function _trMergeMeshes(meshes, material, withVertexColors = true) {
   if (!meshes || meshes.length === 0) return null;
@@ -56,13 +58,13 @@ export function _trMergeMeshes(meshes, material, withVertexColors = true) {
   return new THREE.Mesh(mergedGeo, material);
 }
 
-export function _trAttachEndLights(car, skin, zDir, trainId) {
+export function _trAttachEndLights(car, skin, zDir, trainId, isSteamLoco = Boolean(skin?.isSteam && zDir > 0)) {
   const headlightMat = new THREE.MeshLambertMaterial({
     color: '#fff8d4',
     emissive: '#ffe68a',
     emissiveIntensity: 0.9,
   });
-  const hlY = skin.isSteam && zDir > 0 ? 0.25 : 0.17;
+  const hlY = isSteamLoco && zDir > 0 ? 0.25 : 0.17;
   const hl = new THREE.Mesh(new THREE.SphereGeometry(0.04, 8, 8), headlightMat);
   hl.position.set(0, hlY, zDir * 0.365);
   hl.castShadow = false;
@@ -75,8 +77,8 @@ export function _trAttachEndLights(car, skin, zDir, trainId) {
     emissive: '#ff3838',
     emissiveIntensity: 0.05,
   });
-  const tlY = skin.isSteam && zDir > 0 ? 0.095 : 0.145;
-  const tlZ = zDir * (skin.isSteam && zDir > 0 ? 0.356 : 0.364);
+  const tlY = isSteamLoco && zDir > 0 ? 0.095 : 0.145;
+  const tlZ = zDir * (isSteamLoco && zDir > 0 ? 0.356 : 0.364);
   for (const sx of [-0.105, 0.105]) {
     const tl = new THREE.Mesh(new THREE.SphereGeometry(0.020, 6, 6), tailLightMat);
     tl.position.set(sx, tlY, tlZ);
@@ -128,32 +130,133 @@ export function _trSetEndLightState(endRig, isLeading, lightGain, carAlpha) {
   }
 }
 
+function _trResolveTrainSlotColor(matKey, skin, baseColorFactor) {
+  if (matKey === 'train_primary') return new THREE.Color(skin?.primary || '#3f7652');
+  if (matKey === 'train_secondary') return new THREE.Color(skin?.secondary || '#f4ecd6');
+  if (matKey === 'train_roof') return new THREE.Color(skin?.roof || '#6d777e');
+  if (matKey === 'train_accent') return new THREE.Color(skin?.accent || '#d6a447');
+  if (matKey === 'train_dark') return new THREE.Color('#2b2e33');
+  if (matKey === 'train_wheel') return new THREE.Color('#464a52');
+  if (matKey === 'train_insulator') return new THREE.Color('#f4f0e8');
+  if (Array.isArray(baseColorFactor) && baseColorFactor.length >= 3) {
+    return new THREE.Color().setRGB(baseColorFactor[0], baseColorFactor[1], baseColorFactor[2]);
+  }
+  return new THREE.Color('#cccccc');
+}
+
+function _trBakeTemplateMeshes(items, material, withVertexColors = true) {
+  if (!items || items.length === 0) return null;
+  const prepared = [];
+  let totalVerts = 0;
+
+  for (const entry of items) {
+    const srcGeo = entry.geometry;
+    if (!srcGeo) continue;
+    const g = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    const count = g.attributes.position?.count || 0;
+    if (count > 0) {
+      const col = entry.color;
+      prepared.push({ g, count, r: col ? col.r : 1, gg: col ? col.g : 1, b: col ? col.b : 1 });
+      totalVerts += count;
+    } else {
+      g.dispose();
+    }
+  }
+  if (totalVerts === 0) return null;
+
+  const posArr = new Float32Array(totalVerts * 3);
+  const normArr = new Float32Array(totalVerts * 3);
+  const colArr = withVertexColors ? new Float32Array(totalVerts * 3) : null;
+  let vOff = 0;
+
+  for (const item of prepared) {
+    const { g, count, r, gg, b } = item;
+    posArr.set(g.attributes.position.array.subarray(0, count * 3), vOff * 3);
+    normArr.set(g.attributes.normal.array.subarray(0, count * 3), vOff * 3);
+    if (colArr) {
+      for (let i = 0; i < count; i++) {
+        const idx = (vOff + i) * 3;
+        colArr[idx] = r;
+        colArr[idx + 1] = gg;
+        colArr[idx + 2] = b;
+      }
+    }
+    vOff += count;
+    g.dispose();
+  }
+
+  const mergedGeo = new THREE.BufferGeometry();
+  mergedGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+  mergedGeo.setAttribute('normal', new THREE.BufferAttribute(normArr, 3));
+  if (colArr) {
+    mergedGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  }
+  mergedGeo.computeBoundingSphere();
+  return new THREE.Mesh(mergedGeo, material);
+}
+
 export function createCarMesh(skin, isLead, trainId, opts = {}) {
   const car = new THREE.Group();
   const hasCab = opts.hasCab !== undefined ? Boolean(opts.hasCab) : isLead;
   const dualCab = Boolean(opts.dualCab);
+  const isSteamLoco = Boolean(skin?.isSteam && isLead);
 
-  const primaryMat = new THREE.MeshBasicMaterial({ color: skin.primary });
-  const secondaryMat = new THREE.MeshBasicMaterial({ color: skin.secondary });
-  const roofMat = new THREE.MeshBasicMaterial({ color: skin.roof });
-  const accentMat = new THREE.MeshBasicMaterial({ color: skin.accent });
-  const darkMat = new THREE.MeshBasicMaterial({ color: '#2b2e33' });
-  const extraMats = [];
-  const mkMat = hex => {
-    const m = new THREE.MeshBasicMaterial({ color: hex });
-    extraMats.push(m);
-    return m;
-  };
   const winMat = new THREE.MeshLambertMaterial({
     color: '#ffeec2',
     emissive: '#ffcf6b',
     emissiveIntensity: 0.65,
   });
+  const bodyMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), {
+    vibrant: true,
+    sheen: 0.36,
+    gloss: 46.0,
+  });
 
-  const bodyParts = [];
-  const winParts = [];
+  // 优先使用 Blender 原创海滨电车 / 复古小蒸机 GLB 模板（按涂装皮肤实时着淡彩，保持双 Draw Call）
+  const glbId = isSteamLoco
+    ? 'train_steam_loco'
+    : (dualCab ? 'train_tram_single' : 'train_tram_car');
+  const glbTemplate = getLoadedModelTemplate(glbId);
+  let bodyMesh = null;
+  let winMesh = null;
 
-  if (skin.isSteam && isLead) {
+  if (glbTemplate && Array.isArray(glbTemplate.meshes) && glbTemplate.meshes.length > 0) {
+    const bodyItems = [];
+    const winItems = [];
+    for (const item of glbTemplate.meshes) {
+      if (skin?.isSteam && !isLead && typeof item.name === 'string' && item.name.startsWith('Pantograph')) {
+        continue;
+      }
+      const matKey = normalizeShiootoMaterialKey(item.materialName);
+      if (matKey === 'train_window') {
+        winItems.push({ geometry: item.geometry, color: null });
+      } else {
+        bodyItems.push({
+          geometry: item.geometry,
+          color: _trResolveTrainSlotColor(matKey, skin, item.baseColorFactor),
+        });
+      }
+    }
+    bodyMesh = _trBakeTemplateMeshes(bodyItems, bodyMat, true);
+    winMesh = _trBakeTemplateMeshes(winItems, winMat, false);
+  } else {
+    const primaryMat = new THREE.MeshBasicMaterial({ color: skin.primary });
+    const secondaryMat = new THREE.MeshBasicMaterial({ color: skin.secondary });
+    const roofMat = new THREE.MeshBasicMaterial({ color: skin.roof });
+    const accentMat = new THREE.MeshBasicMaterial({ color: skin.accent });
+    const darkMat = new THREE.MeshBasicMaterial({ color: '#2b2e33' });
+    const extraMats = [];
+    const mkMat = hex => {
+      const m = new THREE.MeshBasicMaterial({ color: hex });
+      extraMats.push(m);
+      return m;
+    };
+
+    const bodyParts = [];
+    const winParts = [];
+
+    if (skin.isSteam && isLead) {
     // 复古蒸汽机车头
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.08, 0.7), darkMat);
     chassis.position.y = 0.07;
@@ -363,19 +466,23 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
     }
   }
 
-  const bodyMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), {
-    vibrant: true,
-    sheen: 0.36,
-    gloss: 46.0,
-  });
-  const bodyMesh = _trMergeMeshes(bodyParts, bodyMat, true);
+    bodyMesh = _trMergeMeshes(bodyParts, bodyMat, true);
+    winMesh = _trMergeMeshes(winParts, winMat, false);
+
+    primaryMat.dispose();
+    secondaryMat.dispose();
+    roofMat.dispose();
+    accentMat.dispose();
+    darkMat.dispose();
+    for (const m of extraMats) m.dispose();
+  }
+
   if (bodyMesh) {
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
     bodyMesh.userData = { interactType: 'train', trainId };
     car.add(bodyMesh);
   }
-  const winMesh = _trMergeMeshes(winParts, winMat, false);
   if (winMesh) {
     winMesh.castShadow = false;
     winMesh.receiveShadow = false;
@@ -383,16 +490,9 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
     car.add(winMesh);
   }
 
-  primaryMat.dispose();
-  secondaryMat.dispose();
-  roofMat.dispose();
-  accentMat.dispose();
-  darkMat.dispose();
-  for (const m of extraMats) m.dispose();
-
   // 头灯、双点红尾灯与柔和体积光束（不投射阴影、外围羽化，配真实聚光灯）
-  const frontEnd = (hasCab || isLead) ? _trAttachEndLights(car, skin, 1, trainId) : null;
-  const rearEnd = dualCab ? _trAttachEndLights(car, skin, -1, trainId) : null;
+  const frontEnd = (hasCab || isLead) ? _trAttachEndLights(car, skin, 1, trainId, isSteamLoco) : null;
+  const rearEnd = dualCab ? _trAttachEndLights(car, skin, -1, trainId, false) : null;
 
   const fadeMats = [bodyMat, winMat];
   if (frontEnd?.headlightMat) fadeMats.push(frontEnd.headlightMat);

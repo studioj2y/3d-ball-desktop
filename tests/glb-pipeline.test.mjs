@@ -40,9 +40,11 @@ const {
   buildShrineMesh,
   buildLighthouseMesh,
 } = await import('../js/meshBuildings.js');
-const { disposeTileGroup, applyWatercolorToon } = await import('../js/meshMaterials.js');
+const { disposeTileGroup, applyWatercolorToon, mergeStaticGroupByMaterial } = await import('../js/meshMaterials.js');
 const { buildStaticWorldBatch } = await import('../js/staticWorldBatch.js');
 const { setEditionOverrideForTest } = await import('../js/editionConfig.js');
+const { TRAIN_SKIN_MAP } = await import('../js/constants.js');
+const { createCarMesh, setCarAlpha } = await import('../js/trainModels.js');
 
 const MODELS_DIR = path.join(ROOT, 'assets', 'models');
 const LIGHTHOUSE_GLB = path.join(MODELS_DIR, 'lighthouse.glb');
@@ -264,7 +266,7 @@ test('buildLighthouseMesh 在内联 GLB 加载后使用 Blender 模型并保留�
   }
 });
 
-test('Demo 模式下 preloadModelAssets 跳过已锁定的第 3 章灯塔模型', async () => {
+test('Demo 模式下 preloadModelAssets 跳过已锁定的第 3 章灯塔与第 2 章蒸汽机车模型', async () => {
   clearModelRegistryForTest();
   let fetchCalled = 0;
   const origFetch = globalThis.fetch;
@@ -274,12 +276,105 @@ test('Demo 模式下 preloadModelAssets 跳过已锁定的第 3 章灯塔模型'
       fetchCalled++;
       return { ok: true, arrayBuffer: async () => new ArrayBuffer(0) };
     };
-    const loaded = await preloadModelAssets(['lighthouse']);
+    const loaded = await preloadModelAssets(['lighthouse', 'train_steam_loco']);
     assert.deepEqual(loaded, []);
-    assert.equal(fetchCalled, 0, 'Demo 版不应拉取锁定的灯塔 GLB');
+    assert.equal(fetchCalled, 0, 'Demo 版不应拉取锁定的灯塔或蒸汽机车 GLB');
   } finally {
     globalThis.fetch = origFetch;
     setEditionOverrideForTest(null);
     clearModelRegistryForTest();
   }
+});
+
+test('P2 原创海滨电车与复古蒸汽机车 3 套 Blender GLB 满足尺寸/面数/锚点与全涂装契约', () => {
+  clearModelRegistryForTest();
+  const trainModels = [
+    { id: 'train_tram_car', minTris: 1500, maxHeight: 0.54, expectAnchor: 'HeadlightOrigin' },
+    { id: 'train_tram_single', minTris: 1800, maxHeight: 0.54, expectAnchor: 'HeadlightOrigin' },
+    { id: 'train_steam_loco', minTris: 1500, maxHeight: 0.50, expectAnchor: 'SmokeOrigin' },
+  ];
+
+  const inlineMap = {};
+  for (const spec of trainModels) {
+    const glbPath = path.join(MODELS_DIR, `${spec.id}.glb`);
+    assert.equal(fs.existsSync(glbPath), true, `缺少电车资产: ${spec.id}.glb`);
+    const rawBuf = fs.readFileSync(glbPath);
+    const ab = rawBuf.buffer.slice(rawBuf.byteOffset, rawBuf.byteOffset + rawBuf.byteLength);
+    const tpl = extractGlbTemplate(ab);
+    assert.ok(tpl.stats.triangleCount >= spec.minTris, `${spec.id} 面数偏低 (${tpl.stats.triangleCount})`);
+    assert.ok(Math.abs(tpl.stats.bboxMin[0]) <= 0.20 && Math.abs(tpl.stats.bboxMax[0]) <= 0.20, `${spec.id} 车宽越界`);
+    assert.ok(tpl.stats.bboxMin[1] >= -0.005, `${spec.id} 车轮底面不应低于轨顶`);
+    assert.ok(tpl.stats.bboxMax[1] <= spec.maxHeight, `${spec.id} 车高超隧道净空 (${tpl.stats.bboxMax[1]})`);
+    assert.ok(tpl.anchors[spec.expectAnchor], `${spec.id} 缺少锚点 ${spec.expectAnchor}`);
+    inlineMap[spec.id] = rawBuf.toString('base64');
+  }
+
+  const prevInline = globalThis.__SHIOOTO_GLB_DATA__;
+  try {
+    globalThis.__SHIOOTO_GLB_DATA__ = inlineMap;
+    const loaded = preloadInlineModels();
+    assert.deepEqual(loaded.sort(), ['train_steam_loco', 'train_tram_car', 'train_tram_single']);
+
+    // 1. 原创松绿双节电车（id 兼容 enoden，UI 名称已去江之电化）
+    assert.equal(TRAIN_SKIN_MAP.enoden.name, '潮音松绿号');
+    const tramLead = createCarMesh(TRAIN_SKIN_MAP.enoden, true, 0, { hasCab: true, dualCab: false });
+    assert.equal(tramLead.shadowMeshes.length, 1, 'GLB 电车车身应合并为单一顶点色 Mesh');
+    assert.equal(tramLead.frontEnd.headSpot.visible, true, '车头聚光灯须常驻可见仅调 intensity');
+    assert.equal(tramLead.rearEnd, null);
+    const electricVerts = tramLead.shadowMeshes[0].geometry.attributes.position.count;
+    assert.ok(electricVerts > 5000, '应使用 Blender 电车高精度拓扑');
+
+    // 2. 单节双头海风樱花号（双端车灯）
+    const sakuraCar = createCarMesh(TRAIN_SKIN_MAP.sakura, true, 1, { hasCab: true, dualCab: true });
+    assert.ok(sakuraCar.frontEnd && sakuraCar.rearEnd, '单节双头车应挂载前后两端车灯');
+    setCarAlpha(sakuraCar, 0.45);
+    assert.equal(sakuraCar.fadeMats.every(m => m.transparent && Math.abs(m.opacity - 0.45) < 1e-6), true);
+    assert.equal(sakuraCar.shadowMeshes[0].castShadow, false);
+    setCarAlpha(sakuraCar, 1.0);
+    assert.equal(sakuraCar.shadowMeshes[0].castShadow, true);
+
+    // 3. 夕阳复古蒸汽：前节为小蒸机，后节为去受电弓客厢且车灯按客厢高度对齐
+    const steamLoco = createCarMesh(TRAIN_SKIN_MAP.steam, true, 2, { hasCab: true, dualCab: false });
+    const steamCoach = createCarMesh(TRAIN_SKIN_MAP.steam, false, 2, { hasCab: true, dualCab: false });
+    const coachVerts = steamCoach.shadowMeshes[0].geometry.attributes.position.count;
+    assert.ok(coachVerts < electricVerts, '蒸汽后节客厢应自动剔除 Pantograph 受电弓');
+    const steamHeadSphere = steamLoco.group.children.find(c => c.isMesh && c.material === steamLoco.frontEnd.headlightMat);
+    const coachHeadSphere = steamCoach.group.children.find(c => c.isMesh && c.material === steamCoach.frontEnd.headlightMat);
+    assert.ok(Math.abs(steamHeadSphere.position.y - 0.25) < 1e-4, '蒸汽机车头灯高度应为 0.25');
+    assert.ok(Math.abs(coachHeadSphere.position.y - 0.17) < 1e-4, '蒸汽客厢头灯高度应为 0.17');
+
+    // 4. 银河夜行电车：双节涂装顶点色应与松绿不同
+    const starryCar = createCarMesh(TRAIN_SKIN_MAP.starry, true, 3, { hasCab: true, dualCab: false });
+    const cGreen = tramLead.shadowMeshes[0].geometry.attributes.color.array;
+    const cStarry = starryCar.shadowMeshes[0].geometry.attributes.color.array;
+    let diffFound = false;
+    for (let i = 0; i < Math.min(cGreen.length, cStarry.length); i++) {
+      if (Math.abs(cGreen[i] - cStarry[i]) > 0.05) { diffFound = true; break; }
+    }
+    assert.equal(diffFound, true, '不同皮肤应动态染色到 Blender GLB 顶点色');
+  } finally {
+    globalThis.__SHIOOTO_GLB_DATA__ = prevInline;
+    clearModelRegistryForTest();
+  }
+});
+
+test('mergeStaticGroupByMaterial 合并同材质共享 GLB 几何时绝不误释放 userData.shared', () => {
+  const sharedGeo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+  sharedGeo.userData.shared = true;
+  let disposed = 0;
+  const origDispose = sharedGeo.dispose;
+  sharedGeo.dispose = () => { disposed++; };
+
+  const mat = new THREE.MeshLambertMaterial({ color: 0xdddddd });
+  const grp = new THREE.Group();
+  const m1 = new THREE.Mesh(sharedGeo, mat);
+  const m2 = new THREE.Mesh(sharedGeo, mat);
+  m2.position.x = 0.3;
+  grp.add(m1, m2);
+
+  mergeStaticGroupByMaterial(grp, { gx: 1, gz: 1 });
+  sharedGeo.dispose = origDispose;
+  assert.equal(disposed, 0, '共享几何体在单格合批后不得被 dispose');
+  sharedGeo.dispose();
+  mat.dispose();
 });

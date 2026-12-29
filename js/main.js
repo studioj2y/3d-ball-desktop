@@ -540,6 +540,10 @@ class DioramaApp {
       this.rebuildAffectedRegion(affected, [], false);
       this.requestShadowRefresh();
     }
+    if (loadedIds.some(id => id.startsWith('train_'))) {
+      this.trainSys?.setAllTrainsSkin(this.currentSkin, this.state);
+      this.requestShadowRefresh();
+    }
   }
 
   syncPrefsToState(styleOverride = null) {

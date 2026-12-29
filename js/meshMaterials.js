@@ -720,7 +720,7 @@ export function mergeStaticGroupByMaterial(rootGroup, tileMeta = null) {
         if (m.parent !== rootGroup) toPruneParents.add(m.parent);
         m.parent.remove(m);
       }
-      if (!protectedGeos.has(m.geometry)) {
+      if (!protectedGeos.has(m.geometry) && !m.geometry.userData?.shared) {
         m.geometry.dispose();
       }
     }
