@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `ca9e964` (2026-12-30 08:34:24 +0800) |
+| 最新提交 | `e72b02d` (2026-12-30 14:42:25 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 169/169 unit + 10/10 smoke (index+standalone) + 3/3 day/sunset/night strict Visual QA PASS + rain umbrellas UHD620 60fps (p50=16.7ms) |
-| 自动刷新时间 (UTC) | `2026-12-30T00:34:29Z` |
+| 最近验证结果 | 175/175 unit + 11/11 smoke & strict Visual QA PASS + UHD620 first-sea-rail 3252ms->134ms (24x), subsequent edits 0 shader recompiles (15-19ms) |
+| 自动刷新时间 (UTC) | `2026-12-30T06:42:26Z` |
 
 ### 最近提交记录
+- `e72b02d perf(boot+shaders): unify watercolor shader, cache critter materials, staggered prewarm, and instant-paint staged boot`
+- `3ea4e02 chore: update HANDOFF.md snapshot for quality lock, P1 content depth, and 2K hero`
 - `ca9e964 feat: add manual quality tier lock, 3 Blender props, seasonal palettes, villager weather reactions, and 2K hero cover`
 - `c3892c5 chore: update HANDOFF.md snapshot for P1 houses, coastal props, and zero-alloc batching`
 - `36e5124 feat(art+perf): add 4 Blender Machiya house variants, 2 coastal props, NoCast shadow culling, and zero-alloc batching`
 - `bdaf163 chore: update HANDOFF.md snapshot for matte faceted train polish`
 - `fd5f7f8 art: refine Blender trains to matte watercolor faceted wooden craftsmanship`
 - `0652b24 chore: update HANDOFF.md snapshot for P2 original Blender trains`
-- `4c416de feat(art): add original Blender coastal tram and steam locomotive GLBs`
-- `8da1494 chore: update HANDOFF.md snapshot for all 4 Blender landmarks`
 <!-- AUTO:END -->
 
 ---
