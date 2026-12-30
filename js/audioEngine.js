@@ -171,8 +171,21 @@ export class AudioEngine {
     this.musicGain.gain.setTargetAtTime(this.settings.musicEnabled ? this.settings.musicVol : 0, now, 0.25);
   }
 
-  setSetting(key, val) {
+  setSetting(key, val, opts = {}) {
     this.settings[key] = val;
+    if (opts?.silent) {
+      if (this.ctx) {
+        this.applySettings();
+        if (key === 'musicEnabled') {
+          if (val) {
+            this._switchBgmTrack(this.timeMode, 0.8);
+          } else {
+            this._stopBgmTrack(0.35);
+          }
+        }
+      }
+      return;
+    }
     this.unlock();
     this.applySettings();
     if (key === 'musicEnabled') {

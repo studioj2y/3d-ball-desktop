@@ -115,6 +115,32 @@ export function applyWatercolorToon(mat, opts = {}) {
   const gloss = Math.max(4, Number(opts.gloss) || 28);
   const toneProfile = WC_TONE_PROFILES[opts.toneProfile] ? opts.toneProfile : 'default';
   const profile = WC_TONE_PROFILES[toneProfile];
+  const wcUniforms = {
+    uWcShadowTint: {
+      value: new THREE.Vector4(
+        profile.shadowTint[0],
+        profile.shadowTint[1],
+        profile.shadowTint[2],
+        profile.shadowStrength
+      ),
+    },
+    uWcLitTint: {
+      value: new THREE.Vector4(
+        profile.litTint[0],
+        profile.litTint[1],
+        profile.litTint[2],
+        profile.litStrength
+      ),
+    },
+    uWcMode: {
+      value: new THREE.Vector4(
+        grassMode ? 1.0 : 0.0,
+        vibrant ? 1.07 : 0.91,
+        sheen,
+        gloss
+      ),
+    },
+  };
   mat.userData = {
     ...(mat.userData || {}),
     wcToonApplied: true,
@@ -122,20 +148,16 @@ export function applyWatercolorToon(mat, opts = {}) {
     wcVibrant: vibrant,
     wcSheen: sheen,
     wcToneProfile: toneProfile,
+    wcUniforms,
   };
-  mat.customProgramCacheKey = () =>
-    grassMode
-      ? `wc_toon_${toneProfile}_grass_v7`
-      : (sheen > 0
-          ? `wc_toon_${toneProfile}_sheen_${Math.round(sheen * 100)}_${Math.round(gloss)}_v7`
-          : (vibrant ? `wc_toon_${toneProfile}_vibrant_v7` : `wc_toon_${toneProfile}_std_v7`));
-
-  const shVec = `vec3(${profile.shadowTint[0].toFixed(3)}, ${profile.shadowTint[1].toFixed(3)}, ${profile.shadowTint[2].toFixed(3)})`;
-  const shStr = profile.shadowStrength.toFixed(3);
-  const litVec = `vec3(${profile.litTint[0].toFixed(3)}, ${profile.litTint[1].toFixed(3)}, ${profile.litTint[2].toFixed(3)})`;
-  const litStr = profile.litStrength.toFixed(3);
+  // 统一程序缓存键：所有冷暖偏移/草地/高光均走轻量 uniform，避免 16× 组合着色器编译卡顿
+  mat.customProgramCacheKey = () => 'wc_toon_unified_v8';
 
   mat.onBeforeCompile = shader => {
+    shader.uniforms.uWcShadowTint = wcUniforms.uWcShadowTint;
+    shader.uniforms.uWcLitTint = wcUniforms.uWcLitTint;
+    shader.uniforms.uWcMode = wcUniforms.uWcMode;
+
     shader.vertexShader = 'varying vec3 vWcWorldPos;\n' + shader.vertexShader.replace(
       '#include <project_vertex>',
       `#include <project_vertex>
@@ -148,6 +170,9 @@ export function applyWatercolorToon(mat, opts = {}) {
     );
 
     const fragHelpers = /* glsl */ `
+uniform vec4 uWcShadowTint;
+uniform vec4 uWcLitTint;
+uniform vec4 uWcMode;
 varying vec3 vWcWorldPos;
 float _wcHash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -167,33 +192,19 @@ float _wcNoise(vec2 p) {
 `;
     let frag = fragHelpers + shader.fragmentShader;
 
-    if (grassMode) {
-      frag = frag.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
+    frag = frag.replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      if (uWcMode.x > 0.5) {
         float _wcG1 = _wcNoise(vWcWorldPos.xz * 0.38);
         float _wcG2 = _wcNoise(vWcWorldPos.xz * 1.15 + vec2(4.3, -2.7));
         float _wcMeadow = clamp(_wcG1 * 0.68 + _wcG2 * 0.32, 0.0, 1.0);
         vec3 _wcGrassTint = mix(vec3(0.94, 0.98, 0.93), vec3(1.05, 1.04, 0.93), _wcMeadow);
         diffuseColor.rgb *= _wcGrassTint;
-        float _wcBaseL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(_wcBaseL), 0.09);`
-      );
-    } else if (vibrant) {
-      frag = frag.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        float _wcBaseL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = max(vec3(0.0), mix(vec3(_wcBaseL), diffuseColor.rgb, 1.07));`
-      );
-    } else {
-      frag = frag.replace(
-        '#include <color_fragment>',
-        `#include <color_fragment>
-        float _wcBaseL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(_wcBaseL), 0.09);`
-      );
-    }
+      }
+      float _wcBaseL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+      diffuseColor.rgb = max(vec3(0.0), mix(vec3(_wcBaseL), diffuseColor.rgb, uWcMode.y));`
+    );
 
     frag = frag.replace(
       '#include <lights_fragment_end>',
@@ -210,25 +221,49 @@ float _wcNoise(vec2 p) {
 
       float _wcShadowAmt = 1.0 - smoothstep(0.06, 0.28, _wcLuma);
       float _wcHatch = 0.985 + 0.015 * sin((vWcWorldPos.x + vWcWorldPos.z + vWcWorldPos.y) * 18.0);
-      vec3 _wcShadowTint = mix(vec3(1.0), ${shVec} * _wcHatch, _wcShadowAmt * ${shStr});
+      vec3 _wcShadowTint = mix(vec3(1.0), uWcShadowTint.rgb * _wcHatch, _wcShadowAmt * uWcShadowTint.w);
       reflectedLight.indirectDiffuse *= _wcShadowTint;
 
       float _wcLitAmt = smoothstep(0.42, 0.64, _wcLuma);
-      reflectedLight.directDiffuse *= mix(vec3(1.0), ${litVec}, _wcLitAmt * ${litStr});${sheen > 0 ? `
-      #if NUM_DIR_LIGHTS > 0
-        vec3 _wcV = normalize(vViewPosition);
-        vec3 _wcH = normalize(directionalLights[0].direction + _wcV);
-        float _wcSpec = pow(max(dot(normal, _wcH), 0.0), ${gloss.toFixed(1)});
-        float _wcRim = pow(1.0 - max(dot(normal, _wcV), 0.0), 3.2);
-        float _wcSpecMask = smoothstep(0.08, 0.32, _wcLuma);
-        reflectedLight.directDiffuse += directionalLights[0].color * (_wcSpec * ${(sheen * 0.42).toFixed(3)} + _wcRim * ${(sheen * 0.14).toFixed(3)}) * _wcSpecMask;
-      #endif` : ''}`
+      reflectedLight.directDiffuse *= mix(vec3(1.0), uWcLitTint.rgb, _wcLitAmt * uWcLitTint.w);
+      if (uWcMode.z > 0.001) {
+        #if NUM_DIR_LIGHTS > 0
+          vec3 _wcV = normalize(vViewPosition);
+          vec3 _wcH = normalize(directionalLights[0].direction + _wcV);
+          float _wcSpec = pow(max(dot(normal, _wcH), 0.0), uWcMode.w);
+          float _wcRim = pow(1.0 - max(dot(normal, _wcV), 0.0), 3.2);
+          float _wcSpecMask = smoothstep(0.08, 0.32, _wcLuma);
+          reflectedLight.directDiffuse += directionalLights[0].color * (_wcSpec * (uWcMode.z * 0.42) + _wcRim * (uWcMode.z * 0.14)) * _wcSpecMask;
+        #endif
+      }`
     );
 
     shader.fragmentShader = frag;
   };
   mat.needsUpdate = true;
   return mat;
+}
+
+export function buildShaderPrewarmSignature(mat, isInstanced = false, receiveShadow = false) {
+  if (!mat) return '';
+  const cacheKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
+  const side = mat.side ?? THREE.FrontSide;
+  const blending = mat.blending ?? THREE.NormalBlending;
+  return [
+    mat.type || 'Material',
+    cacheKey,
+    mat.map ? 1 : 0,
+    mat.emissiveMap ? 1 : 0,
+    mat.alphaMap ? 1 : 0,
+    mat.vertexColors ? 1 : 0,
+    mat.transparent ? 1 : 0,
+    mat.flatShading ? 1 : 0,
+    mat.fog === false ? 0 : 1,
+    side,
+    blending,
+    isInstanced ? 1 : 0,
+    receiveShadow ? 1 : 0,
+  ].join('|');
 }
 
 /**

@@ -109,6 +109,40 @@ export function registerModelBuffer(id, arrayBuffer) {
   return template;
 }
 
+export function preloadInlineModelsChunk(opts = {}) {
+  const inlineMap = typeof globalThis !== 'undefined' ? globalThis.__SHIOOTO_GLB_DATA__ : null;
+  if (!inlineMap || typeof inlineMap !== 'object') {
+    return { loaded: [], remaining: 0, done: true };
+  }
+  const maxCount = Math.max(1, Number(opts.maxCount) || 3);
+  const maxMs = Math.max(1, Number(opts.maxMs) || 10);
+  const nowFn = typeof performance !== 'undefined' && typeof performance.now === 'function'
+    ? () => performance.now()
+    : () => Date.now();
+  const t0 = nowFn();
+  const pending = [];
+  for (const [id, b64] of Object.entries(inlineMap)) {
+    if (!_MR_TEMPLATES.has(id) && typeof b64 === 'string' && b64) {
+      pending.push([id, b64]);
+    }
+  }
+  const loaded = [];
+  let idx = 0;
+  while (idx < pending.length && loaded.length < maxCount) {
+    const [id, b64] = pending[idx++];
+    try {
+      const buf = decodeBase64ToArrayBuffer(b64);
+      registerModelBuffer(id, buf);
+      loaded.push(id);
+    } catch (err) {
+      console.warn(`[ModelRegistry] 内联 GLB 解析失败 (${id}):`, err);
+    }
+    if (idx < pending.length && nowFn() - t0 >= maxMs) break;
+  }
+  const remaining = pending.length - idx;
+  return { loaded, remaining, done: remaining <= 0 };
+}
+
 export function preloadInlineModels() {
   const inlineMap = typeof globalThis !== 'undefined' ? globalThis.__SHIOOTO_GLB_DATA__ : null;
   if (!inlineMap || typeof inlineMap !== 'object') return [];

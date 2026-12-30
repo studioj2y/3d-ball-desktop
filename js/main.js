@@ -15,6 +15,7 @@ import {
   buildTileGroup,
   StaticWorldBatchManager,
   disposeTileGroup,
+  buildShaderPrewarmSignature,
 } from './meshBuilder.js';
 import { TrainAndLifeSystem } from './trainSystem.js';
 import { AtmosphereSystem } from './atmosphere.js';
@@ -33,7 +34,10 @@ import { setTextureAnisotropy } from './proceduralTextures.js';
 import { DesktopBridge } from './desktopBridge.js';
 import { shouldRemoveKeyForEdition } from './platformAdapter.js';
 import { getEditionConfig } from './editionConfig.js';
-import { preloadInlineModels, preloadModelAssets } from './modelRegistry.js';
+import {
+  preloadInlineModelsChunk,
+  preloadModelAssets,
+} from './modelRegistry.js';
 import { isToolUnlocked, syncUnlockedTools } from './guidance.js';
 import { TravelerSystem } from './travelerSystem.js';
 import {
@@ -41,6 +45,7 @@ import {
   closeIntroScreenSilently,
   refreshIntroSummary,
   isIntroScreenOpen,
+  setIntroBootProgress,
 } from './introScreen.js';
 import {
   evaluateScenes,
@@ -157,7 +162,7 @@ class DioramaApp {
     this.guideHintTarget = null;
     this.travelerSys = null;
 
-    this.tileGroups = new Array(GRID_SIZE * GRID_SIZE).fill(null);
+    this.tileGroups = [];
     this.animatingTiles = new Map(); // idx -> age
     this.dynamicRefs = {
       crossings: [],
@@ -166,6 +171,22 @@ class DioramaApp {
       trees: [],
       cats: [],
     };
+    this.bootState = {
+      stage: 'models',
+      progress: 0.06,
+      coreReady: false,
+      fullyReady: false,
+      modelsTotal: 0,
+      modelsDone: 0,
+    };
+    this._prewarmCoreQueue = [];
+    this._prewarmBgQueue = [];
+    this._prewarmTotalCore = 0;
+    this._prewarmDoneCore = 0;
+    this._prewarmGeos = null;
+    this._prewarmBgTick = 0;
+    this._bootCurtainTimer = 0;
+    this._bootLoadedFromStorage = false;
 
     // 交互指针状态
     this.raycaster = new THREE.Raycaster();
@@ -173,29 +194,272 @@ class DioramaApp {
     this.lastPaintCell = null;
     this.strokeHistoryPushed = false;
 
-    preloadInlineModels();
-    this.initScene();
-    this.initUI();
-    this.bootWorld();
+    // 1. 极轻量读取存档元数据 (<1ms)，立即绘制开场画面或淡入唤醒幕布，避免启动前数秒白屏无响应
+    this._bootLoadedFromStorage = this.state.loadFromLocalStorage();
+    if (!this._bootLoadedFromStorage) {
+      this.state.loadPreset('bottle');
+    }
+    const inlineModels = typeof globalThis !== 'undefined' ? globalThis.__SHIOOTO_GLB_DATA__ : null;
+    this.bootState.modelsTotal = inlineModels && typeof inlineModels === 'object' ? Object.keys(inlineModels).length : 0;
+
+    setIntroBootProgress(0.06, '🌊 正在解包箱庭模型…');
     initIntroScreen(this._buildIntroOpts());
-    this.bindEvents();
-    this.hydrateDesktopAsync();
-    this.preloadModelsAsync();
-    if (!isIntroScreenOpen() && !this.state.prefs.compactMode) {
-      this.showQuickControlsCard(false);
+    if (!isIntroScreenOpen()) {
+      this._showBootCurtain(0.06, '🌊 正在唤醒微缩海岛…');
     }
 
+    // 2. 让浏览器立刻完成首帧绘制，再按帧分片执行模型解包、场景构建与着色器静默预热
     this.clock = new THREE.Clock();
     this.elapsedTime = 0;
-    const kickLoop = () => {
-      setTimeout(() => {
-        if (!this._stopped) requestAnimationFrame(() => this.animate());
-      }, 80);
+    requestAnimationFrame(() => {
+      if (!this._stopped) this._runBootStage();
+    });
+  }
+
+  _showBootCurtain(progress, label) {
+    const el = document.getElementById('boot-curtain');
+    if (!el) return;
+    if (this._bootCurtainTimer) {
+      clearTimeout(this._bootCurtainTimer);
+      this._bootCurtainTimer = 0;
+    }
+    el.classList.remove('hidden', 'is-leaving');
+    el.setAttribute('aria-hidden', 'false');
+    this._updateBootProgress(progress, label);
+  }
+
+  _updateBootProgress(progress, label = '') {
+    const p = Math.max(0, Math.min(1, Number(progress) || 0));
+    this.bootState.progress = p;
+    setIntroBootProgress(p, label);
+    const bar = document.getElementById('boot-curtain-bar');
+    if (bar) bar.style.width = `${Math.max(8, Math.round(p * 100))}%`;
+    const lbl = document.getElementById('boot-curtain-label');
+    if (lbl && label) lbl.textContent = label;
+  }
+
+  _hideBootCurtain(immediate = false) {
+    const el = document.getElementById('boot-curtain');
+    if (!el || el.classList.contains('hidden')) return;
+    if (this._bootCurtainTimer) {
+      clearTimeout(this._bootCurtainTimer);
+      this._bootCurtainTimer = 0;
+    }
+    if (immediate) {
+      el.classList.add('hidden');
+      el.classList.remove('is-leaving');
+      el.setAttribute('aria-hidden', 'true');
+      return;
+    }
+    el.classList.add('is-leaving');
+    el.setAttribute('aria-hidden', 'true');
+    this._bootCurtainTimer = setTimeout(() => {
+      this._bootCurtainTimer = 0;
+      el.classList.add('hidden');
+      el.classList.remove('is-leaving');
+    }, 360);
+  }
+
+  _runBootStage() {
+    if (this._stopped) return;
+    const st = this.bootState.stage;
+
+    if (st === 'models') {
+      const chunk = preloadInlineModelsChunk({ maxCount: 3, maxMs: 10 });
+      this.bootState.modelsDone += chunk.loaded.length;
+      const ratio = this.bootState.modelsTotal > 0
+        ? Math.min(1, this.bootState.modelsDone / this.bootState.modelsTotal)
+        : 1;
+      this._updateBootProgress(0.08 + ratio * 0.22, '🪵 正在装载微缩模型…');
+      if (chunk.done) {
+        this.bootState.stage = 'scene';
+      }
+      requestAnimationFrame(() => this._runBootStage());
+      return;
+    }
+
+    if (st === 'scene') {
+      this.initScene();
+      this.initUI();
+      this.bindEvents();
+      this._updateBootProgress(0.50, '🎨 正在调和水彩光影…');
+      this.bootState.stage = 'world';
+      requestAnimationFrame(() => this._runBootStage());
+      return;
+    }
+
+    if (st === 'world') {
+      this.tileGroups = new Array(GRID_SIZE * GRID_SIZE).fill(null);
+      this.bootWorld(true);
+      refreshIntroSummary();
+      this.hydrateDesktopAsync();
+      this.preloadModelsAsync();
+      this._initShaderPrewarmQueue();
+      this._updateBootProgress(0.68, '✨ 正在预热海岸着色器…');
+      this.bootState.stage = 'prewarm';
+      requestAnimationFrame(() => this._runBootStage());
+      return;
+    }
+
+    if (st === 'prewarm') {
+      this._stepShaderPrewarmQueue(this._prewarmCoreQueue, 1, 14);
+      this._prewarmDoneCore = this._prewarmTotalCore - this._prewarmCoreQueue.length;
+      const ratio = this._prewarmTotalCore > 0
+        ? Math.min(1, this._prewarmDoneCore / this._prewarmTotalCore)
+        : 1;
+      this._updateBootProgress(0.68 + ratio * 0.26, '✨ 正在预热铁轨与海面…');
+      if (this._prewarmCoreQueue.length === 0) {
+        this.bootState.stage = 'warmup_frame';
+      }
+      requestAnimationFrame(() => this._runBootStage());
+      return;
+    }
+
+    if (st === 'warmup_frame') {
+      this._introWarmupRendered = true;
+      this.renderer.shadowMap.needsUpdate = true;
+      this.renderSceneFrame();
+      this.bootState.stage = 'ready';
+      this.bootState.coreReady = true;
+      if (this._prewarmBgQueue.length === 0) {
+        this._disposePrewarmProbes();
+        this.bootState.fullyReady = true;
+      }
+      this._updateBootProgress(1.0, '🚂 海岛已就绪');
+      this._hideBootCurtain(false);
+      if (!isIntroScreenOpen() && !this.state.prefs.compactMode) {
+        this.showQuickControlsCard(false);
+      }
+      this.clock = new THREE.Clock();
+      requestAnimationFrame(() => this.animate());
+    }
+  }
+
+  _initShaderPrewarmQueue() {
+    this._disposePrewarmProbes();
+    const probeGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+    const probeVcolGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+    const vCnt = probeVcolGeo.attributes.position.count;
+    const ones = new Float32Array(vCnt * 3);
+    ones.fill(1);
+    probeVcolGeo.setAttribute('color', new THREE.BufferAttribute(ones, 3));
+    this._prewarmGeos = { probeGeo, probeVcolGeo };
+
+    const seen = new Set();
+    const coreQueue = [];
+    const bgQueue = [];
+
+    const enqueue = (mat, isInstanced, receiveShadow, queue) => {
+      if (!mat || !mat.isMaterial) return;
+      const sig = buildShaderPrewarmSignature(mat, isInstanced, receiveShadow);
+      if (!sig || seen.has(sig)) return;
+      seen.add(sig);
+      const geo = mat.vertexColors ? probeVcolGeo : probeGeo;
+      let probe;
+      if (isInstanced) {
+        probe = new THREE.InstancedMesh(geo, mat, 1);
+        probe.setMatrixAt(0, new THREE.Matrix4());
+        probe.instanceMatrix.needsUpdate = true;
+      } else {
+        probe = new THREE.Mesh(geo, mat);
+      }
+      probe.receiveShadow = Boolean(receiveShadow);
+      probe.castShadow = false;
+      probe.frustumCulled = false;
+      queue.push(probe);
     };
-    if (document.readyState === 'complete') {
-      kickLoop();
-    } else {
-      window.addEventListener('load', kickLoop, { once: true });
+
+    const collectGroup = (root, queue) => {
+      if (!root || typeof root.traverse !== 'function') return;
+      root.traverse(obj => {
+        if (!obj || (!obj.isMesh && !obj.isInstancedMesh) || !obj.material) return;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const isInst = Boolean(obj.isInstancedMesh);
+        const recv = Boolean(obj.receiveShadow);
+        for (const m of mats) {
+          enqueue(m, isInst, recv, queue);
+        }
+      });
+    };
+
+    // Priority 1 (Core): 静态合批 + 岛屿底座/海面 + 列车/生灵(含雨伞/脚印) + 全部共享未合批建造材质(栈桥/房屋/道口/地形)
+    collectGroup(this.staticBatchGroup, coreQueue);
+    collectGroup(this.baseRig?.root, coreQueue);
+    collectGroup(this.trainSys?.group, coreQueue);
+    collectGroup(this.trainSys?.crittersGroup, coreQueue);
+    if (this.assets?.mats) {
+      for (const [key, mat] of Object.entries(this.assets.mats)) {
+        const recv = key !== 'contactShadow' && key !== 'edgeAo';
+        enqueue(mat, false, recv, coreQueue);
+      }
+    }
+    // 建造扬尘 / 悬停框 / 引导环同样纳入核心预热，确保首次点击零编译卡顿
+    for (const fxObj of [
+      this.atmosphere?.dustInst,
+      this.atmosphere?.steamInst,
+      this.atmosphere?.petalFxInst,
+      this.hoverFill,
+      this.guideRingPool?.[0],
+    ]) {
+      if (fxObj?.material) {
+        enqueue(fxObj.material, Boolean(fxObj.isInstancedMesh), false, coreQueue);
+      }
+    }
+
+    // Priority 2 (Background idle): 天气粒子、夜萤、烟囱轻烟与彩蛋场景特效
+    for (const bgObj of [
+      this.atmosphere?.chimneySmokeInst,
+      this.atmosphere?.fireflyMesh,
+      this.atmosphere?.rainMesh,
+      this.atmosphere?.snowMesh,
+      this.atmosphere?.sakuraMesh,
+    ]) {
+      if (bgObj?.material) {
+        enqueue(bgObj.material, Boolean(bgObj.isInstancedMesh), false, bgQueue);
+      }
+    }
+    collectGroup(this.sceneEffects?.group, bgQueue);
+    collectGroup(this.travelerSys?.group, bgQueue);
+
+    this._prewarmCoreQueue = coreQueue;
+    this._prewarmBgQueue = bgQueue;
+    this._prewarmTotalCore = coreQueue.length;
+    this._prewarmDoneCore = 0;
+  }
+
+  _stepShaderPrewarmQueue(queue, maxItems = 1, budgetMs = 14) {
+    if (!queue || queue.length === 0 || !this.renderer || !this.camera || !this.scene) return 0;
+    const t0 = performance.now();
+    const prevRT = this.renderer.getRenderTarget();
+    const sceneRT = this.inkPipeline?.getSceneRenderTarget?.() || null;
+    if (sceneRT) {
+      this.renderer.setRenderTarget(sceneRT);
+    }
+    let compiled = 0;
+    try {
+      while (queue.length > 0 && compiled < maxItems) {
+        const probe = queue.shift();
+        try {
+          this.renderer.compile(probe, this.camera, this.scene);
+        } catch (err) {
+          console.warn('[ShaderPrewarm] 预热跳过:', err);
+        }
+        compiled++;
+        if (queue.length > 0 && performance.now() - t0 >= budgetMs) break;
+      }
+    } finally {
+      this.renderer.setRenderTarget(prevRT);
+    }
+    return compiled;
+  }
+
+  _disposePrewarmProbes() {
+    this._prewarmCoreQueue = [];
+    this._prewarmBgQueue = [];
+    if (this._prewarmGeos) {
+      this._prewarmGeos.probeGeo?.dispose?.();
+      this._prewarmGeos.probeVcolGeo?.dispose?.();
+      this._prewarmGeos = null;
     }
   }
 
@@ -406,10 +670,14 @@ class DioramaApp {
     }
   }
 
-  bootWorld() {
-    const loaded = this.state.loadFromLocalStorage();
-    if (!loaded) {
-      this.state.loadPreset('bottle');
+  bootWorld(reusePreloaded = false) {
+    let loaded = this._bootLoadedFromStorage;
+    if (!reusePreloaded) {
+      loaded = this.state.loadFromLocalStorage();
+      if (!loaded) {
+        this.state.loadPreset('bottle');
+      }
+      this._bootLoadedFromStorage = loaded;
     }
     this.applyLoadedStateAndPrefs(false);
     if (loaded && this.state.lastMigrationResult?.futureVersionWarning) {
@@ -664,7 +932,7 @@ class DioramaApp {
   setAudioUiFromPrefs(aud) {
     if (!aud) return;
     for (const [k, v] of Object.entries(aud)) {
-      this.audio.setSetting(k, v);
+      this.audio.setSetting(k, v, { silent: true });
     }
     const chkSfx = document.getElementById('chk-sfx');
     const rngSfx = document.getElementById('rng-sfx');
@@ -963,6 +1231,11 @@ class DioramaApp {
       clearTimeout(this.batchTimer);
       this.batchTimer = 0;
     }
+    if (this._bootCurtainTimer) {
+      clearTimeout(this._bootCurtainTimer);
+      this._bootCurtainTimer = 0;
+    }
+    this._disposePrewarmProbes();
     this.staticBatchMgr?.dispose();
     this.trainSys?.dispose?.();
     this.sceneEffects?.dispose?.();
@@ -1117,8 +1390,24 @@ class DioramaApp {
         this._introWarmupRendered = true;
         this.renderer.shadowMap.needsUpdate = true;
         this.renderSceneFrame();
+      } else if (this._prewarmBgQueue.length > 0) {
+        this._stepShaderPrewarmQueue(this._prewarmBgQueue, 1, 10);
+        if (this._prewarmBgQueue.length === 0) {
+          this._disposePrewarmProbes();
+          this.bootState.fullyReady = true;
+        }
       }
       return;
+    }
+    if (this._prewarmBgQueue.length > 0 && this.animatingTiles.size === 0) {
+      this._prewarmBgTick = (this._prewarmBgTick + 1) % 8;
+      if (this._prewarmBgTick === 0) {
+        this._stepShaderPrewarmQueue(this._prewarmBgQueue, 1, 8);
+        if (this._prewarmBgQueue.length === 0) {
+          this._disposePrewarmProbes();
+          this.bootState.fullyReady = true;
+        }
+      }
     }
     const nowMs = performance.now();
     this._updateHoldDemolish(nowMs);

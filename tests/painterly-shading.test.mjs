@@ -85,7 +85,7 @@ test('resolveMaterialToneProfile classifies foliage, stone, wood, and default ma
   }
 });
 
-test('applyWatercolorToon stamps distinct cache keys and survives buildStaticWorldBatch', () => {
+test('applyWatercolorToon uses unified cache key with distinct uniforms and survives buildStaticWorldBatch', () => {
   const foliageMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#5c9a63' }), {
     toneProfile: 'foliage',
     vibrant: false,
@@ -97,7 +97,11 @@ test('applyWatercolorToon stamps distinct cache keys and survives buildStaticWor
 
   assert.equal(foliageMat.userData.wcToneProfile, 'foliage');
   assert.equal(stoneMat.userData.wcToneProfile, 'stone');
-  assert.notEqual(foliageMat.customProgramCacheKey(), stoneMat.customProgramCacheKey());
+  assert.equal(foliageMat.customProgramCacheKey(), stoneMat.customProgramCacheKey());
+  assert.notEqual(
+    foliageMat.userData.wcUniforms.uWcShadowTint.value.x,
+    stoneMat.userData.wcUniforms.uWcShadowTint.value.x
+  );
 
   const g1 = new THREE.Group();
   const m1 = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), foliageMat);

@@ -40,6 +40,9 @@ const _introRuntime = {
   revealTimer: 0,
   boundKeyHandler: null,
   isOpen: false,
+  bootProgress: 1,
+  bootLabel: '',
+  pendingEnter: null,
 };
 
 export function isIntroScreenOpen() {
@@ -193,6 +196,7 @@ function _introEnsureDom() {
           <button type="button" id="btn-intro-enter" class="intro-enter-btn">
             <span id="intro-enter-label">🚂 启程进入箱庭</span>
             <span id="intro-progress-pill" class="intro-progress-pill hidden"></span>
+            <span id="intro-boot-bar" class="intro-boot-bar" aria-hidden="true"></span>
           </button>
           <button type="button" id="btn-intro-compact" class="intro-compact-btn" title="隐藏工具栏，以沉浸视图听海">🫧 沉浸进入</button>
         </div>
@@ -287,7 +291,31 @@ function _introUpdateSummaryUi() {
   const opts = _introRuntime.opts;
   const labelEl = document.getElementById('intro-enter-label');
   const pillEl = document.getElementById('intro-progress-pill');
+  const btnEnter = document.getElementById('btn-intro-enter');
+  const barEl = document.getElementById('intro-boot-bar');
   if (!labelEl || !pillEl) return;
+
+  const progress = Math.max(0, Math.min(1, Number(_introRuntime.bootProgress) || 0));
+  const isWarming = progress < 1;
+
+  if (btnEnter) {
+    btnEnter.classList.toggle('is-warming', isWarming);
+    btnEnter.classList.toggle('is-entering-pending', Boolean(isWarming && _introRuntime.pendingEnter));
+  }
+  if (barEl) {
+    barEl.style.width = `${Math.round(progress * 100)}%`;
+    barEl.classList.toggle('active', isWarming);
+  }
+
+  if (isWarming) {
+    const pct = Math.max(5, Math.min(99, Math.round(progress * 100)));
+    labelEl.textContent = _introRuntime.pendingEnter
+      ? '🚂 即将启程，正在整理轨道…'
+      : '🚂 启程进入箱庭';
+    pillEl.textContent = `${_introRuntime.bootLabel || '🌊 正在唤醒海岛箱庭…'} ${pct}%`;
+    pillEl.classList.remove('hidden');
+    return;
+  }
 
   const summary = typeof opts?.getSummary === 'function' ? opts.getSummary() : null;
   const totalCards = getEligibleWishes(WISHES).length;
@@ -597,6 +625,12 @@ function _introStopFx() {
 function _introCommitEnter(compactMode) {
   const overlay = document.getElementById('intro-overlay');
   if (!overlay || overlay.classList.contains('hidden')) return;
+  if (_introRuntime.bootProgress < 1) {
+    _introRuntime.pendingEnter = { compactMode: Boolean(compactMode) };
+    _introUpdateSummaryUi();
+    return;
+  }
+  _introRuntime.pendingEnter = null;
   const chosenStyle = ENABLE_SPRITE_STACK && _introRuntime.selectedStyle === 'ss' ? 'ss' : '3d';
   const onEnter = _introRuntime.opts?.onEnter;
   _introMarkSessionSeen();
@@ -614,6 +648,20 @@ function _introCommitEnter(compactMode) {
 
   if (typeof onEnter === 'function') {
     onEnter({ style: chosenStyle, compact: Boolean(compactMode) });
+  }
+}
+
+export function setIntroBootProgress(progress, label = '') {
+  const clamped = Math.max(0, Math.min(1, Number(progress) || 0));
+  _introRuntime.bootProgress = clamped;
+  if (typeof label === 'string') {
+    _introRuntime.bootLabel = label;
+  }
+  _introUpdateSummaryUi();
+  if (clamped >= 1 && _introRuntime.pendingEnter && isIntroScreenOpen()) {
+    const pending = _introRuntime.pendingEnter;
+    _introRuntime.pendingEnter = null;
+    _introCommitEnter(pending.compactMode);
   }
 }
 

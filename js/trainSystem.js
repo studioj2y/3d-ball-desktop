@@ -89,11 +89,51 @@ export class TrainAndLifeSystem {
     this._smoothedRideYaw = null;
     this._lastRideCarPos = null;
     this._ridePoseCache = null;
+    this._critterMats = null;
+  }
+
+  _getCritterMats() {
+    if (!this._critterMats) {
+      const markShared = m => {
+        m.userData = { ...(m.userData || {}), sharedCritterMat: true };
+        return m;
+      };
+      this._critterMats = {
+        villager: markShared(applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true })),
+        prop: markShared(new THREE.MeshLambertMaterial({
+          vertexColors: true,
+          emissive: '#334455',
+          emissiveIntensity: 0.18,
+        })),
+        contactShadow: markShared(new THREE.MeshBasicMaterial({
+          color: '#241a14',
+          transparent: true,
+          opacity: 0.24,
+          depthWrite: false,
+        })),
+        umbrella: markShared(applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true })),
+        footprint: markShared(new THREE.MeshBasicMaterial({
+          color: '#7d97b2',
+          transparent: true,
+          opacity: 0.36,
+          depthWrite: false,
+        })),
+        boat: markShared(applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true })),
+        gull: markShared(applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }))),
+      };
+    }
+    return this._critterMats;
   }
 
   dispose() {
     this._restoreHiddenRideCar();
     this.cabinRig?.dispose?.();
+    if (this._critterMats) {
+      for (const m of Object.values(this._critterMats)) {
+        m?.dispose?.();
+      }
+      this._critterMats = null;
+    }
   }
 
   ensureTrainCount(state, count, skinId) {
@@ -195,7 +235,7 @@ export class TrainAndLifeSystem {
       if (o.material) {
         const mats = Array.isArray(o.material) ? o.material : [o.material];
         for (const m of mats) {
-          if (m && !disposedMats.has(m)) {
+          if (m && !m.userData?.sharedCritterMat && !disposedMats.has(m)) {
             disposedMats.add(m);
             m.dispose?.();
           }
@@ -238,22 +278,14 @@ export class TrainAndLifeSystem {
       }
     }
 
+    const cm = this._getCritterMats();
     const maxVillagers = roadCells.length > 0
       ? Math.min(24, Math.max(Math.min(6, roadCells.length * 2), Math.round(roadCells.length * 1.35)))
       : 0;
     if (maxVillagers > 0) {
-      const sharedVillagerMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true });
-      const sharedPropMat = new THREE.MeshLambertMaterial({
-        vertexColors: true,
-        emissive: '#334455',
-        emissiveIntensity: 0.18,
-      });
-      const contactShadowMat = new THREE.MeshBasicMaterial({
-        color: '#241a14',
-        transparent: true,
-        opacity: 0.24,
-        depthWrite: false,
-      });
+      const sharedVillagerMat = cm.villager;
+      const sharedPropMat = cm.prop;
+      const contactShadowMat = cm.contactShadow;
 
       const buckets = Array.from({ length: _TS_VILLAGER_THEMES.length }, () => []);
       for (let i = 0; i < maxVillagers; i++) {
@@ -417,10 +449,7 @@ export class TrainAndLifeSystem {
       // 雨天淡彩和纸伞（单一 InstancedMesh，零阴影、零射线拦截）
       const umbrellaGeo = _trGetUmbrellaPropGeo();
       if (umbrellaGeo) {
-        const umbrellaMat = applyWatercolorToon(
-          new THREE.MeshLambertMaterial({ vertexColors: true }),
-          { vibrant: true }
-        );
+        const umbrellaMat = cm.umbrella;
         const umbrellaInst = new THREE.InstancedMesh(umbrellaGeo, umbrellaMat, maxVillagers);
         umbrellaInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         umbrellaInst.castShadow = false;
@@ -447,12 +476,7 @@ export class TrainAndLifeSystem {
       const fpGeo = _trGetSnowFootprintGeo();
       if (fpGeo) {
         const maxFp = 96;
-        const fpMat = new THREE.MeshBasicMaterial({
-          color: '#7d97b2',
-          transparent: true,
-          opacity: 0.36,
-          depthWrite: false,
-        });
+        const fpMat = cm.footprint;
         const fpInst = new THREE.InstancedMesh(fpGeo, fpMat, maxFp);
         fpInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
         fpInst.castShadow = false;
@@ -502,7 +526,7 @@ export class TrainAndLifeSystem {
     // 2. 在空白外海放 2 只细腻日系木船随浪摇晃（每艘合并为 1 个顶点色 Mesh）
     if (seaCells.length > 0) {
       const picks = [seaCells[2] || seaCells[0], seaCells[Math.floor(seaCells.length * 0.75)]].filter(Boolean);
-      const sharedBoatMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { vibrant: true });
+      const sharedBoatMat = cm.boat;
       picks.slice(0, 2).forEach((sc, idx) => {
         const { wx, wz } = gridToWorld(sc.x, sc.z);
         const boatMesh = _trBuildRowboatMesh(sharedBoatMat);
@@ -519,7 +543,7 @@ export class TrainAndLifeSystem {
     }
 
     // 3. 盘旋海鸥 3 只（流线顶点色躯干 + 折角翼共用 2 个 InstancedMesh）
-    const gullMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }));
+    const gullMat = cm.gull;
     const { bodyGeo: gullBodyGeo, wingGeo: gullWingGeo } = _trBuildSeagullGeometries();
     this.gullBodyInst = new THREE.InstancedMesh(gullBodyGeo, gullMat, 3);
     this.gullWingInst = new THREE.InstancedMesh(gullWingGeo, gullMat, 6);

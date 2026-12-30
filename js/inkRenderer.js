@@ -505,6 +505,10 @@ export class InkPostPipeline {
     this.quadMat.uniforms.uAspect.value = nextW / nextH;
   }
 
+  getSceneRenderTarget() {
+    return this.supported && this.rt ? this.rt : null;
+  }
+
   _renderForeground(foregroundScene, camera) {
     if (!foregroundScene) return;
     const prevAutoClear = this.renderer.autoClear;

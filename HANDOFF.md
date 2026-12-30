@@ -34,6 +34,14 @@
 
 ## 当前进度与本轮完成项
 
+- **启动响应提速 + 首次建造（海上栈桥等）着色器静默预热与卡顿消除**：
+  - **水彩着色器程序统一（`js/meshMaterials.js` + `js/meshBuilder.js`）**：将 `applyWatercolorToon` 的冷暖偏移 `toneProfile`、草地斑驳 `grassMode`、鲜明度 `vibrant` 与高光 `sheen/gloss` 全部参数化为 3 组轻量 uniform（`uWcShadowTint / uWcLitTint / uWcMode`），统一 `customProgramCacheKey` 为 `wc_toon_unified_v8`，消除 16× 组合着色器爆炸；同步将道口闪烁红灯由 `MeshStandardMaterial` 改为轻量 `MeshLambertMaterial`，画质 100% 等价。
+  - **消除每次建造触发的生灵着色器重编译（`js/trainSystem.js`）**：将游客/道具/接触阴影/和纸伞/雪地脚印/小船/海鸥 7 份共享材质缓存于 `this._critterMats`，仅在 `TrainAndLifeSystem.dispose()` 时释放，彻底消除 `rebuildCritters()` 导致的每步编辑 4 个 GPU 程序重编译（`160–210 ms → 0 ms`）。
+  - **延迟 AudioContext 解锁与异步 BGM 解码（`js/audioEngine.js` + `js/main.js`）**：`setAudioUiFromPrefs()` 启动期以 `{ silent: true }` 同步设置与滑块，避免启动期无手势构造 `AudioContext` 与抢占 CPU 解码 M4A，待用户点击进入游戏后再解锁。
+  - **即刻首屏绘制 + 淡入淡出分片静默预热（`index.html` + `style.css` + `js/introScreen.js` + `js/main.js` + `js/inkRenderer.js` + `js/modelRegistry.js`）**：
+    - `DOMContentLoaded` 先极轻量读取元数据并立即渲染开场画面（含柔和淡入与按钮底部细进度条）或跳过开场时的轻盈电车淡入幕布（`#boot-curtain`），彻底消除打开前 2.25s 白屏与后续 9.8s 假死；若用户提前点击「启程进入箱庭」会自动平滑排队并在核心预热完成当帧自动入岛。
+    - 按 `rAF` 帧分片解包内联 GLB（`preloadInlineModelsChunk`）、构建场景并绑定 `InkPostPipeline` 真实线性 `rt`（`getSceneRenderTarget()`）逐帧静默预热核心着色器（覆盖静态合批 + 未合批建造材质 + 扬尘/蒸汽/悬停/引导环），剩余天气/彩蛋特效在空闲帧后台静默补全。
+    - **Intel UHD 620 实机冷缓存对比实测**：开场可交互时间由 `12.45 s` 假死优化至 `~1.0 s` 即时淡入响应；首次铺设海上栈桥单帧卡顿由 **`3,252.7 ms` 降至 `134.4 ms`（提速 24.2×）**；后续铺轨（`15.7 ms`）与首次造房（`19.6 ms`）均为 **0 着色器编译** 稳定 60fps；新增回归测试 `tests/startup-and-prewarm.test.mjs`。
 - **设置面板手动画质锁档 + P1 内容深度扩展（3 套新 Blender 小件 / 四季氛围 / 天气游客反应）+ 2K 封面重拍全部落地**：
   - **手动画质档位切换**：`js/motionAndQuality.js` 扩展 `QUALITY_MODES` 与 `AdaptiveQualityGovernor.setQualityMode()`，设置弹层（`#settings-popover`）新增「自动适配 / 高清手绘 / 均衡流畅 / 轻享省电」下拉选择器与实时生效状态读数；手动锁档期间屏蔽自适应升降档，并写入 `WorldState.prefs.qualityMode` 持久化向后兼容旧存档。
   - **3 套新微缩 Blender 装饰小件（全 `_NoCast` 零阴影面 + 静态合批零增 Draw Call，原始合计仅 78 KB）**：

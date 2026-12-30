@@ -34,6 +34,7 @@ export {
   resolveMaterialToneProfile,
   computeBakedFoliageVertexColor,
   applyWatercolorToon,
+  buildShaderPrewarmSignature,
   createVolumetricBeamMaterial,
   SceneAssets,
   _getStaticFlatMat,
@@ -1014,12 +1015,11 @@ function buildCrossingPart(gx, gz, tile, group, assets, dynamicRefs) {
       crossGroup.add(sign);
     }
 
-    // 独立闪烁红灯材质（仅灯珠与栏杆臂保留 noMerge 动画）
-    const redMat = new THREE.MeshStandardMaterial({
+    // 独立闪烁红灯材质（轻量 Lambert 替代 PBR Standard，避免首建道口触发重型着色器编译）
+    const redMat = new THREE.MeshLambertMaterial({
       color: '#5a1815',
       emissive: '#ff2b2b',
       emissiveIntensity: 0.1,
-      roughness: 0.3,
     });
     alertMats.push(redMat);
     const lightBox = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.055, 0.04), assets.mat('charcoal'));
