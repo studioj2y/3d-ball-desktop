@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `36e5124` (2026-12-29 15:45:33 +0800) |
+| 最新提交 | `ca9e964` (2026-12-30 08:34:24 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 158/158 unit + P1 4 houses & 2 coastal props 40-house UHD620 60fps (p50=16.7ms) + day/sunset/night strict Visual QA PASS |
-| 自动刷新时间 (UTC) | `2026-12-29T07:45:34Z` |
+| 最近验证结果 | 169/169 unit + 10/10 smoke (index+standalone) + 3/3 day/sunset/night strict Visual QA PASS + rain umbrellas UHD620 60fps (p50=16.7ms) |
+| 自动刷新时间 (UTC) | `2026-12-30T00:34:29Z` |
 
 ### 最近提交记录
+- `ca9e964 feat: add manual quality tier lock, 3 Blender props, seasonal palettes, villager weather reactions, and 2K hero cover`
+- `c3892c5 chore: update HANDOFF.md snapshot for P1 houses, coastal props, and zero-alloc batching`
 - `36e5124 feat(art+perf): add 4 Blender Machiya house variants, 2 coastal props, NoCast shadow culling, and zero-alloc batching`
 - `bdaf163 chore: update HANDOFF.md snapshot for matte faceted train polish`
 - `fd5f7f8 art: refine Blender trains to matte watercolor faceted wooden craftsmanship`
 - `0652b24 chore: update HANDOFF.md snapshot for P2 original Blender trains`
 - `4c416de feat(art): add original Blender coastal tram and steam locomotive GLBs`
 - `8da1494 chore: update HANDOFF.md snapshot for all 4 Blender landmarks`
-- `403bd69 feat(art): add handcrafted Blender station, onsen, and shrine GLB landmarks`
-- `26f0afd chore: update HANDOFF.md snapshot after time-switch perf and lighthouse v2 polish`
 <!-- AUTO:END -->
 
 ---
