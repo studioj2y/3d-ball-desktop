@@ -330,6 +330,43 @@ export function _getStaticFlatMat(toneProfile = 'default', vibrant = false, side
   return mat;
 }
 
+const _MM_SEASON_GRASS_MATS = ['grass1', 'grass2', 'grass3'];
+const _MM_SEASON_FOLIAGE_MATS = ['pine', 'shrub', 'seaMoss', 'meadowFern', 'treeVertexCol'];
+
+/**
+ * 零重建/零增 Draw Call 四季调色板染色：
+ * 仅对静态合批共享草地/植被材质与单体共享草木材质乘上当前季节色温，保持建筑/木构/石材本色。
+ */
+export function applySeasonMaterialTints(assets, grassTint, foliageTint) {
+  if (!grassTint || !foliageTint) return;
+  for (const mat of _MM_STATIC_TINT_TEX_CACHE.values()) {
+    if (mat?.userData?.wcGrassMode && mat.color) {
+      mat.color.copy(grassTint);
+    }
+  }
+  for (const mat of _MM_STATIC_FLAT_CACHE.values()) {
+    if (mat?.userData?.wcToneProfile === 'foliage' && mat.color) {
+      mat.color.copy(foliageTint);
+    }
+  }
+  const mats = assets?.mats;
+  if (!mats) return;
+  for (const key of _MM_SEASON_GRASS_MATS) {
+    const m = mats[key];
+    if (m && m.color) {
+      if (!m.userData._seasonBaseColor) m.userData._seasonBaseColor = m.color.clone();
+      m.color.copy(m.userData._seasonBaseColor).multiply(grassTint);
+    }
+  }
+  for (const key of _MM_SEASON_FOLIAGE_MATS) {
+    const m = mats[key];
+    if (m && m.color) {
+      if (!m.userData._seasonBaseColor) m.userData._seasonBaseColor = m.color.clone();
+      m.color.copy(m.userData._seasonBaseColor).multiply(foliageTint);
+    }
+  }
+}
+
 /**
  * 共享材质库与动态引用管理器
  */

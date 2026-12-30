@@ -562,15 +562,34 @@ export function pickVillagerMoodEmoji(kind, isChild = false, env = {}, rng = Mat
   return pool[pick];
 }
 
+export function shouldVillagerHoldUmbrella(v, weatherMode = 'clear') {
+  if (!v || weatherMode !== 'rain') return false;
+  return true;
+}
+
+export function shouldEmitSnowFootprint(weatherMode = 'clear', action = 'walk', strideAccum = 0) {
+  return weatherMode === 'snow' && action === 'walk' && Number(strideAccum) >= 0.16;
+}
+
 /**
- * 步进单个游客行为状态机：巡游行走 <-> 停下拍照(闪光) / 喝水 / 弹出心情表情包
+ * 步进单个游客行为状态机：巡游行走 <-> 停下拍照(闪光) / 喝水 / 面海看夕阳 / 弹出心情表情包
  */
 export function stepVillagerBehavior(v, dt, time = 0, env = {}, rng = Math.random) {
   const stepDt = Math.max(0, Number.isFinite(dt) ? dt : 0);
+  const weatherMode = env?.weatherMode || 'clear';
+  const timeMode = env?.timeMode || 'day';
+  const holdingUmbrella = shouldVillagerHoldUmbrella(v, weatherMode);
   v.actionAge = (v.actionAge || 0) + stepDt;
   v.actionTimer = (v.actionTimer ?? 4) - stepDt;
   v.flashTimer = Math.max(0, (v.flashTimer || 0) - stepDt);
   v.walkEmoteCooldown = Math.max(0, (v.walkEmoteCooldown ?? 6) - stepDt);
+
+  // 刚下起雨时，正在拍照/喝水的游客立刻收手撑伞前行
+  if (holdingUmbrella && (v.action === 'photo' || v.action === 'drink' || v.action === 'gaze')) {
+    v.action = 'walk';
+    v.actionAge = 0;
+    v.actionTimer = 4.2 + rng() * 4.5;
+  }
 
   let flashTriggered = false;
   let emoteEmoji = null;
@@ -606,6 +625,19 @@ export function stepVillagerBehavior(v, dt, time = 0, env = {}, rng = Math.rando
       v.actionAge = 0;
       v.actionTimer = 5.2 + rng() * 5.8;
     }
+  } else if (v.action === 'gaze') {
+    if (v.actionAge >= 0.85 && !v.emoteSent) {
+      v.emoteSent = true;
+      const gazePool = ['🌇', '✨', '🌊'];
+      const pick = Math.floor(Math.max(0, Math.min(0.9999, rng())) * gazePool.length);
+      emoteEmoji = gazePool[pick];
+    }
+    if (v.actionTimer <= 0) {
+      v.lastAction = 'gaze';
+      v.action = 'walk';
+      v.actionAge = 0;
+      v.actionTimer = 5.4 + rng() * 5.6;
+    }
   } else if (v.action === 'emote') {
     if (v.actionAge >= 0.35 && !v.emoteSent) {
       v.emoteSent = true;
@@ -619,7 +651,8 @@ export function stepVillagerBehavior(v, dt, time = 0, env = {}, rng = Math.rando
     }
   } else {
     v.action = 'walk';
-    v.walkDist = (v.walkDist || 0) + stepDt * (v.speed || 0.36);
+    const rainBoost = holdingUmbrella ? 1.12 : 1.0;
+    v.walkDist = (v.walkDist || 0) + stepDt * (v.speed || 0.36) * rainBoost;
 
     if (v.walkEmoteCooldown <= 0 && v.actionTimer > 1.8) {
       v.walkEmoteCooldown = 10 + rng() * 8;
@@ -629,41 +662,58 @@ export function stepVillagerBehavior(v, dt, time = 0, env = {}, rng = Math.rando
     }
 
     if (v.actionTimer <= 0) {
-      const candidates = v.isChild
-        ? [
-            { kind: 'drink', w: 0.35, dur: 2.6 + rng() * 0.7 },
-            { kind: 'emote', w: 0.40, dur: 1.9 + rng() * 0.6 },
-            { kind: 'photo', w: 0.25, dur: 2.5 + rng() * 0.6 },
-          ]
-        : [
-            { kind: 'photo', w: 0.38, dur: 2.5 + rng() * 0.6 },
-            { kind: 'drink', w: 0.32, dur: 2.6 + rng() * 0.7 },
-            { kind: 'emote', w: 0.30, dur: 1.9 + rng() * 0.6 },
-          ];
-      const filtered = candidates.filter(c => c.kind !== v.lastAction);
-      const totalW = filtered.reduce((s, c) => s + c.w, 0);
-      let roll = rng() * totalW;
-      let chosen = filtered[0];
-      for (const c of filtered) {
-        roll -= c.w;
-        if (roll <= 0) {
-          chosen = c;
-          break;
+      if (holdingUmbrella) {
+        if (rng() < 0.35) {
+          v.action = 'emote';
+          v.actionAge = 0;
+          v.actionDur = 1.6 + rng() * 0.5;
+          v.actionTimer = v.actionDur;
+          v.emoteSent = false;
+        } else {
+          v.action = 'walk';
+          v.actionAge = 0;
+          v.actionTimer = 4.6 + rng() * 4.8;
         }
+      } else {
+        const candidates = v.isChild
+          ? [
+              { kind: 'drink', w: 0.35, dur: 2.6 + rng() * 0.7 },
+              { kind: 'emote', w: 0.40, dur: 1.9 + rng() * 0.6 },
+              { kind: 'photo', w: 0.25, dur: 2.5 + rng() * 0.6 },
+            ]
+          : [
+              { kind: 'photo', w: 0.38, dur: 2.5 + rng() * 0.6 },
+              { kind: 'drink', w: 0.32, dur: 2.6 + rng() * 0.7 },
+              { kind: 'emote', w: 0.30, dur: 1.9 + rng() * 0.6 },
+            ];
+        if (timeMode === 'sunset' && v.hasSeaView) {
+          candidates.push({ kind: 'gaze', w: 0.52, dur: 3.1 + rng() * 0.9 });
+        }
+        const filtered = candidates.filter(c => c.kind !== v.lastAction);
+        const totalW = filtered.reduce((s, c) => s + c.w, 0);
+        let roll = rng() * totalW;
+        let chosen = filtered[0];
+        for (const c of filtered) {
+          roll -= c.w;
+          if (roll <= 0) {
+            chosen = c;
+            break;
+          }
+        }
+        v.action = chosen.kind;
+        v.actionAge = 0;
+        v.actionDur = chosen.dur;
+        v.actionTimer = chosen.dur;
+        v.flashDone = false;
+        v.flash2Done = false;
+        v.emoteSent = false;
+        v.lookSide = rng() < 0.5 ? 1 : -1;
       }
-      v.action = chosen.kind;
-      v.actionAge = 0;
-      v.actionDur = chosen.dur;
-      v.actionTimer = chosen.dur;
-      v.flashDone = false;
-      v.flash2Done = false;
-      v.emoteSent = false;
-      v.lookSide = rng() < 0.5 ? 1 : -1;
     }
   }
 
   void time;
-  return { flashTriggered, emoteEmoji };
+  return { flashTriggered, emoteEmoji, holdingUmbrella };
 }
 
 function _uxWrapAngle(rad) {

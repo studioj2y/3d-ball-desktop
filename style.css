@@ -2414,6 +2414,17 @@ body.compact-mode .toast {
   width: 288px;
 }
 
+.quality-select-row {
+  margin-bottom: 4px;
+}
+
+.quality-status-readout {
+  font-size: 11px;
+  color: var(--ink-soft);
+  text-align: right;
+  margin-bottom: 2px;
+}
+
 .atmo-row {
   display: flex;
   align-items: center;

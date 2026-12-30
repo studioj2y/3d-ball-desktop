@@ -26,6 +26,7 @@ export function createDefaultPrefs() {
     renderStyle: '3d',
     timeMode: 'day',
     weatherMode: 'sakura',
+    seasonMode: 'spring',
     autoCycle: false,
     autoCycleMode: 'both',
     autoCycleSec: 30,
@@ -37,6 +38,7 @@ export function createDefaultPrefs() {
     inkOutline: true,
     inkDefaultV3Migrated: true,
     dofEnabled: true,
+    qualityMode: 'auto',
     freeBuild: false,
     onboardingDone: false,
     audio: {
@@ -500,6 +502,7 @@ export class WorldState {
       renderStyle: rawPrefs.renderStyle === 'ss' ? 'ss' : '3d',
       timeMode: ['day', 'sunset', 'night'].includes(rawPrefs.timeMode) ? rawPrefs.timeMode : def.timeMode,
       weatherMode: ['clear', 'sakura', 'rain', 'snow'].includes(rawPrefs.weatherMode) ? rawPrefs.weatherMode : def.weatherMode,
+      seasonMode: ['spring', 'summer', 'autumn', 'winter'].includes(rawPrefs.seasonMode) ? rawPrefs.seasonMode : def.seasonMode,
       autoCycle: Boolean(rawPrefs.autoCycle),
       autoCycleMode: ['both', 'time', 'season'].includes(rawPrefs.autoCycleMode) ? rawPrefs.autoCycleMode : def.autoCycleMode,
       autoCycleSec: [15, 30, 60].includes(Number(rawPrefs.autoCycleSec)) ? Number(rawPrefs.autoCycleSec) : def.autoCycleSec,
@@ -513,6 +516,7 @@ export class WorldState {
         : true,
       inkDefaultV3Migrated: true,
       dofEnabled: rawPrefs.dofEnabled !== undefined ? Boolean(rawPrefs.dofEnabled) : def.dofEnabled,
+      qualityMode: ['auto', 'high', 'balanced', 'lite'].includes(rawPrefs.qualityMode) ? rawPrefs.qualityMode : def.qualityMode,
       freeBuild: Boolean(rawPrefs.freeBuild),
       onboardingDone: Boolean(rawPrefs.onboardingDone),
       audio: {

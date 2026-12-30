@@ -25,6 +25,7 @@ import {
   AdaptiveQualityGovernor,
   detectInitialQualityTier,
   computeRenderScale,
+  normalizeQualityMode,
 } from './motionAndQuality.js';
 import { computeMiniatureDofParams, createIdlePowerLimiter } from './uxHelpers.js';
 import { AudioEngine } from './audioEngine.js';
@@ -51,6 +52,8 @@ import { SceneEffectsSystem } from './sceneEffects.js';
 import {
   TIME_LABELS,
   WEATHER_LABELS,
+  SEASON_LABELS,
+  normalizeSeasonMode,
   computeNextCycleStep,
   syncCycleControlsUi,
 } from './sharedUi.js';
@@ -216,6 +219,7 @@ class DioramaApp {
       }
     }
     const initTier = detectInitialQualityTier(gpuRendererStr, false);
+    this._autoInitialQualityTier = initTier;
     this.qualityGov = new AdaptiveQualityGovernor({ initialTier: initTier, compactMode: false });
     const initScale = computeRenderScale(window.innerWidth, window.innerHeight, window.devicePixelRatio || 1, this.qualityGov.getProfile());
     this.renderer.setPixelRatio(initScale);
@@ -374,8 +378,32 @@ class DioramaApp {
       this.requestShadowRefresh();
     }
     const el = document.getElementById('quality-status-readout');
-    if (el) el.textContent = `画质：自适应 · ${profile.label}`;
+    if (el) {
+      el.textContent = profile.isManual
+        ? `当前：手动锁定 · ${profile.label}`
+        : `当前：自动 · ${profile.label}`;
+    }
+    const sel = document.getElementById('sel-quality-mode');
+    if (sel && profile.mode) {
+      sel.value = profile.mode;
+    }
     this.waterSys?.setQualityTier(profile.tier, profile.waterSimHz);
+  }
+
+  setQualityMode(mode, withToast = false) {
+    const norm = normalizeQualityMode(mode);
+    this.state.prefs.qualityMode = norm;
+    const qp = this.qualityGov?.setQualityMode?.(norm, this._autoInitialQualityTier);
+    if (qp) {
+      this.applyQualityProfile(qp);
+    }
+    if (withToast && qp) {
+      this.scheduleAutoSave();
+      const msg = qp.isManual
+        ? `画质已锁定：${qp.label}`
+        : `已切回自动画质（当前：${qp.label}）`;
+      this.showToast('🎨', msg);
+    }
   }
 
   bootWorld() {
@@ -557,12 +585,14 @@ class DioramaApp {
     p.renderStyle = styleOverride || '3d';
     p.timeMode = this.atmosphere.timeMode;
     p.weatherMode = this.atmosphere.weatherMode;
+    p.seasonMode = this.atmosphere.seasonMode || 'spring';
     p.trainCount = this.trainCount;
     p.currentSkin = this.currentSkin;
     p.speedMult = this.trainSys.speedMultiplier;
     p.compactMode = document.body.classList.contains('compact-mode');
     p.inkOutline = this.inkPipeline ? this.inkPipeline.inkEnabled : Boolean(p.inkOutline !== false);
     p.dofEnabled = this.inkPipeline ? this.inkPipeline.dofEnabled : Boolean(p.dofEnabled !== false);
+    p.qualityMode = normalizeQualityMode(this.qualityGov?.manualMode || p.qualityMode);
     p.audio = { ...this.audio.settings };
   }
 
@@ -587,6 +617,7 @@ class DioramaApp {
 
     this.setTimeMode(p.timeMode || 'day', false);
     this.setWeatherMode(p.weatherMode || 'sakura', false);
+    this.setSeasonMode(p.seasonMode || 'spring', false, true);
     this.setAudioUiFromPrefs(p.audio);
 
     const spEl = document.getElementById('train-speed');
@@ -609,6 +640,7 @@ class DioramaApp {
     document.getElementById('btn-ink-toggle')?.classList.toggle('active', inkOn);
     document.getElementById('btn-dof-toggle')?.classList.toggle('active', dofOn);
     this.applyCompactMode(Boolean(p.compactMode), syncNativeWindow);
+    this.setQualityMode(p.qualityMode || 'auto', false);
     this.applyAlwaysOnTop(Boolean(p.alwaysOnTop), syncNativeWindow);
 
     const hasProgress =
@@ -664,6 +696,17 @@ class DioramaApp {
     this.requestShadowRefresh();
     document.querySelectorAll('#weather-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.weather === mode));
     if (saveNow) this.scheduleAutoSave();
+  }
+
+  setSeasonMode(mode, saveNow = true, instant = false) {
+    const norm = normalizeSeasonMode(mode);
+    this.atmosphere.setSeasonMode(norm, instant);
+    this.state.prefs.seasonMode = norm;
+    document.querySelectorAll('#season-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.season === norm));
+    if (saveNow) {
+      this.scheduleAutoSave();
+      this.showToast('🍃', `季节氛围：${SEASON_LABELS[norm]}`);
+    }
   }
 
   applyCompactMode(enabled, callNative = true) {
@@ -1110,13 +1153,16 @@ class DioramaApp {
         const next = computeNextCycleStep(
           this.atmosphere.timeMode,
           this.atmosphere.weatherMode,
-          this.state.prefs.autoCycleMode
+          this.state.prefs.autoCycleMode,
+          this.atmosphere.seasonMode
         );
         if (next.timeChanged) this.setTimeMode(next.timeMode, false);
         if (next.weatherChanged) this.setWeatherMode(next.weatherMode, false);
+        if (next.seasonChanged) this.setSeasonMode(next.seasonMode, false, false);
         this.scheduleAutoSave();
         const hint = [
           next.timeChanged ? TIME_LABELS[next.timeMode] : '',
+          next.seasonChanged ? SEASON_LABELS[next.seasonMode] : '',
           next.weatherChanged ? WEATHER_LABELS[next.weatherMode] : '',
         ].filter(Boolean).join(' · ');
         if (hint) this.showToast('🔄', `时序流转：${hint}`);

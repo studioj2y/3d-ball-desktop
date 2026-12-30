@@ -551,7 +551,60 @@ const _TR_VILLAGER_GEO_CACHE = new Array(_TS_VILLAGER_THEMES.length).fill(null);
 let _TR_VILLAGER_SHADOW_GEO = null;
 let _TR_PHONE_PROP_GEO = null;
 let _TR_DRINK_PROP_GEO = null;
+let _TR_UMBRELLA_PROP_GEO = null;
+let _TR_FOOTPRINT_GEO = null;
 let _TR_FLASH_TEX = null;
+
+export const _TR_UMBRELLA_PALETTE = [
+  '#e26b5c',
+  '#5d82ab',
+  '#f0a6b7',
+  '#f5ecd6',
+  '#84b08a',
+  '#e5bd67',
+];
+
+export function _trGetUmbrellaPropGeo() {
+  if (_TR_UMBRELLA_PROP_GEO) return _TR_UMBRELLA_PROP_GEO;
+  const parts = [];
+  const mats = [];
+  const mk = hex => {
+    const m = new THREE.MeshBasicMaterial({ color: hex });
+    mats.push(m);
+    return m;
+  };
+  // 淡彩和纸伞盖（白色顶点色，运行期由 InstancedMesh instanceColor 赋予每把伞独特色调）
+  const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.115, 0.056, 8, 1, false), mk('#ffffff'));
+  canopy.position.set(0, 0.142, 0);
+  parts.push(canopy);
+  // 素木伞尖与细木伞柄（乘暖灰保持木质感）
+  const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.009, 0.018, 6), mk('#7a5b44'));
+  tip.position.set(0, 0.175, 0);
+  parts.push(tip);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.0045, 0.0045, 0.135, 6), mk('#6b4f3a'));
+  shaft.position.set(0, 0.068, 0);
+  parts.push(shaft);
+
+  const dummyMat = new THREE.MeshBasicMaterial();
+  const merged = _trMergeMeshes(parts, dummyMat, true);
+  dummyMat.dispose();
+  for (const m of mats) m.dispose();
+  if (merged?.geometry) {
+    merged.geometry.userData.sharedCache = true;
+    _TR_UMBRELLA_PROP_GEO = merged.geometry;
+  }
+  return _TR_UMBRELLA_PROP_GEO;
+}
+
+export function _trGetSnowFootprintGeo() {
+  if (_TR_FOOTPRINT_GEO) return _TR_FOOTPRINT_GEO;
+  const geo = new THREE.CircleGeometry(0.022, 8);
+  geo.rotateX(-Math.PI / 2);
+  geo.scale(0.68, 1, 1.35);
+  geo.userData.sharedCache = true;
+  _TR_FOOTPRINT_GEO = geo;
+  return _TR_FOOTPRINT_GEO;
+}
 
 export function _trGetPhonePropGeo() {
   if (_TR_PHONE_PROP_GEO) return _TR_PHONE_PROP_GEO;

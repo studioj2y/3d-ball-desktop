@@ -292,6 +292,22 @@ function _mbAddCoastalShoreDecor(state, gx, gz, landDirs, group, assets) {
     }
   }
 
+  // 分支 0B（约 10% 且紧邻 1 级平缓海岸）：临海木质小钓台（全 _NoCast 零阴影面）
+  if (nb && nb.level === 1 && !state.getTile(gx, gz)?.road && rType >= 0.39 && rType < 0.49) {
+    const pierGrp = new THREE.Group();
+    const pierRes = instantiateModelIntoGroup('prop_fishing_pier', pierGrp, assets, {
+      interactType: '',
+      disableRaycast: true,
+    });
+    if (pierRes.ok) {
+      pierGrp.position.set(info.dx * 0.30, WATER_Y + 0.004, info.dz * 0.30);
+      // 栈板沿局部 +Z/-Z 延伸，朝向远离岸边海面伸出
+      pierGrp.rotation.y = dir === DIR_S ? Math.PI : (dir === DIR_N ? 0 : (dir === DIR_E ? -Math.PI * 0.5 : Math.PI * 0.5));
+      group.add(pierGrp);
+      return;
+    }
+  }
+
   // 分支 A（约 50%）：随机分布位置与随机大小的海蚀礁石
   if (rType < 0.65) {
     const rockGeo = assets.geo('sea_rock_poly', () => new THREE.DodecahedronGeometry(0.14, 0));
@@ -1457,8 +1473,9 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
     if (hasStarlightCape) {
       _mbAttachStarlightCapeRoadProps(group, y, capeDir, gx, gz, assets, sharedEdge, hasPoleConflict);
     }
-  } else if (!hasFestival && !hasSakuraApproach && !tile.trackMask && _mbCoastalRand(gx, gz, 88) < 0.36) {
-    // 宁静海滨石板路海侧：自动点缀观景木长椅 + 复古鹅颈海岸路灯（全 _NoCast、静态合批零 Draw Call）
+  } else if (!hasFestival && !hasSakuraApproach && !tile.trackMask) {
+    const rRoadProp = _mbCoastalRand(gx, gz, 88);
+    // 1. 宁静海滨石板路海侧（约 36%）：观景木长椅 + 复古鹅颈海岸路灯（全 _NoCast）
     let seaDir = null;
     for (const dir of DIRS) {
       const info = DIR_INFO[dir];
@@ -1468,7 +1485,7 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
         break;
       }
     }
-    if (seaDir) {
+    if (seaDir && rRoadProp < 0.36) {
       const benchGrp = new THREE.Group();
       const benchRes = instantiateModelIntoGroup('prop_coastal_bench', benchGrp, assets, {
         interactType: '',
@@ -1479,6 +1496,63 @@ function buildRoadPart(state, gx, gz, tile, group, assets, sceneContext = null) 
         benchGrp.position.set(sInfo.dx * 0.34, y + 0.015, sInfo.dz * 0.34);
         benchGrp.rotation.y = seaDir === DIR_S ? 0 : (seaDir === DIR_N ? Math.PI : (seaDir === DIR_E ? Math.PI * 0.5 : -Math.PI * 0.5));
         group.add(benchGrp);
+        return;
+      }
+    }
+
+    // 2. 高地山道（Lv.2 / Lv.3 安静石板路，约 28%）：苔藓石地藏小龛（全 _NoCast）
+    if (tile.level >= 2 && rRoadProp >= 0.42 && rRoadProp < 0.70) {
+      let sideDir = null;
+      for (const dir of DIRS) {
+        const info = DIR_INFO[dir];
+        const nb = state.getTile(gx + info.dx, gz + info.dz);
+        if (nb && nb.level >= tile.level && !nb.road && !nb.trackMask) {
+          sideDir = dir;
+          break;
+        }
+      }
+      if (sideDir) {
+        const jizoGrp = new THREE.Group();
+        const jizoRes = instantiateModelIntoGroup('prop_hillside_jizo', jizoGrp, assets, {
+          interactType: '',
+          disableRaycast: true,
+        });
+        if (jizoRes.ok) {
+          const jInfo = DIR_INFO[sideDir];
+          jizoGrp.position.set(jInfo.dx * 0.34, y + 0.015, jInfo.dz * 0.34);
+          // 面向路中央
+          jizoGrp.rotation.y = sideDir === DIR_S ? Math.PI : (sideDir === DIR_N ? 0 : (sideDir === DIR_E ? -Math.PI * 0.5 : Math.PI * 0.5));
+          group.add(jizoGrp);
+          return;
+        }
+      }
+    }
+
+    // 3. 町屋/车站旁安静街角石板路（约 26%）：昭和圆筒红邮筒 + 绣球木花槽（全 _NoCast）
+    if (tile.level === 1 && rRoadProp >= 0.54 && rRoadProp < 0.80) {
+      let buildingDir = null;
+      for (const dir of DIRS) {
+        const info = DIR_INFO[dir];
+        const nb = state.getTile(gx + info.dx, gz + info.dz);
+        if (nb && nb.level === tile.level && nb.building && (nb.building.type === 'house' || nb.building.type === 'station')) {
+          buildingDir = dir;
+          break;
+        }
+      }
+      if (buildingDir) {
+        const postGrp = new THREE.Group();
+        const postRes = instantiateModelIntoGroup('prop_corner_postbox', postGrp, assets, {
+          interactType: '',
+          disableRaycast: true,
+        });
+        if (postRes.ok) {
+          const pInfo = DIR_INFO[buildingDir];
+          const tx = -pInfo.dz;
+          const tz = pInfo.dx;
+          postGrp.position.set(pInfo.dx * 0.32 + tx * 0.24, y + 0.015, pInfo.dz * 0.32 + tz * 0.24);
+          postGrp.rotation.y = buildingDir === DIR_S ? Math.PI : (buildingDir === DIR_N ? 0 : (buildingDir === DIR_E ? -Math.PI * 0.5 : Math.PI * 0.5));
+          group.add(postGrp);
+        }
       }
     }
   }

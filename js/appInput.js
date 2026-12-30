@@ -291,6 +291,14 @@ export function installAppInputMethods(proto) {
         });
       });
 
+      document.querySelectorAll('#season-seg .seg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          this.autoCycleElapsed = 0;
+          this.setSeasonMode(btn.dataset.season, true);
+          this.audio.unlock();
+        });
+      });
+
       // 右上角与右下角弹层互斥管理（氛围 / 设置 / 电车面板）
       const togglePopover = (popId, btnId, onOpen) => {
         const pop = document.getElementById(popId);
@@ -484,6 +492,11 @@ export function installAppInputMethods(proto) {
         document.getElementById('btn-dof-toggle')?.classList.toggle('active', next);
         this.scheduleAutoSave();
         this.showToast('📷', next ? '已开启微缩浅景深镜头' : '已切换为全域清晰对焦');
+      });
+
+      // 手动画质档位切换
+      document.getElementById('sel-quality-mode')?.addEventListener('change', e => {
+        this.setQualityMode(e.target.value, true);
       });
 
       document.getElementById('train-skin-select').addEventListener('change', e => {

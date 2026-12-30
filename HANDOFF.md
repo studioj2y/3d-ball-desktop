@@ -34,6 +34,15 @@
 
 ## 当前进度与本轮完成项
 
+- **设置面板手动画质锁档 + P1 内容深度扩展（3 套新 Blender 小件 / 四季氛围 / 天气游客反应）+ 2K 封面重拍全部落地**：
+  - **手动画质档位切换**：`js/motionAndQuality.js` 扩展 `QUALITY_MODES` 与 `AdaptiveQualityGovernor.setQualityMode()`，设置弹层（`#settings-popover`）新增「自动适配 / 高清手绘 / 均衡流畅 / 轻享省电」下拉选择器与实时生效状态读数；手动锁档期间屏蔽自适应升降档，并写入 `WorldState.prefs.qualityMode` 持久化向后兼容旧存档。
+  - **3 套新微缩 Blender 装饰小件（全 `_NoCast` 零阴影面 + 静态合批零增 Draw Call，原始合计仅 78 KB）**：
+    - `assets/models/prop_corner_postbox.glb`（28 KB / 236 面 / 0 阴影面；街角昭和圆筒红邮筒 + 绣球木花槽，自动点缀在町屋/车站旁石板路角）
+    - `assets/models/prop_fishing_pier.glb`（24 KB / 264 面 / 0 阴影面；临海木质小钓台 + 红白救生圈与鱼箱，自动点缀在浅滩岸角）
+    - `assets/models/prop_hillside_jizo.glb`（26 KB / 220 面 / 0 阴影面；山道苔藓石地藏小龛 + 朱红围兜与供花，自动点缀在 Lv.2/Lv.3 高地石板路侧）
+  - **独立四季调色板氛围（`spring / summer / autumn / winter`）**：`js/meshMaterials.js` + `js/atmosphere.js` 实现零网格重建、零增 Draw Call 的草地/树冠/海面/日光季节色温平滑插值，顶部 `#atmo-popover` 新增 `#season-seg` 四季按钮组并与「日夜 + 四季」自动轮换联动，持久化至 `WorldState.prefs.seasonMode`。
+  - **天气 × 游客生态反应**：`js/uxHelpers.js` + `js/trainModels.js` + `js/trainSystem.js` 落地雨天淡彩和纸伞（单一 `InstancedMesh` 6 色分配、零阴影、略提速且暂停拍照喝水）、雪天石板路淡青灰小脚印（96 槽位环形缓冲 `InstancedMesh`、`depthWrite=false` 7 秒平滑消隐）与黄昏临海驻足看夕阳行为（`🌇`/`✨`/`🌊` 暖心气泡）；Intel UHD 620 雨天 24 位撑伞游客实测锁定 **60 fps（P50 = 16.7 ms、P90 = 17.2 ms）**，静态合批维持 `47` Draw Call。
+  - **2K 开场 3D 主视觉封面重拍**：升级 `scripts/render_intro_hero.mjs` 完整加载全岛 **16 套 Blender 资产**（4 地标 + 3 列车 + 4 町屋 + 5 装饰小件）2K 超采样 + 4×MSAA 重拍，经 `pack_intro_art.py` 刷新 `js/introArtData.js`（318.7 KB）；原版 2D 淡水彩旅人立绘与明信片经 A/B 实样对比后确认保留不动。
 - **P1 町屋四变体 + 海边装饰小件 Blender 升级与 5 条性能护栏全部落地**：
   - 编写可复用脚本 `scripts/blender/build_houses_and_props.py`（全哑光手造折面 + 自动 `_NoCast` 阴影分级拆分 + 100% 复用既有 `shiooto_*` 材质与动态 `shiooto_roof`），生成 6 套 Ch1 轻量 GLB（原始合计仅 315 KB）并全部纳入 Git 与单文件打包：
     - `assets/models/house_machiya_2f.glb`（66 KB / 788 面 / 仅 **116 阴影面**；木造二层町屋，出挑木格栏阳台 + 阶梯腰檐 + 朱红暖帘 + 暖光提灯 + `CatOrigin` 屋脊猫锚点）
@@ -71,17 +80,13 @@
 
 ## 下一步优先事项
 
-1. **体验全岛 13 套 Blender 资产实机风貌（4 地标 + 3 列车 + 4 町屋变体 + 2 海边小件）**：
-   - 打开 `dist/web-preview/index.html`（完整版含全部 13 套 Blender 模型）与 `dist/web-demo/index.html`（Demo 版含第 1 章全部 9 套资产并物理裁剪第 2/3 章地标与蒸汽机车）检查整体小镇街景与海滨质感。
-   - **下一优先级推荐**：
-     1. **设置面板手动画质档位切换（自动 / 高清手绘 / 均衡流畅 / 轻享省电）**：低风险高体验收益，让玩家在核显/独显/手机上均可按偏好锁档。
-     2. **旅人立绘与明信片原创手绘替代方案（P2 收尾）**：逐步替换早期 AI 生成的 2D 旅人立绘与明信片，完成全栈原创合规闭环。
-     3. **商业化发行前再迁 Electron（P3）**：基于已预留的 `createElectronPlatformDriver` 对接 `steamworks.js`、手柄与英日双语本地化。
-2. **中长期产品化主线（按风险优先级）**：
-   - **P1 内容深度与建造表达力**：扩展建筑变体/装饰小件/更多涌现场景（雪祭、花火、港市扩展）与季节轮换（保持零数值原则）。
-   - **P2 美术原创化与合规**：电车外观原创化；逐步规划旅人立绘与明信片的原创手绘替代方案；补充设置面板手动画质档位切换（自动/高清/均衡/流畅）。
-   - **P3 商业化发行前再迁 Electron**：利用已建好的 `createElectronPlatformDriver` 对接 Electron preload IPC、`steamworks.js`（成就/云存档/覆盖层）、手柄与英日双语本地化。
-3. **既有路线图与后期确认项**：详见 `docs/roadmap/2026-12-18-future-directions.md`。
+1. **体验全岛 16 套 Blender 资产、手动画质锁档、四季氛围与雨雪游客互动**：
+   - 打开 `dist/web-preview/index.html`（完整版 `8.64 MB`，含全部 16 套 Blender 模型与全新 2K 封面）与 `dist/web-demo/index.html`（Demo 版 `6.67 MB`，含第 1 章全部 12 套资产）验收实机体验。
+   - **下一优先级推荐**（详见 `docs/roadmap/2026-12-18-future-directions.md`）：
+     1. **桌面伴侣 / 观赏导演镜头模式（路线图 A）**：闲置自动在环绕、跟车、附身游客与场景高潮间温柔运镜，任意输入即刻交还控制权。
+     2. **空间化声景（路线图 B）**：基于 Web Audio `PannerNode` 让祭典太鼓、樱花风铃、温泉水声、海浪与车站广播随镜头远近流动。
+     3. **商业化发行前再迁 Electron（P3）**：基于已预留的 `createElectronPlatformDriver` 对接 `steamworks.js`、手柄与英日双语本地化；如届时需 2D 零 AI 合规，再按现有淡彩风格约稿人类画师替换 10 头像 + 15 明信片。
+2. **既有路线图与后期确认项**：详见 `docs/roadmap/2026-12-18-future-directions.md`。
 
 ---
 

@@ -27,6 +27,7 @@ const MIME = {
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.glb': 'model/gltf-binary',
   '.ico': 'image/x-icon',
   '.m4a': 'audio/mp4',
   '.mp3': 'audio/mpeg',
@@ -125,7 +126,7 @@ async function main() {
       deviceScaleFactor: 1.3333333,
       mobile: false,
     });
-    await send('Page.navigate', { url: `http://127.0.0.1:${port}/index.html?skipIntro=1` });
+    await send('Page.navigate', { url: `http://127.0.0.1:${port}/dist/web-preview/index.html?skipIntro=1` });
     await new Promise(r => setTimeout(r, 2500));
 
     for (let i = 0; i < 40; i++) {
@@ -139,6 +140,21 @@ async function main() {
       const parsed = JSON.parse(${JSON.stringify(fixture)});
       if (!app.state.deserialize(parsed)) {
         throw new Error('Failed to deserialize smoke_island.json');
+      }
+      // 丰富町屋街区以在 2K 封面中完整呈现全部 16 套 Blender 原创微缩资产（4 地标 + 3 电车 + 4 町屋 + 5 装饰小件）
+      const houseSpots = [
+        [5, 6, 'wood', 2, 0],
+        [6, 6, 'sakura', 1, 0],
+        [7, 6, 'slate', 1, 1],
+        [8, 6, 'vermilion', 1, 2],
+      ];
+      for (const [hx, hz, col, fl, vr] of houseSpots) {
+        const ht = app.state.getTile(hx, hz);
+        if (ht && ht.level >= 1 && !ht.trackMask && (!ht.building || ht.building.type === 'house')) {
+          ht.road = false;
+          ht.nature = null;
+          ht.building = { type: 'house', color: col, floors: fl, variant: vr };
+        }
       }
       app.applyLoadedStateAndPrefs(false);
 
@@ -168,6 +184,7 @@ async function main() {
       // Bright clear coastal morning with soft drifting sakura petals & warm sunlight
       app.setTimeMode('day', true);
       app.setWeatherMode('sakura', true);
+      app.setSeasonMode?.('spring', false, true);
 
       // Step simulation forward until the tram glides nicely along the front coastal trestle bridge
       for (let i = 0; i < 240; i++) {

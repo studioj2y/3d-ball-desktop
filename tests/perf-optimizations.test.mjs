@@ -6,7 +6,10 @@ import {
   AdaptiveQualityGovernor,
   detectInitialQualityTier,
   computeRenderScale,
+  QUALITY_MODES,
+  normalizeQualityMode,
 } from '../js/motionAndQuality.js';
+import { WorldState } from '../js/worldState.js';
 import { GRID_SIZE } from '../js/constants.js';
 
 registerHooks({
@@ -164,4 +167,60 @@ test('AtmosphereSystem.setShadowMapSize updates shadow resolution idempotently a
   for (const pl of atmo.townLights) {
     assert.equal(pl.visible, true);
   }
+});
+
+test('normalizeQualityMode validates allowed modes and falls back to auto', () => {
+  assert.deepEqual(QUALITY_MODES, ['auto', 'high', 'balanced', 'lite']);
+  assert.equal(normalizeQualityMode('high'), 'high');
+  assert.equal(normalizeQualityMode('balanced'), 'balanced');
+  assert.equal(normalizeQualityMode('lite'), 'lite');
+  assert.equal(normalizeQualityMode('auto'), 'auto');
+  assert.equal(normalizeQualityMode('ultra'), 'auto');
+  assert.equal(normalizeQualityMode(undefined), 'auto');
+  assert.equal(normalizeQualityMode(null), 'auto');
+});
+
+test('AdaptiveQualityGovernor manual quality lock overrides recordFrame and compactMode, and resumes cleanly in auto', () => {
+  const gov = new AdaptiveQualityGovernor({ initialTier: 2, compactMode: false });
+  gov.settleFrames = 0;
+
+  const lockedHigh = gov.setQualityMode('high');
+  assert.equal(lockedHigh.changed, true);
+  assert.equal(lockedHigh.tier, 3);
+  assert.equal(lockedHigh.mode, 'high');
+  assert.equal(lockedHigh.isManual, true);
+  for (let i = 0; i < 24; i++) {
+    const res = gov.recordFrame(75);
+    assert.equal(res.changed, false);
+    assert.equal(res.tier, 3);
+  }
+
+  const compactWhileLocked = gov.setCompactMode(true);
+  assert.equal(compactWhileLocked.tier, 3);
+  assert.equal(compactWhileLocked.isManual, true);
+
+  const lockedLite = gov.setQualityMode('lite');
+  assert.equal(lockedLite.changed, true);
+  assert.equal(lockedLite.tier, 1);
+  gov.cooldownFrames = 5;
+  for (let i = 0; i < 30; i++) {
+    const res = gov.recordFrame(12);
+    assert.equal(res.changed, false);
+    assert.equal(res.tier, 1);
+  }
+
+  const resumed = gov.setQualityMode('auto', 3);
+  assert.equal(resumed.mode, 'auto');
+  assert.equal(resumed.isManual, false);
+  assert.equal(resumed.tier, 2);
+});
+
+test('WorldState.mergePrefs persists valid qualityMode and defaults missing legacy prefs to auto', () => {
+  const st = new WorldState('test_quality_prefs');
+  st.initBlank();
+  assert.equal(st.prefs.qualityMode, 'auto');
+  assert.equal(st.mergePrefs({}).qualityMode, 'auto');
+  assert.equal(st.mergePrefs({ qualityMode: 'invalid' }).qualityMode, 'auto');
+  assert.equal(st.mergePrefs({ qualityMode: 'high' }).qualityMode, 'high');
+  assert.equal(st.mergePrefs({ qualityMode: 'lite' }).qualityMode, 'lite');
 });

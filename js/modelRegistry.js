@@ -74,6 +74,21 @@ export const MODEL_ASSET_MANIFEST = {
     url: './assets/models/prop_fishing_boat.glb',
     toolId: null,
   },
+  prop_corner_postbox: {
+    id: 'prop_corner_postbox',
+    url: './assets/models/prop_corner_postbox.glb',
+    toolId: null,
+  },
+  prop_fishing_pier: {
+    id: 'prop_fishing_pier',
+    url: './assets/models/prop_fishing_pier.glb',
+    toolId: null,
+  },
+  prop_hillside_jizo: {
+    id: 'prop_hillside_jizo',
+    url: './assets/models/prop_hillside_jizo.glb',
+    toolId: null,
+  },
 };
 
 const _MR_TEMPLATES = new Map();

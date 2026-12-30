@@ -2,7 +2,35 @@ import * as THREE from 'three';
 import { GRID_SIZE, TILE_SIZE, HALF_GRID, LEVEL_H, WATER_Y } from './constants.js';
 import { gridToWorld, isInsideBottle, BOTTLE_RADIUS } from './railGraph.js';
 import { mergeStaticGroupByMaterial, applyWatercolorToon } from './meshBuilder.js';
+import { applySeasonMaterialTints } from './meshMaterials.js';
 import { pickTownLightPositions } from './uxHelpers.js';
+
+export const SEASON_PRESETS = {
+  spring: {
+    grassTint: new THREE.Color('#ffffff'),
+    foliageTint: new THREE.Color('#ffffff'),
+    waterTint: new THREE.Color('#ffffff'),
+    sunTint: new THREE.Color('#ffffff'),
+  },
+  summer: {
+    grassTint: new THREE.Color('#eefce6'),
+    foliageTint: new THREE.Color('#f0fde8'),
+    waterTint: new THREE.Color('#e2f9ff'),
+    sunTint: new THREE.Color('#fff9ec'),
+  },
+  autumn: {
+    grassTint: new THREE.Color('#f2d9a8'),
+    foliageTint: new THREE.Color('#f7c99a'),
+    waterTint: new THREE.Color('#d8e4f0'),
+    sunTint: new THREE.Color('#ffebd0'),
+  },
+  winter: {
+    grassTint: new THREE.Color('#dce9ee'),
+    foliageTint: new THREE.Color('#dde8ef'),
+    waterTint: new THREE.Color('#d6e7f2'),
+    sunTint: new THREE.Color('#f2f7ff'),
+  },
+};
 
 export function computeNearCameraScale(px, py, pz, camPos, innerDist = 0.75, outerDist = 1.65) {
   if (
@@ -184,6 +212,14 @@ export class AtmosphereSystem {
 
     this.timeMode = 'day';
     this.weatherMode = 'sakura';
+    this.seasonMode = 'spring';
+    this._curGrassTint = SEASON_PRESETS.spring.grassTint.clone();
+    this._curFoliageTint = SEASON_PRESETS.spring.foliageTint.clone();
+    this._curWaterTint = SEASON_PRESETS.spring.waterTint.clone();
+    this._curSunTint = SEASON_PRESETS.spring.sunTint.clone();
+    this._tmpTargetWater = new THREE.Color();
+    this._tmpTargetSun = new THREE.Color();
+    this._seasonConverged = true;
     this.currentNightAmt = 0;
     this.currentSunsetAmt = 0;
     this._timeConverged = false;
@@ -705,6 +741,22 @@ export class AtmosphereSystem {
     }
   }
 
+  setSeasonMode(mode, instant = false) {
+    const next = SEASON_PRESETS[mode] ? mode : 'spring';
+    this.seasonMode = next;
+    this._seasonConverged = false;
+    this._timeConverged = false;
+    if (instant) {
+      const sp = SEASON_PRESETS[next];
+      this._curGrassTint.copy(sp.grassTint);
+      this._curFoliageTint.copy(sp.foliageTint);
+      this._curWaterTint.copy(sp.waterTint);
+      this._curSunTint.copy(sp.sunTint);
+      applySeasonMaterialTints(this.assets, this._curGrassTint, this._curFoliageTint);
+      this._seasonConverged = true;
+    }
+  }
+
   setWeatherMode(mode) {
     this.weatherMode = mode;
     for (let i = 0; i < this.weatherParticles.length; i++) {
@@ -859,14 +911,39 @@ export class AtmosphereSystem {
 
   update(dt, time, cameraPos = null, state = null) {
     const target = TIME_PRESETS[this.timeMode] || TIME_PRESETS.day;
+    const seasonTarget = SEASON_PRESETS[this.seasonMode] || SEASON_PRESETS.spring;
+
+    if (!this._seasonConverged) {
+      const sLerp = Math.min(1, dt * 3.2);
+      this._curGrassTint.lerp(seasonTarget.grassTint, sLerp);
+      this._curFoliageTint.lerp(seasonTarget.foliageTint, sLerp);
+      this._curWaterTint.lerp(seasonTarget.waterTint, sLerp);
+      this._curSunTint.lerp(seasonTarget.sunTint, sLerp);
+      if (
+        Math.abs(this._curGrassTint.r - seasonTarget.grassTint.r) < 0.003 &&
+        Math.abs(this._curGrassTint.g - seasonTarget.grassTint.g) < 0.003 &&
+        Math.abs(this._curGrassTint.b - seasonTarget.grassTint.b) < 0.003
+      ) {
+        this._curGrassTint.copy(seasonTarget.grassTint);
+        this._curFoliageTint.copy(seasonTarget.foliageTint);
+        this._curWaterTint.copy(seasonTarget.waterTint);
+        this._curSunTint.copy(seasonTarget.sunTint);
+        this._seasonConverged = true;
+      }
+      applySeasonMaterialTints(this.assets, this._curGrassTint, this._curFoliageTint);
+      this._timeConverged = false;
+    }
+
     if (!this._timeConverged) {
       const lerpSpeed = Math.min(1, dt * 4.2);
+      this._tmpTargetSun.copy(target.sunColor).multiply(this._curSunTint);
+      this._tmpTargetWater.copy(target.waterColor).multiply(this._curWaterTint);
       this.skyMat.uniforms.uTopColor.value.lerp(target.skyTop, lerpSpeed);
       this.skyMat.uniforms.uMidColor.value.lerp(target.skyMid, lerpSpeed);
       this.skyMat.uniforms.uBotColor.value.lerp(target.skyBot, lerpSpeed);
       this.scene.background.lerp(target.skyMid, lerpSpeed);
       this.scene.fog.color.lerp(target.fog, lerpSpeed);
-      this.dirLight.color.lerp(target.sunColor, lerpSpeed);
+      this.dirLight.color.lerp(this._tmpTargetSun, lerpSpeed);
       this.dirLight.intensity += (target.sunIntensity - this.dirLight.intensity) * lerpSpeed;
       this._sunOffset.lerp(target.sunPos, lerpSpeed);
       this._shadowTarget.position.copy(this._shadowCenter);
@@ -874,7 +951,7 @@ export class AtmosphereSystem {
       this.hemiLight.color.lerp(target.hemiSky, lerpSpeed);
       this.hemiLight.groundColor.lerp(target.hemiGround, lerpSpeed);
       this.hemiLight.intensity += (target.hemiIntensity - this.hemiLight.intensity) * lerpSpeed;
-      this.waterMat.color.lerp(target.waterColor, lerpSpeed);
+      this.waterMat.color.lerp(this._tmpTargetWater, lerpSpeed);
       this.cloudMat.color.lerp(target.cloudColor, lerpSpeed);
       this.sunBeamMat.uniforms.uColor.value.lerp(target.beamColor, lerpSpeed);
       this.sunBeamMat.uniforms.uOpacity.value += (target.beamAlpha - this.sunBeamMat.uniforms.uOpacity.value) * lerpSpeed;
@@ -894,6 +971,7 @@ export class AtmosphereSystem {
       }
 
       if (
+        this._seasonConverged &&
         Math.abs(target.nightAmt - this.currentNightAmt) < 0.004 &&
         Math.abs((target.sunsetAmt || 0) - this.currentSunsetAmt) < 0.004 &&
         this._sunOffset.distanceToSquared(target.sunPos) < 1e-3
@@ -906,13 +984,13 @@ export class AtmosphereSystem {
         this.skyMat.uniforms.uBotColor.value.copy(target.skyBot);
         this.scene.background.copy(target.skyMid);
         this.scene.fog.color.copy(target.fog);
-        this.dirLight.color.copy(target.sunColor);
+        this.dirLight.color.copy(this._tmpTargetSun);
         this.dirLight.intensity = target.sunIntensity;
         this.dirLight.position.copy(this._shadowCenter).add(this._sunOffset);
         this.hemiLight.color.copy(target.hemiSky);
         this.hemiLight.groundColor.copy(target.hemiGround);
         this.hemiLight.intensity = target.hemiIntensity;
-        this.waterMat.color.copy(target.waterColor);
+        this.waterMat.color.copy(this._tmpTargetWater);
         this.cloudMat.color.copy(target.cloudColor);
         this.sunBeamMat.uniforms.uColor.value.copy(target.beamColor);
         this.sunBeamMat.uniforms.uOpacity.value = target.beamAlpha;

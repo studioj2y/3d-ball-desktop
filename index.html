@@ -126,6 +126,15 @@
           <button class="seg-btn" data-weather="snow" title="轻雪">❄️</button>
         </div>
       </div>
+      <div class="atmo-row">
+        <span class="atmo-label">季节</span>
+        <div class="seg-group" id="season-seg" title="切换四季色调氛围">
+          <button class="seg-btn active" data-season="spring" title="春 · 樱风">🌸</button>
+          <button class="seg-btn" data-season="summer" title="夏 · 潮音">☀️</button>
+          <button class="seg-btn" data-season="autumn" title="秋 · 红叶">🍁</button>
+          <button class="seg-btn" data-season="winter" title="冬 · 雪见">❄️</button>
+        </div>
+      </div>
       <div class="pop-sep"></div>
       <div class="cycle-header-row">
         <label class="cycle-check-row">
@@ -167,6 +176,17 @@
         <span><input type="checkbox" id="chk-mus" checked /> 海滨 BGM</span>
         <input type="range" id="rng-mus" min="0" max="1" step="0.05" value="0.36" />
       </label>
+      <div class="pop-sep"></div>
+      <label class="cycle-select-row quality-select-row" title="选择自动适配或手动锁定画面档位">
+        <span>🎨 画质档位</span>
+        <select id="sel-quality-mode" class="wood-select">
+          <option value="auto">自动适配</option>
+          <option value="high">高清手绘</option>
+          <option value="balanced">均衡流畅</option>
+          <option value="lite">轻享省电</option>
+        </select>
+      </label>
+      <div id="quality-status-readout" class="quality-status-readout">当前：自动 · 均衡流畅</div>
       <div class="pop-sep"></div>
       <label class="settings-check-row">
         <input type="checkbox" id="chk-free-build" />

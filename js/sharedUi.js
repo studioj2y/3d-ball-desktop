@@ -12,6 +12,7 @@ import { getEditionConfig, getEligibleWishes, isDemoEdition } from './editionCon
 
 export const TIME_CYCLE_SEQ = ['day', 'sunset', 'night'];
 export const WEATHER_CYCLE_SEQ = ['sakura', 'clear', 'rain', 'snow'];
+export const SEASON_CYCLE_SEQ = ['spring', 'summer', 'autumn', 'winter'];
 
 export const TIME_LABELS = {
   day: '🌤️ 晴晨光影',
@@ -26,9 +27,22 @@ export const WEATHER_LABELS = {
   snow: '❄️ 冬日轻雪',
 };
 
-export function computeNextCycleStep(curTime, curWeather, cycleMode = 'both') {
+export const SEASON_LABELS = {
+  spring: '🌸 春 · 樱风',
+  summer: '☀️ 夏 · 潮音',
+  autumn: '🍁 秋 · 红叶',
+  winter: '❄️ 冬 · 雪见',
+};
+
+export function normalizeSeasonMode(raw) {
+  return SEASON_CYCLE_SEQ.includes(raw) ? raw : 'spring';
+}
+
+export function computeNextCycleStep(curTime, curWeather, cycleMode = 'both', curSeason = 'spring') {
   let nextTime = curTime;
   let nextWeather = curWeather;
+  const safeSeason = normalizeSeasonMode(curSeason);
+  let nextSeason = safeSeason;
 
   if (cycleMode === 'time') {
     const ti = TIME_CYCLE_SEQ.indexOf(curTime);
@@ -36,6 +50,8 @@ export function computeNextCycleStep(curTime, curWeather, cycleMode = 'both') {
   } else if (cycleMode === 'season') {
     const wi = WEATHER_CYCLE_SEQ.indexOf(curWeather);
     nextWeather = WEATHER_CYCLE_SEQ[(wi + 1) % WEATHER_CYCLE_SEQ.length];
+    const si = SEASON_CYCLE_SEQ.indexOf(safeSeason);
+    nextSeason = SEASON_CYCLE_SEQ[(si + 1) % SEASON_CYCLE_SEQ.length];
   } else {
     // 日夜 + 四季联动：每轮走完 昼->暮->夜 后切入下一季节的清晨
     const ti = TIME_CYCLE_SEQ.indexOf(curTime);
@@ -44,14 +60,18 @@ export function computeNextCycleStep(curTime, curWeather, cycleMode = 'both') {
     if (nextTi === 0) {
       const wi = WEATHER_CYCLE_SEQ.indexOf(curWeather);
       nextWeather = WEATHER_CYCLE_SEQ[(wi + 1) % WEATHER_CYCLE_SEQ.length];
+      const si = SEASON_CYCLE_SEQ.indexOf(safeSeason);
+      nextSeason = SEASON_CYCLE_SEQ[(si + 1) % SEASON_CYCLE_SEQ.length];
     }
   }
 
   return {
     timeMode: nextTime,
     weatherMode: nextWeather,
+    seasonMode: nextSeason,
     timeChanged: nextTime !== curTime,
     weatherChanged: nextWeather !== curWeather,
+    seasonChanged: nextSeason !== safeSeason,
   };
 }
 

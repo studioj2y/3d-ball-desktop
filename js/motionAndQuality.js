@@ -80,6 +80,18 @@ const _MQ_TIER_PROFILES = {
   },
 };
 
+export const QUALITY_MODES = ['auto', 'high', 'balanced', 'lite'];
+
+export const QUALITY_MODE_TO_TIER = {
+  high: 3,
+  balanced: 2,
+  lite: 1,
+};
+
+export function normalizeQualityMode(raw) {
+  return QUALITY_MODES.includes(raw) ? raw : 'auto';
+}
+
 const _MQ_INTEGRATED_GPU_RE = /intel.*(uhd|hd graphics|iris|arc graphics)|radeon\(tm\)\s*graphics|vega\s*[0-9]|swiftshader|llvmpipe|microsoft basic|mali-|adreno/i;
 
 /**
@@ -116,8 +128,15 @@ export class AdaptiveQualityGovernor {
   constructor(opts = {}) {
     this.compactMode = Boolean(opts.compactMode);
     this.maxTier = this.compactMode ? 2 : 3;
-    const init = Number.isFinite(opts.initialTier) ? Number(opts.initialTier) : 3;
-    this.tier = Math.max(1, Math.min(this.maxTier, init));
+    this.autoInitialTier = Number.isFinite(opts.initialTier)
+      ? Math.max(1, Math.min(3, Number(opts.initialTier)))
+      : 3;
+    this.manualMode = normalizeQualityMode(opts.qualityMode);
+    if (this.manualMode !== 'auto') {
+      this.tier = QUALITY_MODE_TO_TIER[this.manualMode] || 2;
+    } else {
+      this.tier = Math.max(1, Math.min(this.maxTier, this.autoInitialTier));
+    }
 
     this.windowFrames = [];
     this.windowSize = 16;
@@ -128,7 +147,37 @@ export class AdaptiveQualityGovernor {
 
   getProfile() {
     const p = _MQ_TIER_PROFILES[this.tier] || _MQ_TIER_PROFILES[2];
-    return { ...p };
+    return {
+      ...p,
+      mode: this.manualMode,
+      isManual: this.manualMode !== 'auto',
+    };
+  }
+
+  setQualityMode(mode, autoInitialTier = null) {
+    const nextMode = normalizeQualityMode(mode);
+    if (Number.isFinite(autoInitialTier)) {
+      this.autoInitialTier = Math.max(1, Math.min(3, Number(autoInitialTier)));
+    }
+    const prevMode = this.manualMode;
+    const prevTier = this.tier;
+    this.manualMode = nextMode;
+    if (nextMode !== 'auto') {
+      this.tier = QUALITY_MODE_TO_TIER[nextMode] || 2;
+      this.windowFrames.length = 0;
+      this.coolCounter = 0;
+    } else {
+      this.maxTier = this.compactMode ? 2 : 3;
+      this.tier = Math.max(1, Math.min(this.maxTier, this.autoInitialTier));
+      this.settleFrames = 18;
+      this.coolCounter = 0;
+      this.cooldownFrames = 90;
+      this.windowFrames.length = 0;
+    }
+    return {
+      changed: prevMode !== this.manualMode || prevTier !== this.tier,
+      ...this.getProfile(),
+    };
   }
 
   resetSettle(frames = 18) {
@@ -138,6 +187,11 @@ export class AdaptiveQualityGovernor {
 
   setCompactMode(isCompact) {
     const nextCompact = Boolean(isCompact);
+    if (this.manualMode !== 'auto') {
+      this.compactMode = nextCompact;
+      this.maxTier = nextCompact ? 2 : 3;
+      return { changed: false, ...this.getProfile() };
+    }
     if (nextCompact === this.compactMode && this.tier <= (nextCompact ? 2 : 3)) {
       return { changed: false, ...this.getProfile() };
     }
@@ -146,8 +200,8 @@ export class AdaptiveQualityGovernor {
     this.maxTier = nextCompact ? 2 : 3;
     if (nextCompact) {
       this.tier = Math.min(2, this.tier);
-    } else if (this.tier < 3 && this.windowFrames.length === 0) {
-      this.tier = 3;
+    } else if (this.tier < this.autoInitialTier && this.windowFrames.length === 0) {
+      this.tier = this.autoInitialTier;
     }
     this.settleFrames = 18;
     this.coolCounter = 0;
@@ -155,6 +209,9 @@ export class AdaptiveQualityGovernor {
   }
 
   recordFrame(dtMs) {
+    if (this.manualMode !== 'auto') {
+      return { changed: false, ...this.getProfile() };
+    }
     if (!Number.isFinite(dtMs) || dtMs <= 0 || dtMs > 250) {
       return { changed: false, ...this.getProfile() };
     }

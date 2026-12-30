@@ -19,6 +19,8 @@ import {
   pickVillagerProfile,
   computeVillagerLaneOffset,
   stepVillagerBehavior,
+  shouldVillagerHoldUmbrella,
+  shouldEmitSnowFootprint,
   resolveVillagerCollisions,
   shouldYieldAtCrossing,
   pickRideCarIndex,
@@ -29,8 +31,11 @@ import {
 import { TrainCabinRig } from './trainCabinRig.js';
 import {
   _TS_VILLAGER_THEMES,
+  _TR_UMBRELLA_PALETTE,
   _trGetPhonePropGeo,
   _trGetDrinkPropGeo,
+  _trGetUmbrellaPropGeo,
+  _trGetSnowFootprintGeo,
   _trGetFlashTexture,
   _trGetVillagerShadowGeo,
   _trGetVillagerGeo,
@@ -63,6 +68,10 @@ export class TrainAndLifeSystem {
     this.villagerShadowInst = null;
     this.villagerPhoneInst = null;
     this.villagerDrinkInst = null;
+    this.villagerUmbrellaInst = null;
+    this.villagerFootprintInst = null;
+    this.snowFootprints = [];
+    this._snowFootprintCursor = 0;
     this.villagerFlashSprites = [];
     this._lastGlobalEmoteTime = -10;
     this.seagulls = [];
@@ -201,6 +210,10 @@ export class TrainAndLifeSystem {
     this.villagerShadowInst = null;
     this.villagerPhoneInst = null;
     this.villagerDrinkInst = null;
+    this.villagerUmbrellaInst = null;
+    this.villagerFootprintInst = null;
+    this.snowFootprints = [];
+    this._snowFootprintCursor = 0;
     this.villagerFlashSprites = [];
     this.seagulls = [];
     this.gullBodyInst = null;
@@ -253,6 +266,17 @@ export class TrainAndLifeSystem {
         const inFestival = Boolean(sceneContext?.festivalRoads?.has(cellKey));
         const inSnowOnsen = Boolean(sceneContext?.snowOnsenRoads?.has(cellKey));
         const inSakuraApproach = Boolean(sceneContext?.sakuraApproachRoads?.has(cellKey));
+        // 检测该路格是否临海，供黄昏面海看夕阳行为使用
+        let hasSeaView = false;
+        let seaYaw = 0;
+        for (const [dx, dz] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+          const nb = state.getTile(cell.x + dx, cell.z + dz);
+          if (!nb || nb.level === 0) {
+            hasSeaView = true;
+            seaYaw = Math.atan2(dx, dz);
+            break;
+          }
+        }
         const archIdx = (inFestival || inSnowOnsen) ? (prof.isChild ? 7 : 5 + (i % 2)) : prof.archIdx;
         const desc = {
           id: i,
@@ -260,6 +284,12 @@ export class TrainAndLifeSystem {
           isChild: prof.isChild,
           inFestival,
           inSakuraApproach,
+          hasSeaView,
+          seaYaw,
+          strideAccum: 0,
+          footSide: i % 2 === 0 ? 1 : -1,
+          lastFootX: wx,
+          lastFootZ: wz,
           forcedGoal: null,
           scaleXZ: prof.scaleXZ,
           scaleY: prof.scaleY,
@@ -382,6 +412,70 @@ export class TrainAndLifeSystem {
         drinkInst.instanceMatrix.needsUpdate = true;
         this.crittersGroup.add(drinkInst);
         this.villagerDrinkInst = drinkInst;
+      }
+
+      // 雨天淡彩和纸伞（单一 InstancedMesh，零阴影、零射线拦截）
+      const umbrellaGeo = _trGetUmbrellaPropGeo();
+      if (umbrellaGeo) {
+        const umbrellaMat = applyWatercolorToon(
+          new THREE.MeshLambertMaterial({ vertexColors: true }),
+          { vibrant: true }
+        );
+        const umbrellaInst = new THREE.InstancedMesh(umbrellaGeo, umbrellaMat, maxVillagers);
+        umbrellaInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        umbrellaInst.castShadow = false;
+        umbrellaInst.receiveShadow = false;
+        umbrellaInst.frustumCulled = false;
+        umbrellaInst.raycast = () => {};
+        this._dummy.position.set(0, -10, 0);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(0, 0, 0);
+        this._dummy.updateMatrix();
+        const tmpCol = new THREE.Color();
+        for (let i = 0; i < maxVillagers; i++) {
+          umbrellaInst.setMatrixAt(i, this._dummy.matrix);
+          tmpCol.set(_TR_UMBRELLA_PALETTE[i % _TR_UMBRELLA_PALETTE.length]);
+          umbrellaInst.setColorAt(i, tmpCol);
+        }
+        umbrellaInst.instanceMatrix.needsUpdate = true;
+        if (umbrellaInst.instanceColor) umbrellaInst.instanceColor.needsUpdate = true;
+        this.crittersGroup.add(umbrellaInst);
+        this.villagerUmbrellaInst = umbrellaInst;
+      }
+
+      // 雪天淡青灰小脚印（96 槽位环形缓冲 InstancedMesh，不投阴影、不写深度、不拦截拾取）
+      const fpGeo = _trGetSnowFootprintGeo();
+      if (fpGeo) {
+        const maxFp = 96;
+        const fpMat = new THREE.MeshBasicMaterial({
+          color: '#7d97b2',
+          transparent: true,
+          opacity: 0.36,
+          depthWrite: false,
+        });
+        const fpInst = new THREE.InstancedMesh(fpGeo, fpMat, maxFp);
+        fpInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        fpInst.castShadow = false;
+        fpInst.receiveShadow = false;
+        fpInst.frustumCulled = false;
+        fpInst.raycast = () => {};
+        this._dummy.position.set(0, -10, 0);
+        this._dummy.rotation.set(0, 0, 0);
+        this._dummy.scale.set(0, 0, 0);
+        this._dummy.updateMatrix();
+        for (let i = 0; i < maxFp; i++) fpInst.setMatrixAt(i, this._dummy.matrix);
+        fpInst.instanceMatrix.needsUpdate = true;
+        this.crittersGroup.add(fpInst);
+        this.villagerFootprintInst = fpInst;
+        this.snowFootprints = Array.from({ length: maxFp }, () => ({
+          x: 0,
+          y: -10,
+          z: 0,
+          yaw: 0,
+          age: 99,
+          maxAge: 7.0,
+        }));
+        this._snowFootprintCursor = 0;
       }
 
       const flashTex = _trGetFlashTexture();
@@ -1148,6 +1242,10 @@ export class TrainAndLifeSystem {
           if (v.action === 'photo') {
             targetYaw = baseYaw + v.lookSide * (Math.PI * 0.45);
             pitchX = 0.05;
+          } else if (v.action === 'gaze') {
+            targetYaw = v.hasSeaView ? v.seaYaw : (baseYaw + v.lookSide * (Math.PI * 0.5));
+            pitchX = -0.04;
+            waddleZ = Math.sin(v.actionAge * 1.6) * 0.018;
           } else if (v.action === 'drink') {
             targetYaw = baseYaw + v.lookSide * 0.65;
             sip = Math.max(0, Math.sin(v.actionAge * 4.2));
@@ -1205,6 +1303,7 @@ export class TrainAndLifeSystem {
           this.villagerShadowInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
           if (this.villagerPhoneInst) this.villagerPhoneInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
           if (this.villagerDrinkInst) this.villagerDrinkInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+          if (this.villagerUmbrellaInst) this.villagerUmbrellaInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
           continue;
         }
         const px = v.px;
@@ -1261,6 +1360,47 @@ export class TrainAndLifeSystem {
           this.villagerDrinkInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
         }
 
+        if (this.villagerUmbrellaInst) {
+          const holdUmb = shouldVillagerHoldUmbrella(v, envMood.weatherMode);
+          if (holdUmb) {
+            const uScale = v.scaleXZ * 1.05;
+            this._dummy.position.set(px + fwdX * 0.015 * v.scaleXZ, py + 0.135 * v.scaleY + hop, pz + fwdZ * 0.015 * v.scaleXZ);
+            this._dummy.rotation.set(0.08 + (v._pitchX || 0) * 0.4, v.curYaw || 0, (v._waddleZ || 0) * 0.65);
+            this._dummy.scale.set(uScale, uScale, uScale);
+          } else {
+            this._dummy.position.set(0, -10, 0);
+            this._dummy.rotation.set(0, 0, 0);
+            this._dummy.scale.set(0, 0, 0);
+          }
+          this._dummy.updateMatrix();
+          this.villagerUmbrellaInst.setMatrixAt(v.shadowIdx, this._dummy.matrix);
+        }
+
+        // 雪天在石板路上交替留下缓缓消隐的小脚印
+        if (this.villagerFootprintInst && this.snowFootprints.length > 0) {
+          const moved = Math.hypot(px - (v.lastFootX ?? px), pz - (v.lastFootZ ?? pz));
+          v.lastFootX = px;
+          v.lastFootZ = pz;
+          if (envMood.weatherMode === 'snow' && v.action === 'walk') {
+            v.strideAccum = (v.strideAccum || 0) + moved;
+            if (shouldEmitSnowFootprint(envMood.weatherMode, v.action, v.strideAccum)) {
+              v.strideAccum = 0;
+              v.footSide = -(v.footSide || 1);
+              const sideX = Math.cos(v.curYaw || 0) * 0.022 * v.footSide * v.scaleXZ;
+              const sideZ = -Math.sin(v.curYaw || 0) * 0.022 * v.footSide * v.scaleXZ;
+              const slot = this.snowFootprints[this._snowFootprintCursor];
+              this._snowFootprintCursor = (this._snowFootprintCursor + 1) % this.snowFootprints.length;
+              slot.x = px + sideX;
+              slot.y = py + 0.005;
+              slot.z = pz + sideZ;
+              slot.yaw = v.curYaw || 0;
+              slot.age = 0;
+            }
+          } else {
+            v.strideAccum = 0;
+          }
+        }
+
         if (v.flashTimer > 0 && flashUsed < this.villagerFlashSprites.length) {
           const sp = this.villagerFlashSprites[flashUsed++];
           const norm = Math.min(1, v.flashTimer / 0.20);
@@ -1289,6 +1429,35 @@ export class TrainAndLifeSystem {
       this.villagerShadowInst.instanceMatrix.needsUpdate = true;
       if (this.villagerPhoneInst) this.villagerPhoneInst.instanceMatrix.needsUpdate = true;
       if (this.villagerDrinkInst) this.villagerDrinkInst.instanceMatrix.needsUpdate = true;
+      if (this.villagerUmbrellaInst) this.villagerUmbrellaInst.instanceMatrix.needsUpdate = true;
+
+      if (this.villagerFootprintInst && this.snowFootprints.length > 0) {
+        const isSnow = envMood.weatherMode === 'snow';
+        let anyDirty = false;
+        for (let fi = 0; fi < this.snowFootprints.length; fi++) {
+          const fp = this.snowFootprints[fi];
+          if (fp.age < fp.maxAge) {
+            fp.age += isSnow ? stepDt : stepDt * 3.5;
+            anyDirty = true;
+            if (fp.age >= fp.maxAge) {
+              this._dummy.position.set(0, -10, 0);
+              this._dummy.rotation.set(0, 0, 0);
+              this._dummy.scale.set(0, 0, 0);
+            } else {
+              const fade = Math.max(0, 1 - fp.age / fp.maxAge);
+              const sc = 0.55 + fade * 0.45;
+              this._dummy.position.set(fp.x, fp.y, fp.z);
+              this._dummy.rotation.set(0, fp.yaw, 0);
+              this._dummy.scale.set(sc, 1, sc);
+            }
+            this._dummy.updateMatrix();
+            this.villagerFootprintInst.setMatrixAt(fi, this._dummy.matrix);
+          }
+        }
+        if (anyDirty) {
+          this.villagerFootprintInst.instanceMatrix.needsUpdate = true;
+        }
+      }
     }
 
     for (const b of this.boats) {

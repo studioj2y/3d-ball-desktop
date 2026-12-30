@@ -28,6 +28,7 @@ const {
   decodeBase64ToArrayBuffer,
 } = await import('../js/glbAssetLoader.js');
 const {
+  MODEL_ASSET_MANIFEST,
   registerModelBuffer,
   preloadInlineModels,
   preloadModelAssets,
@@ -473,5 +474,40 @@ test('P1 四套町屋变体与两套海边小件 GLB 严格满足面数红线、
   } finally {
     globalThis.__SHIOOTO_GLB_DATA__ = prevInline;
     clearModelRegistryForTest();
+  }
+});
+
+test('P1 新增 3 套微缩装饰小件 GLB（邮筒/小钓台/山道石地藏）满足全 _NoCast 零阴影面与低模预算', () => {
+  const newPropSpecs = [
+    { id: 'prop_corner_postbox', maxTris: 260, minTris: 48 },
+    { id: 'prop_fishing_pier', maxTris: 280, minTris: 56 },
+    { id: 'prop_hillside_jizo', maxTris: 260, minTris: 48 },
+  ];
+
+  for (const spec of newPropSpecs) {
+    assert.ok(MODEL_ASSET_MANIFEST[spec.id], `MODEL_ASSET_MANIFEST 缺少 ${spec.id}`);
+    assert.equal(Boolean(MODEL_ASSET_MANIFEST[spec.id].demoLocked), false, `${spec.id} 应在 Ch1/Demo 同样开放`);
+
+    const glbPath = path.join(MODELS_DIR, `${spec.id}.glb`);
+    assert.ok(fs.existsSync(glbPath), `缺少资产文件 ${glbPath}`);
+    const raw = fs.readFileSync(glbPath);
+    assert.ok(raw.byteLength <= 45 * 1024, `${spec.id}.glb 体积过大: ${raw.byteLength} bytes (应 <= 45 KB)`);
+    const ab = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
+    const tpl = extractGlbTemplate(ab);
+
+    assert.ok(
+      tpl.stats.triangleCount >= spec.minTris && tpl.stats.triangleCount <= spec.maxTris,
+      `${spec.id} 面数超预算: ${tpl.stats.triangleCount} (预期 ${spec.minTris}..${spec.maxTris})`
+    );
+    assert.ok(tpl.meshes.length >= 2, `${spec.id} 应至少包含 2 个水彩材质桶`);
+
+    for (const item of tpl.meshes) {
+      assert.ok(
+        item.name.includes('_NoCast'),
+        `${spec.id}/${item.name} 必须标记 _NoCast 以保证 0 额外阴影面`
+      );
+      assert.equal(item.geometry.userData.shared, true);
+      assert.ok(normalizeShiootoMaterialKey(item.materialName).length > 0);
+    }
   }
 });
