@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `cd08474` (2026-12-31 08:49:18 +0800) |
+| 最新提交 | `ab53e54` (2026-12-31 09:01:47 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 177/177 unit PASS + real-GPU portal fade visual check PASS (opaque on sea trestle, clean dark roof outside ring) |
-| 自动刷新时间 (UTC) | `2026-12-31T00:49:29Z` |
+| 最近验证结果 | 181/181 unit PASS + real-GPU Walk-In/Walk-Out filmstrip verified (0 errors, smooth Bezier FOV + cabin/car crossfade) |
+| 自动刷新时间 (UTC) | `2026-12-31T01:01:48Z` |
 
 ### 最近提交记录
+- `ab53e54 feat(camera): add seamless Walk-In/Walk-Out transitions across cabin, follow/cab, and possession views`
+- `908d380 chore: update HANDOFF.md snapshot for train portal fade roof fix`
 - `cd08474 fix(train): add depth-only prepass for portal fade and align fade boundary to 18x18 ring`
 - `c5253dd chore: update HANDOFF.md snapshot for startup and first-edit shader prewarm optimization`
 - `e72b02d perf(boot+shaders): unify watercolor shader, cache critter materials, staggered prewarm, and instant-paint staged boot`
 - `3ea4e02 chore: update HANDOFF.md snapshot for quality lock, P1 content depth, and 2K hero`
 - `ca9e964 feat: add manual quality tier lock, 3 Blender props, seasonal palettes, villager weather reactions, and 2K hero cover`
 - `c3892c5 chore: update HANDOFF.md snapshot for P1 houses, coastal props, and zero-alloc batching`
-- `36e5124 feat(art+perf): add 4 Blender Machiya house variants, 2 coastal props, NoCast shadow culling, and zero-alloc batching`
-- `bdaf163 chore: update HANDOFF.md snapshot for matte faceted train polish`
 <!-- AUTO:END -->
 
 ---
