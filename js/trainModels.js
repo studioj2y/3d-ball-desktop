@@ -478,11 +478,27 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
     for (const m of extraMats) m.dispose();
   }
 
+  let depthPrepassMesh = null;
   if (bodyMesh) {
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
     bodyMesh.userData = { interactType: 'train', trainId };
     car.add(bodyMesh);
+
+    // 球门淡入淡出专用纯深度预通道（仅透明态开启：先写入最外层车身/车顶深度，阻止内部淡色上车壁覆写车顶）
+    const depthPrepassMat = new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: true,
+      transparent: true,
+    });
+    depthPrepassMesh = new THREE.Mesh(bodyMesh.geometry, depthPrepassMat);
+    depthPrepassMesh.visible = false;
+    depthPrepassMesh.castShadow = false;
+    depthPrepassMesh.receiveShadow = false;
+    depthPrepassMesh.renderOrder = 10;
+    depthPrepassMesh.raycast = () => {};
+    depthPrepassMesh.userData = { isDepthPrepass: true };
+    car.add(depthPrepassMesh);
   }
   if (winMesh) {
     winMesh.castShadow = false;
@@ -500,6 +516,13 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
   if (frontEnd?.tailLightMat) fadeMats.push(frontEnd.tailLightMat);
   if (rearEnd?.headlightMat) fadeMats.push(rearEnd.headlightMat);
   if (rearEnd?.tailLightMat) fadeMats.push(rearEnd.tailLightMat);
+  const fadeMatSet = new Set(fadeMats);
+  const fadeMeshes = [];
+  car.traverse(obj => {
+    if (obj.isMesh && !obj.userData?.isDepthPrepass && fadeMatSet.has(obj.material)) {
+      fadeMeshes.push(obj);
+    }
+  });
 
   const shadowMeshes = bodyMesh ? [bodyMesh] : [];
 
@@ -512,6 +535,8 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
     beamMesh: frontEnd?.beamMesh || null,
     headSpot: frontEnd?.headSpot || null,
     fadeMats,
+    fadeMeshes,
+    depthPrepassMesh,
     shadowMeshes,
   };
 }
@@ -521,10 +546,21 @@ export function setCarAlpha(car, alpha) {
   car.group.visible = vis;
   if (!vis) return;
   const useTransp = alpha < 0.995;
+  if (car.depthPrepassMesh) {
+    car.depthPrepassMesh.visible = useTransp;
+    car.depthPrepassMesh.renderOrder = 10;
+  }
+  if (Array.isArray(car.fadeMeshes)) {
+    const order = useTransp ? 11 : 0;
+    for (const m of car.fadeMeshes) {
+      m.renderOrder = order;
+    }
+  }
   for (const mat of car.fadeMats) {
     if (mat.transparent !== useTransp) {
       mat.transparent = useTransp;
       mat.depthWrite = !useTransp;
+      mat.depthFunc = THREE.LessEqualDepth;
       mat.needsUpdate = true;
     }
     mat.opacity = alpha;

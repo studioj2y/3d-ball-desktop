@@ -34,6 +34,9 @@
 
 ## 当前进度与本轮完成项
 
+- **列车穿球门环淡隐车顶变白修复（深度预通道 + 18×18 门环边界校准）**：
+  - **修复球内海上栈桥提前半透明**：`js/trainInstance.js` 新增 `computePortalCarAlpha()`，将遗留的 14×14 旧阈值 `6.95` 修正为 `_TS_GATE_X - 0.05`（`8.95`，对齐 18×18 金色门环 `rimR = 9.05` 与球外天际轨起点 `skyStartX = 9.00`），列车在球内栈桥全程保持 100% 实色不透明，驶出金色门环后才沿天际轨平滑淡隐。
+  - **消除半透明淡隐时的车顶发白穿帮**：`js/trainModels.js` 为每节车厢增加透明态按需启用的纯深度预通道 `depthPrepassMesh`（共享 `bodyMesh.geometry`、`colorWrite: false`、`depthWrite: true`、`transparent: true`、`renderOrder = 10`），配合车身/车窗 `renderOrder = 11` 与 `LessEqualDepth`，先锁死最外层车顶与前壁深度，彻底阻止合批几何中后绘制的奶油色 `UpperBody` 与车窗覆盖深灰车顶；真机实拍已确认车顶与受电弓在球门外半透明淡隐时保持清晰深灰无穿帮。
 - **启动响应提速 + 首次建造（海上栈桥等）着色器静默预热与卡顿消除**：
   - **水彩着色器程序统一（`js/meshMaterials.js` + `js/meshBuilder.js`）**：将 `applyWatercolorToon` 的冷暖偏移 `toneProfile`、草地斑驳 `grassMode`、鲜明度 `vibrant` 与高光 `sheen/gloss` 全部参数化为 3 组轻量 uniform（`uWcShadowTint / uWcLitTint / uWcMode`），统一 `customProgramCacheKey` 为 `wc_toon_unified_v8`，消除 16× 组合着色器爆炸；同步将道口闪烁红灯由 `MeshStandardMaterial` 改为轻量 `MeshLambertMaterial`，画质 100% 等价。
   - **消除每次建造触发的生灵着色器重编译（`js/trainSystem.js`）**：将游客/道具/接触阴影/和纸伞/雪地脚印/小船/海鸥 7 份共享材质缓存于 `this._critterMats`，仅在 `TrainAndLifeSystem.dispose()` 时释放，彻底消除 `rebuildCritters()` 导致的每步编辑 4 个 GPU 程序重编译（`160–210 ms → 0 ms`）。

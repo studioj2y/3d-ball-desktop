@@ -24,6 +24,10 @@ const {
   buildShaderPrewarmSignature,
 } = await import('../js/meshMaterials.js');
 const { TrainAndLifeSystem } = await import('../js/trainSystem.js');
+const { createCarMesh, setCarAlpha } = await import('../js/trainModels.js');
+const { TRAIN_SKIN_MAP } = await import('../js/constants.js');
+const trainInstMod = await import('../js/trainInstance.js');
+const computePortalCarAlpha = trainInstMod.computePortalCarAlpha;
 const { AudioEngine } = await import('../js/audioEngine.js');
 const modelReg = await import('../js/modelRegistry.js');
 const preloadInlineModelsChunk = modelReg.preloadInlineModelsChunk;
@@ -218,4 +222,43 @@ test('buildShaderPrewarmSignature deduplicates identical unified shader variants
     buildShaderPrewarmSignature(mWood, false, true),
     buildShaderPrewarmSignature(mWood, false, false)
   );
+});
+
+test('computePortalCarAlpha keeps cars fully opaque inside bottle & sea trestle until golden portal ring', () => {
+  assert.equal(typeof computePortalCarAlpha, 'function');
+  // Inside bottle and on coastal sea trestle (18x18 portal ring is at |x| ≈ 9.0)
+  assert.equal(computePortalCarAlpha(0), 1);
+  assert.equal(computePortalCarAlpha(-7.5), 1);
+  assert.equal(computePortalCarAlpha(8.5), 1);
+  assert.equal(computePortalCarAlpha(-8.95), 1);
+  // Outside portal ring smoothly fades toward 0 over 3.0 units
+  const mid = computePortalCarAlpha(-10.45);
+  assert.ok(mid > 0.45 && mid < 0.55, `expected ~0.5 mid-fade outside portal, got ${mid}`);
+  assert.equal(computePortalCarAlpha(12.2), 0);
+});
+
+test('setCarAlpha uses depth-only prepass while fading so interior/upper-body faces cannot overdraw roof', () => {
+  const car = createCarMesh(TRAIN_SKIN_MAP.enoden, true, 0, { hasCab: true, dualCab: false });
+  assert.ok(car.depthPrepassMesh, 'car should include a depth-only prepass mesh for clean alpha fading');
+  assert.equal(car.depthPrepassMesh.visible, false, 'depth prepass stays hidden while car is opaque');
+  assert.equal(car.depthPrepassMesh.material.colorWrite, false);
+  assert.equal(car.depthPrepassMesh.material.depthWrite, true);
+  assert.equal(car.depthPrepassMesh.material.transparent, true);
+  assert.equal(car.depthPrepassMesh.castShadow, false);
+  assert.equal(car.depthPrepassMesh.receiveShadow, false);
+
+  setCarAlpha(car, 0.6);
+  assert.equal(car.depthPrepassMesh.visible, true);
+  assert.ok(
+    car.depthPrepassMesh.renderOrder < car.shadowMeshes[0].renderOrder,
+    'depth prepass must render strictly before translucent bodyMesh'
+  );
+  assert.equal(car.fadeMats[0].depthFunc, THREE.LessEqualDepth);
+  assert.equal(car.fadeMats[0].transparent, true);
+  assert.equal(car.fadeMats[0].depthWrite, false);
+
+  setCarAlpha(car, 1.0);
+  assert.equal(car.depthPrepassMesh.visible, false);
+  assert.equal(car.fadeMats[0].transparent, false);
+  assert.equal(car.fadeMats[0].depthWrite, true);
 });

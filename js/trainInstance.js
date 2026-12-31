@@ -58,6 +58,16 @@ export const _TS_SKY_END_X = _TS_GATE_X + 4.4;
 export const _TS_STEAM_CUTOFF_X = _TS_GATE_X + 1.5;
 export const _TS_PORTAL_Z = (PORTAL_WEST.gz - HALF_GRID) * TILE_SIZE;
 
+/**
+ * 计算单节车厢穿过球门环后的透明度：
+ * 球内（含海上栈桥至金色门环 |x| <= _TS_GATE_X - 0.05）保持完全不透明，驶出球门后在 3.0 格天际轨内平滑淡隐。
+ */
+export function computePortalCarAlpha(xPos, gateX = _TS_GATE_X) {
+  const fadeStartX = gateX - 0.05;
+  const outsideDist = Math.max(0, Math.abs(Number(xPos) || 0) - fadeStartX);
+  return outsideDist > 0 ? Math.max(0, 1 - outsideDist / 3.0) : 1;
+}
+
 export class TrainInstance {
   constructor(id, skinId, parentScene) {
     this.id = id;
@@ -107,7 +117,7 @@ export class TrainInstance {
     for (const c of this.cars) {
       c?.group?.traverse?.(obj => {
         if (obj.isMesh) {
-          if (obj.geometry && !obj.geometry.userData?.shared) {
+          if (obj.geometry && !obj.geometry.userData?.shared && !obj.userData?.isDepthPrepass) {
             obj.geometry.dispose();
           }
           if (obj.material) {
@@ -621,8 +631,7 @@ export class TrainInstance {
 
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
-      const outsideDist = Math.max(0, Math.abs(c.group.position.x) - 6.95);
-      const carAlpha = outsideDist > 0 ? Math.max(0, 1 - outsideDist / 3.0) : 1;
+      const carAlpha = computePortalCarAlpha(c.group.position.x);
       setCarAlpha(c, carAlpha);
       if (c === this._suppressedCar) {
         c.group.visible = false;
