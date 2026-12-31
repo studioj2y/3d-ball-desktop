@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `0f18b61` (2026-12-31 18:56:25 +0800) |
+| 最新提交 | `508bd04` (2026-12-31 19:16:03 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 195/195 unit PASS; 11/11 strict GPU Visual QA PASS (lighthouse 5738ms->147ms, sunset 6383ms->542ms) |
-| 自动刷新时间 (UTC) | `2026-12-31T10:56:26Z` |
+| 最近验证结果 | 200/200 unit PASS; real-GPU Systems-That-Collide verified (petals+14, fw+4, ff+60, onsen+24, cheer=4, gulls=3, progDelta=0) |
+| 自动刷新时间 (UTC) | `2026-12-31T11:16:04Z` |
 
 ### 最近提交记录
+- `508bd04 feat(ecology): add island-wide emergent interactions (#20 Systems That Collide)`
+- `321eb66 chore: update HANDOFF.md snapshot for multi-second stall elimination`
 - `0f18b61 perf(stalls): pool scene SpotLights, prewarm dual render targets, and decode BGM async`
 - `1174c19 chore: update HANDOFF.md snapshot for crisp MSAA, glass water, and Studio backdrop`
 - `ca3b6a9 feat(visuals): add 1-pass crisp MSAA fast-path, glassy translucent water with sunlit seabed, and Studio gallery backdrop`
 - `72e03ef chore: update HANDOFF.md snapshot for drawn cel-shaded art upgrade`
 - `e3bcd11 feat(art): upgrade to drawn cel-shaded style with closed inverted-hull ink, ribbon-swirl water, and smooth stratified base`
 - `fea6ed0 chore: update HANDOFF.md snapshot for seamless Walk-In/Walk-Out camera transitions`
-- `ab53e54 feat(camera): add seamless Walk-In/Walk-Out transitions across cabin, follow/cab, and possession views`
-- `908d380 chore: update HANDOFF.md snapshot for train portal fade roof fix`
 <!-- AUTO:END -->
 
 ---
