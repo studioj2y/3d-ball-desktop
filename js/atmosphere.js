@@ -204,6 +204,30 @@ function createCrescentMoonTexture() {
   return tex;
 }
 
+const STUDIO_BACKDROP_PRESETS = {
+  day: {
+    floor: new THREE.Color('#25272d'),
+    far: new THREE.Color('#17191e'),
+    line: new THREE.Color('#41454f'),
+    pool: new THREE.Color('#ffe8c4'),
+    poolStrength: 0.28,
+  },
+  sunset: {
+    floor: new THREE.Color('#2b212a'),
+    far: new THREE.Color('#1a141c'),
+    line: new THREE.Color('#4d3b4c'),
+    pool: new THREE.Color('#ffb578'),
+    poolStrength: 0.34,
+  },
+  night: {
+    floor: new THREE.Color('#151a28'),
+    far: new THREE.Color('#0d111c'),
+    line: new THREE.Color('#2a3550'),
+    pool: new THREE.Color('#6f93d6'),
+    poolStrength: 0.22,
+  },
+};
+
 export class AtmosphereSystem {
   constructor(scene, assets, waterMat) {
     this.scene = scene;
@@ -213,6 +237,7 @@ export class AtmosphereSystem {
     this.timeMode = 'day';
     this.weatherMode = 'sakura';
     this.seasonMode = 'spring';
+    this.backdropMode = 'sky';
     this._curGrassTint = SEASON_PRESETS.spring.grassTint.clone();
     this._curFoliageTint = SEASON_PRESETS.spring.foliageTint.clone();
     this._curWaterTint = SEASON_PRESETS.spring.waterTint.clone();
@@ -266,6 +291,78 @@ export class AtmosphereSystem {
     skyDome.renderOrder = 999;
     skyDome.raycast = () => {};
     scene.add(skyDome);
+    this.skyDome = skyDome;
+
+    // 1a. 极简微缩展台地板（Studio 模式：深炭灰展台 + 抗锯齿细线网格 + 悬浮柔和投影 + 聚光池）
+    this.studioFloorMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uFloorColor: { value: STUDIO_BACKDROP_PRESETS.day.floor.clone() },
+        uFarColor: { value: STUDIO_BACKDROP_PRESETS.day.far.clone() },
+        uLineColor: { value: STUDIO_BACKDROP_PRESETS.day.line.clone() },
+        uPoolColor: { value: STUDIO_BACKDROP_PRESETS.day.pool.clone() },
+        uPoolStrength: { value: STUDIO_BACKDROP_PRESETS.day.poolStrength },
+        uTileSpan: { value: 3.6 },
+        uIslandRadius: { value: BOTTLE_RADIUS + 0.15 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uFloorColor;
+        uniform vec3 uFarColor;
+        uniform vec3 uLineColor;
+        uniform vec3 uPoolColor;
+        uniform float uPoolStrength;
+        uniform float uTileSpan;
+        uniform float uIslandRadius;
+        varying vec3 vWorldPos;
+
+        void main() {
+          vec2 p = vWorldPos.xz;
+          float away = dot(p, p);
+
+          // fwidth 抗锯齿建筑细线网格（任意视角零闪烁）
+          vec2 g = p / max(0.2, uTileSpan);
+          vec2 w = max(fwidth(g), vec2(0.0001));
+          vec2 q = abs(fract(g - 0.5) - 0.5) / w;
+          vec2 lineAxes = (1.0 - smoothstep(0.45, 1.35, q)) * (1.0 - smoothstep(0.14, 0.45, w));
+          float gridLine = max(lineAxes.x, lineAxes.y) * exp(-away / 780.0) * 0.55;
+
+          vec3 baseCol = mix(uFarColor, uFloorColor, exp(-away / 460.0));
+          baseCol = mix(baseCol, uLineColor, gridLine);
+
+          // 浮空岛正下方柔边接触阴影 + 偏斜阳光聚光池
+          float dist = length(p);
+          float contact = smoothstep(uIslandRadius * 0.62, uIslandRadius * 1.48, dist) * 0.58 + 0.42;
+          vec2 poolDelta = p - vec2(2.6, -2.1);
+          float pool = exp(-dot(poolDelta, poolDelta) / 260.0) * uPoolStrength;
+          vec3 col = baseCol * (1.0 + uPoolColor * pool) * contact;
+
+          // 极轻有序抖动，彻底消除暗部渐变 8-bit 色彩断层
+          float dither = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+          gl_FragColor = vec4(max(vec3(0.0), col + dither * 0.0022), 1.0);
+          #include <colorspace_fragment>
+        }
+      `,
+      depthWrite: true,
+      depthTest: true,
+      toneMapped: false,
+    });
+    const studioGeo = new THREE.CircleGeometry(140, 64);
+    studioGeo.rotateX(-Math.PI / 2);
+    this.studioFloorMesh = new THREE.Mesh(studioGeo, this.studioFloorMat);
+    this.studioFloorMesh.position.y = -7.65;
+    this.studioFloorMesh.visible = false;
+    this.studioFloorMesh.castShadow = false;
+    this.studioFloorMesh.receiveShadow = false;
+    this.studioFloorMesh.raycast = () => {};
+    this.studioFloorMesh.renderOrder = -2;
+    scene.add(this.studioFloorMesh);
 
     this.envMaps = {};
 
@@ -741,6 +838,40 @@ export class AtmosphereSystem {
     }
   }
 
+  setBackdropMode(mode, instant = false) {
+    const next = mode === 'studio' ? 'studio' : 'sky';
+    this.backdropMode = next;
+    const isStudio = next === 'studio';
+    if (this.studioFloorMesh) this.studioFloorMesh.visible = isStudio;
+    if (this.skyDome) this.skyDome.visible = !isStudio;
+    if (this.cloudInst) this.cloudInst.visible = !isStudio;
+    if (isStudio) {
+      if (this.starField) this.starField.visible = false;
+      if (this.moonSprite) this.moonSprite.visible = false;
+    }
+    this._timeConverged = false;
+    if (instant) {
+      const target = TIME_PRESETS[this.timeMode] || TIME_PRESETS.day;
+      const stTarget = STUDIO_BACKDROP_PRESETS[this.timeMode] || STUDIO_BACKDROP_PRESETS.day;
+      if (isStudio) {
+        this.scene.background.copy(stTarget.far);
+        this.scene.fog.color.copy(stTarget.far);
+        this.scene.fog.density = 0.00035;
+        if (this.studioFloorMat) {
+          this.studioFloorMat.uniforms.uFloorColor.value.copy(stTarget.floor);
+          this.studioFloorMat.uniforms.uFarColor.value.copy(stTarget.far);
+          this.studioFloorMat.uniforms.uLineColor.value.copy(stTarget.line);
+          this.studioFloorMat.uniforms.uPoolColor.value.copy(stTarget.pool);
+          this.studioFloorMat.uniforms.uPoolStrength.value = stTarget.poolStrength;
+        }
+      } else {
+        this.scene.background.copy(target.skyMid);
+        this.scene.fog.color.copy(target.fog);
+        this.scene.fog.density = 0.00075;
+      }
+    }
+  }
+
   setSeasonMode(mode, instant = false) {
     const next = SEASON_PRESETS[mode] ? mode : 'spring';
     this.seasonMode = next;
@@ -936,13 +1067,29 @@ export class AtmosphereSystem {
 
     if (!this._timeConverged) {
       const lerpSpeed = Math.min(1, dt * 4.2);
+      const isStudio = this.backdropMode === 'studio';
+      const stTarget = STUDIO_BACKDROP_PRESETS[this.timeMode] || STUDIO_BACKDROP_PRESETS.day;
       this._tmpTargetSun.copy(target.sunColor).multiply(this._curSunTint);
       this._tmpTargetWater.copy(target.waterColor).multiply(this._curWaterTint);
       this.skyMat.uniforms.uTopColor.value.lerp(target.skyTop, lerpSpeed);
       this.skyMat.uniforms.uMidColor.value.lerp(target.skyMid, lerpSpeed);
       this.skyMat.uniforms.uBotColor.value.lerp(target.skyBot, lerpSpeed);
-      this.scene.background.lerp(target.skyMid, lerpSpeed);
-      this.scene.fog.color.lerp(target.fog, lerpSpeed);
+      if (isStudio) {
+        this.scene.background.lerp(stTarget.far, lerpSpeed);
+        this.scene.fog.color.lerp(stTarget.far, lerpSpeed);
+        this.scene.fog.density += (0.00035 - this.scene.fog.density) * lerpSpeed;
+        if (this.studioFloorMat) {
+          this.studioFloorMat.uniforms.uFloorColor.value.lerp(stTarget.floor, lerpSpeed);
+          this.studioFloorMat.uniforms.uFarColor.value.lerp(stTarget.far, lerpSpeed);
+          this.studioFloorMat.uniforms.uLineColor.value.lerp(stTarget.line, lerpSpeed);
+          this.studioFloorMat.uniforms.uPoolColor.value.lerp(stTarget.pool, lerpSpeed);
+          this.studioFloorMat.uniforms.uPoolStrength.value += (stTarget.poolStrength - this.studioFloorMat.uniforms.uPoolStrength.value) * lerpSpeed;
+        }
+      } else {
+        this.scene.background.lerp(target.skyMid, lerpSpeed);
+        this.scene.fog.color.lerp(target.fog, lerpSpeed);
+        this.scene.fog.density += (0.00075 - this.scene.fog.density) * lerpSpeed;
+      }
       this.dirLight.color.lerp(this._tmpTargetSun, lerpSpeed);
       this.dirLight.intensity += (target.sunIntensity - this.dirLight.intensity) * lerpSpeed;
       this._sunOffset.lerp(target.sunPos, lerpSpeed);
@@ -982,8 +1129,22 @@ export class AtmosphereSystem {
         this.skyMat.uniforms.uTopColor.value.copy(target.skyTop);
         this.skyMat.uniforms.uMidColor.value.copy(target.skyMid);
         this.skyMat.uniforms.uBotColor.value.copy(target.skyBot);
-        this.scene.background.copy(target.skyMid);
-        this.scene.fog.color.copy(target.fog);
+        if (isStudio) {
+          this.scene.background.copy(stTarget.far);
+          this.scene.fog.color.copy(stTarget.far);
+          this.scene.fog.density = 0.00035;
+          if (this.studioFloorMat) {
+            this.studioFloorMat.uniforms.uFloorColor.value.copy(stTarget.floor);
+            this.studioFloorMat.uniforms.uFarColor.value.copy(stTarget.far);
+            this.studioFloorMat.uniforms.uLineColor.value.copy(stTarget.line);
+            this.studioFloorMat.uniforms.uPoolColor.value.copy(stTarget.pool);
+            this.studioFloorMat.uniforms.uPoolStrength.value = stTarget.poolStrength;
+          }
+        } else {
+          this.scene.background.copy(target.skyMid);
+          this.scene.fog.color.copy(target.fog);
+          this.scene.fog.density = 0.00075;
+        }
         this.dirLight.color.copy(this._tmpTargetSun);
         this.dirLight.intensity = target.sunIntensity;
         this.dirLight.position.copy(this._shadowCenter).add(this._sunOffset);
@@ -1007,7 +1168,8 @@ export class AtmosphereSystem {
       }
     }
 
-    const nightSkyVis = this.currentNightAmt > 0.28;
+    const isStudioBackdrop = this.backdropMode === 'studio';
+    const nightSkyVis = !isStudioBackdrop && this.currentNightAmt > 0.28;
     this.starField.visible = nightSkyVis;
     this.moonSprite.visible = nightSkyVis;
     if (nightSkyVis) {
@@ -1016,24 +1178,26 @@ export class AtmosphereSystem {
       this.moonMat.opacity = nFade * 0.92;
     }
 
-    this._cloudAccum += dt;
-    if (this._cloudAccum >= 0.032) {
-      const cDt = this._cloudAccum;
-      this._cloudAccum = 0;
-      const dummy = this._dummy;
-      for (let i = 0; i < this.clouds.length; i++) {
-        const cl = this.clouds[i];
-        cl.angle += cl.speed * cDt;
-        const cx = Math.cos(cl.angle) * cl.dist;
-        const cz = Math.sin(cl.angle) * cl.dist;
-        const cy = cl.baseY + Math.sin(time * 0.6 + cl.angle) * 0.16;
-        dummy.position.set(cx, cy, cz);
-        dummy.rotation.set(0, Math.atan2(-cx, -cz), 0);
-        dummy.scale.setScalar(cl.scale);
-        dummy.updateMatrix();
-        this.cloudInst.setMatrixAt(i, dummy.matrix);
+    if (!isStudioBackdrop) {
+      this._cloudAccum += dt;
+      if (this._cloudAccum >= 0.032) {
+        const cDt = this._cloudAccum;
+        this._cloudAccum = 0;
+        const dummy = this._dummy;
+        for (let i = 0; i < this.clouds.length; i++) {
+          const cl = this.clouds[i];
+          cl.angle += cl.speed * cDt;
+          const cx = Math.cos(cl.angle) * cl.dist;
+          const cz = Math.sin(cl.angle) * cl.dist;
+          const cy = cl.baseY + Math.sin(time * 0.6 + cl.angle) * 0.16;
+          dummy.position.set(cx, cy, cz);
+          dummy.rotation.set(0, Math.atan2(-cx, -cz), 0);
+          dummy.scale.setScalar(cl.scale);
+          dummy.updateMatrix();
+          this.cloudInst.setMatrixAt(i, dummy.matrix);
+        }
+        this.cloudInst.instanceMatrix.needsUpdate = true;
       }
-      this.cloudInst.instanceMatrix.needsUpdate = true;
     }
 
     // 白天海面云影飘动（30Hz 节流，黄昏与夜晚自动淡隐）

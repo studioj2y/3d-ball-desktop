@@ -34,6 +34,16 @@
 
 ## 当前进度与本轮完成项
 
+- **单 Pass 硬件 MSAA 清透直出 + 琉璃透明海面 + Studio 极简微缩展台背景落地**：
+  - **单 Pass 硬件 MSAA 清透快路径与贴图净化（`js/main.js` + `js/inkRenderer.js` + `js/motionAndQuality.js` + `js/proceduralTextures.js` + `js/worldState.js`）**：
+    - `WebGLRenderer` 开启原生硬件抗锯齿（`antialias: true`），默认关闭日常移轴模糊（`dofEnabled: false`，设置面板「📷 微缩景深」仍可一键开启）；`InkPostPipeline` 新增 `shouldBypassPost()`，晴日无模糊时直接单 Pass 原生 MSAA 直绘屏幕（零离屏 RT 拷贝、零高斯模糊、零 20-tap 后处理与噪点纸纹）；黄昏/夜晚或开启景深走离屏 Bloom 时，同步修复 `render()` 覆盖 `uInkStrength` 的旧 Bug（降至 `0.14` 轻描边避免与几何墨线重影、清零 `uPaperAmt` 纸纹噪点，并为 Tier 2/3 开启 `2×/4×` 离屏 MSAA）。
+    - 大幅净化 `createGroundTextures / createStoneMasonryTextures / createPlasterTextures / createRoofTileTextures` 的高频颗粒噪点，回归绘本级干净通透色块。
+  - **真透底阳光沙地 + 琉璃透明浅海（`js/waterSystem.js` + `js/meshDioramaBase.js` + `js/main.js`）**：
+    - 为 `seabedMat` 新增 `InteractiveWaterSystem.attachToSeabedMaterial()`（`shiooto-sunlit-seabed-v1`）并开启 `seabed.receiveShadow = true`，按岸距渲染阳光浅滩暖沙 → 浅翠 → 深蓝海底与折射焦散，跨海栈桥桩脚与礁石在浅滩水底投下真实柔影；
+    - 海面着色器升级至 `shiooto-interactive-water-v6`，构建近岸 `0.36` 透底见沙与桩脚、外海 `0.82` 晶莹湛蓝的真实玻璃透明梯度，移除白天灰白天空雾膜反射。
+  - **Studio 极简展台背景模式（`js/atmosphere.js` + `index.html` + `js/appInput.js` + `js/worldState.js` + `js/main.js`）**：
+    - 参考 `pixel-worlds/studio.js` 新增抗锯齿建筑细线网格深炭灰展台地板（`#25272d → #17191e`，含 `#include <colorspace_fragment>` 准确 sRGB 输出、浮空岛柔边接触阴影、阳光聚光池与防断层微抖动），并适配昼/黄昏/夜三态；默认启用 `backdropMode: 'studio'`（自动隐藏浮云/星空），顶部 `#atmo-popover` 新增「背景：🎞️ 展台 / ☁️ 晴空」一键切换并持久化。
+  - **回归验证**：新增 `tests/crisp-studio-water.test.mjs`（5 项全绿），全量 `193/193` 单元测试 PASS，Intel UHD 620 实机 `11/11` Smoke & 严格 Visual QA 全绿（`0` 警告），5 场景满载 Studio 1-Pass MSAA 帧时 `P50 = 18.1 ms`，已刷新双 Web 版本与根目录单文件版。
 - **手绘绘本赛璐璐（`drawn` 风格）全管线美术升级（几何闭合墨线 + 水粉笔触赛璐璐明暗 + 断续波弧双色海面 + 光滑分层岩锥底座）**：
   - **统一绘本赛璐璐着色器（`js/meshMaterials.js` + `js/atmosphere.js` + `js/inkRenderer.js`）**：保持单一程序缓存键 `wc_toon_unified_v9`（零着色器组合爆炸），将 `applyWatercolorToon` 升级为带世界空间水粉笔触噪点毛边的果断二阶赛璐璐明暗（`_wcCelT` + 上层高光阶 `_wcHighT`），拉开暖奶油受光面与清透冷靛紫暗部反差，补充暗部微弱视向结构补光与昼/黄昏暖色轮廓光（Rim Light）；同步重平衡 `TIME_PRESETS.day` 半球暗部色温（`#958eb8`、`hemiIntensity: 0.90`）与后处理色彩明晰度。
   - **单 Draw Call 几何反面挤出闭合墨线（`js/meshMaterials.js` + `js/staticWorldBatch.js` + `js/trainModels.js` + `js/trainInstance.js` + `js/meshDioramaBase.js` + `js/main.js`）**：

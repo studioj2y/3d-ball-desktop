@@ -98,16 +98,16 @@ test('WorldState defaults inkOutline to true, migrates legacy v2 saves, and pers
   assert.equal(optedOut.prefs.inkOutline, false);
 });
 
-test('WorldState persists dofEnabled preference cleanly with true default', () => {
+test('WorldState persists dofEnabled preference cleanly with crisp false default', () => {
   const st = new WorldState('test_dof_pref');
   st.loadPreset('bottle');
-  assert.equal(st.prefs.dofEnabled, true);
+  assert.equal(st.prefs.dofEnabled, false);
 
-  st.prefs.dofEnabled = false;
+  st.prefs.dofEnabled = true;
   const saved = st.serialize();
   const restored = new WorldState('test_dof_pref2');
   restored.deserialize(saved);
-  assert.equal(restored.prefs.dofEnabled, false);
+  assert.equal(restored.prefs.dofEnabled, true);
 });
 
 test('pickVillagerProfile assigns child minority, adult majority, and off-center laneMag', () => {

@@ -53,7 +53,7 @@ const _MQ_TIER_PROFILES = {
     halfResInk: false,
     shadowRefreshStep: 3,
     shadowMapSize: 2048,
-    inkSamples: 2,
+    inkSamples: 4,
     waterSimHz: 30,
   },
   2: {
@@ -63,8 +63,8 @@ const _MQ_TIER_PROFILES = {
     maxPixels: 1650000,
     halfResInk: false,
     shadowRefreshStep: 4,
-    shadowMapSize: 1024,
-    inkSamples: 0,
+    shadowMapSize: 1536,
+    inkSamples: 2,
     waterSimHz: 30,
   },
   1: {

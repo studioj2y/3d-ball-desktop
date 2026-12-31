@@ -83,7 +83,7 @@ export function createDioramaBase(scene, assets) {
     emissive: '#ffd86b',
     emissiveIntensity: 0.75,
   });
-  const seabedMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#2b6a8a' }));
+  const seabedMat = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   const stoneRimHiMat = assets?.mat('stone') || applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#c4b9a8' }));
   const mossMat = new THREE.MeshLambertMaterial({ color: '#68b256' });
   const mossDeepMat = new THREE.MeshLambertMaterial({ color: '#4f914a' });
@@ -333,10 +333,10 @@ export function createDioramaBase(scene, assets) {
   baseGroup.add(rimGroup);
 
   // 3. 圆形海底深盆与动态极坐标碧海圆盘
-  const seabed = new THREE.Mesh(new THREE.CircleGeometry(radiusWater - 0.01, 48), seabedMat);
+  const seabed = new THREE.Mesh(new THREE.CircleGeometry(radiusWater - 0.01, 56), seabedMat);
   seabed.rotation.x = -Math.PI / 2;
   seabed.position.y = 0.02;
-  seabed.receiveShadow = false;
+  seabed.receiveShadow = true;
   baseGroup.add(seabed);
 
   const hitPlane = new THREE.Mesh(
@@ -687,6 +687,8 @@ export function createDioramaBase(scene, assets) {
   return {
     baseGroup,
     hitPlane,
+    seabedMesh: seabed,
+    seabedMat,
     waterMesh,
     waterMat,
     radiusWater,

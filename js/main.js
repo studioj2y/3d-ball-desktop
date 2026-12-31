@@ -468,7 +468,7 @@ class DioramaApp {
   initScene() {
     const wrap = document.getElementById('canvas-wrap');
     this.renderer = new THREE.WebGLRenderer({
-      antialias: false,
+      antialias: true,
       preserveDrawingBuffer: false,
       powerPreference: 'high-performance',
     });
@@ -518,6 +518,7 @@ class DioramaApp {
     this.baseRig = createDioramaBase(this.scene, this.assets);
     this.waterSys = new InteractiveWaterSystem(this.renderer, this.baseRig.radiusWater);
     this.waterSys.attachToMaterial(this.baseRig.waterMat);
+    this.waterSys.attachToSeabedMaterial(this.baseRig.seabedMat);
     this._lastWaterTrailMs = 0;
     this._lastWaterTrailPos = { x: 999, z: 999 };
     this._rainRippleAccum = 0;
@@ -893,6 +894,7 @@ class DioramaApp {
     this.setTimeMode(p.timeMode || 'day', false);
     this.setWeatherMode(p.weatherMode || 'sakura', false);
     this.setSeasonMode(p.seasonMode || 'spring', false, true);
+    this.setBackdropMode(p.backdropMode || 'studio', false, true);
     this.setAudioUiFromPrefs(p.audio);
 
     const spEl = document.getElementById('train-speed');
@@ -909,7 +911,7 @@ class DioramaApp {
 
     syncCycleControlsUi(p);
     const inkOn = p.inkOutline !== false;
-    const dofOn = p.dofEnabled !== false;
+    const dofOn = Boolean(p.dofEnabled);
     this.inkPipeline?.setInkEnabled(inkOn);
     this.inkPipeline?.setDofEnabled(dofOn);
     document.getElementById('btn-ink-toggle')?.classList.toggle('active', inkOn);
@@ -981,6 +983,17 @@ class DioramaApp {
     if (saveNow) {
       this.scheduleAutoSave();
       this.showToast('🍃', `季节氛围：${SEASON_LABELS[norm]}`);
+    }
+  }
+
+  setBackdropMode(mode, saveNow = true, instant = false) {
+    const norm = mode === 'sky' ? 'sky' : 'studio';
+    this.atmosphere.setBackdropMode(norm, instant);
+    this.state.prefs.backdropMode = norm;
+    document.querySelectorAll('#backdrop-seg .seg-btn').forEach(b => b.classList.toggle('active', b.dataset.backdrop === norm));
+    if (saveNow) {
+      this.scheduleAutoSave();
+      this.showToast(norm === 'studio' ? '🎞️' : '☁️', norm === 'studio' ? '背景：极简微缩展台' : '背景：海岸晴空');
     }
   }
 

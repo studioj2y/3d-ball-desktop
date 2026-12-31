@@ -330,7 +330,7 @@ export class InkPostPipeline {
   constructor(renderer, width, height) {
     this.renderer = renderer;
     this.inkEnabled = true;
-    this.dofEnabled = true;
+    this.dofEnabled = false;
     this.enabled = true;
     const isWebGL2 = Boolean(renderer.capabilities?.isWebGL2);
     const hasDepthTex = isWebGL2 || Boolean(renderer.extensions?.get?.('WEBGL_depth_texture'));
@@ -387,10 +387,10 @@ export class InkPostPipeline {
         uNightAmt: { value: 0.0 },
         uSunsetAmt: { value: 0.0 },
         uLineScale: { value: 1.0 },
-        uPaperAmt: { value: 0.0025 },
-        uInkStrength: { value: 0.34 },
+        uPaperAmt: { value: 0.0 },
+        uInkStrength: { value: 0.14 },
         uCamDist: { value: 34.0 },
-        uDofEnabled: { value: 1.0 },
+        uDofEnabled: { value: 0.0 },
         uFocalDist: { value: 34.0 },
         uRadialInner: { value: 0.21 },
         uRadialOuter: { value: 0.54 },
@@ -455,7 +455,7 @@ export class InkPostPipeline {
     this.inkEnabled = Boolean(flag);
     this.enabled = this.inkEnabled;
     if (this.quadMat?.uniforms?.uInkStrength) {
-      this.quadMat.uniforms.uInkStrength.value = this.inkEnabled ? 0.34 : 0.0;
+      this.quadMat.uniforms.uInkStrength.value = this.inkEnabled ? 0.14 : 0.0;
     }
     setInkOutlineUniforms({ enabled: this.inkEnabled });
   }
@@ -507,7 +507,15 @@ export class InkPostPipeline {
     this.quadMat.uniforms.uAspect.value = nextW / nextH;
   }
 
-  getSceneRenderTarget() {
+  shouldBypassPost(opts = {}) {
+    if (!this.supported || !this.rt) return true;
+    const sunsetAmt = Number(opts?.sunsetAmt) || 0;
+    const nightAmt = Number(opts?.nightAmt) || 0;
+    return !this.dofEnabled && sunsetAmt <= 0.05 && nightAmt <= 0.08;
+  }
+
+  getSceneRenderTarget(opts = {}) {
+    if (this.shouldBypassPost(opts)) return null;
     return this.supported && this.rt ? this.rt : null;
   }
 
@@ -525,15 +533,16 @@ export class InkPostPipeline {
 
   render(scene, camera, opts = {}) {
     const safeOpts = opts || {};
-    if (!this.supported || !this.rt) {
+    const nightAmt = Number(safeOpts.nightAmt) || 0;
+    const sunsetAmt = Number(safeOpts.sunsetAmt) || 0;
+    if (this.shouldBypassPost({ sunsetAmt, nightAmt })) {
+      // 晴日清透直出快路径：单 Pass 原生硬件 MSAA 直绘屏幕，零离屏拷贝、零高斯模糊、零噪点后处理
       this.renderer.setRenderTarget(null);
       this.renderer.render(scene, camera);
       this._renderForeground(safeOpts.foregroundScene, camera);
       return;
     }
 
-    const nightAmt = Number(safeOpts.nightAmt) || 0;
-    const sunsetAmt = Number(safeOpts.sunsetAmt) || 0;
     const camDist = Number(safeOpts.cameraDist) || 34;
     const spread = Number.isFinite(safeOpts.blurSpread) ? safeOpts.blurSpread : 2.45;
 
@@ -545,9 +554,9 @@ export class InkPostPipeline {
     u.uCamDist.value = camDist;
     u.uAspect.value = this.rw / Math.max(1, this.rh);
     u.uLineScale.value = THREE.MathUtils.clamp(1.12 - (camDist - 12) * 0.012, 0.72, 1.08);
-    u.uPaperAmt.value = this.inkEnabled ? 0.0025 : 0.0;
+    u.uPaperAmt.value = 0.0;
     u.uUseFxaa.value = this.samples > 0 ? 0.0 : 1.0;
-    u.uInkStrength.value = this.inkEnabled ? 0.62 : 0.0;
+    u.uInkStrength.value = this.inkEnabled ? 0.14 : 0.0;
     u.uDofEnabled.value = this.dofEnabled ? 1.0 : 0.0;
     if (Number.isFinite(safeOpts.focalDist)) u.uFocalDist.value = safeOpts.focalDist;
     if (Number.isFinite(safeOpts.radialInner)) u.uRadialInner.value = safeOpts.radialInner;

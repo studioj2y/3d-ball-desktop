@@ -299,6 +299,13 @@ export function installAppInputMethods(proto) {
         });
       });
 
+      document.querySelectorAll('#backdrop-seg .seg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          this.setBackdropMode(btn.dataset.backdrop, true, false);
+          this.audio.unlock();
+        });
+      });
+
       // 右上角与右下角弹层互斥管理（氛围 / 设置 / 电车面板）
       const togglePopover = (popId, btnId, onOpen) => {
         const pop = document.getElementById(popId);

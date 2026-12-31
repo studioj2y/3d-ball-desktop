@@ -152,7 +152,7 @@ test('InteractiveWaterSystem compiles illustrated cel-band + white ribbon swirl 
   const ws = new InteractiveWaterSystem(null, 8.96);
   const waterMat = new THREE.MeshLambertMaterial({ color: '#ffffff', vertexColors: true });
   ws.attachToMaterial(waterMat);
-  assert.equal(waterMat.customProgramCacheKey(), 'shiooto-interactive-water-v5');
+  assert.equal(waterMat.customProgramCacheKey(), 'shiooto-interactive-water-v6');
 
   const fakeShader = {
     uniforms: {},

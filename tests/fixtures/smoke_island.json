@@ -2752,6 +2752,7 @@
     "inkOutline": true,
     "inkDefaultV3Migrated": true,
     "dofEnabled": true,
+    "backdropMode": "sky",
     "freeBuild": true,
     "onboardingDone": true,
     "audio": {

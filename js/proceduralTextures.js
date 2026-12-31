@@ -76,11 +76,10 @@ export function createRoofTileTextures(baseHex, opts = {}) {
         const col = Math.floor(x / colW);
         const colFrac = (x % colW) / colW;
         const wave = Math.sin(colFrac * Math.PI);
-        const rib = 0.88 + wave * 0.17;
-        const overlap = rowFrac > 0.86 ? 0.70 : (rowFrac < 0.08 ? 1.05 : 1.0 - rowFrac * 0.07);
-        const glaze = 1 + (hashTex(col, row, 19) - 0.5) * 0.10;
-        const grain = 1 + (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 31) - 0.5) * 0.025;
-        const k = rib * overlap * glaze * grain;
+        const rib = 0.92 + wave * 0.11;
+        const overlap = rowFrac > 0.88 ? 0.82 : (rowFrac < 0.08 ? 1.03 : 1.0 - rowFrac * 0.04);
+        const glaze = 1 + (hashTex(col, row, 19) - 0.5) * 0.05;
+        const k = rib * overlap * glaze;
         const idx = (y * size + x) * 4;
         data[idx] = clampByte(br * k);
         data[idx + 1] = clampByte(bg * k);
@@ -129,9 +128,8 @@ export function createPlasterTextures(baseHex, opts = {}) {
       const patchY = Math.sin((y / size) * Math.PI * 4);
       const damp = y > size * 0.78 ? 1 - ((y - size * 0.78) / (size * 0.22)) * 0.07 : 1;
       for (let x = 0; x < size; x++) {
-        const trowel = Math.sin((x / size) * Math.PI * 6 + patchY) * 0.028;
-        const grit = (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 47) - 0.5) * 0.03;
-        const k = (1 + trowel + grit) * damp;
+        const trowel = Math.sin((x / size) * Math.PI * 6 + patchY) * 0.014;
+        const k = (1 + trowel) * damp;
         const idx = (y * size + x) * 4;
         data[idx] = clampByte(br * k);
         data[idx + 1] = clampByte(bg * k);
@@ -250,18 +248,17 @@ export function createStoneMasonryTextures(baseHex, style = 'cliffStone', opts =
       for (let x = 0; x < size; x++) {
         const { row, col, isMortar } = evalCell(x, y);
         const hBlock = hashTex(col, row, 107);
-        const fine = (hashTex(Math.floor(x * 0.5), Math.floor(y * 0.5), 131) - 0.5) * 0.035;
         let mr, mg, mb;
         if (isMortar) {
           if (style === 'brick') {
-            mr = 186; mg = 178; mb = 165;
+            mr = 204; mg = 197; mb = 186;
           } else if (style === 'cliffStone' && hBlock < 0.28) {
-            mr = br * 0.68; mg = bg * 0.77; mb = bb * 0.64;
+            mr = br * 0.80; mg = bg * 0.86; mb = bb * 0.78;
           } else {
-            mr = br * 0.73; mg = bg * 0.73; mb = bb * 0.72;
+            mr = br * 0.84; mg = bg * 0.84; mb = bb * 0.84;
           }
         } else {
-          const tint = 0.91 + hBlock * 0.18 + fine;
+          const tint = 0.96 + hBlock * 0.08;
           mr = br * tint;
           mg = bg * tint;
           mb = bb * tint;
@@ -315,17 +312,15 @@ export function createGroundTextures(baseHex, style = 'grass', opts = {}) {
         if (style === 'grass') {
           const u = (x / size) * Math.PI * 2;
           const v = (y / size) * Math.PI * 2;
-          const clump = Math.sin(u * 2) * Math.cos(v * 2) * 0.032
-            + Math.sin((u + v) * 3) * 0.018;
-          const blade = n > 0.88 ? 1.032 : (n < 0.12 ? 0.968 : 1.0);
-          const k = blade + clump;
+          const clump = Math.sin(u * 2) * Math.cos(v * 2) * 0.018
+            + Math.sin((u + v) * 3) * 0.010;
+          const k = 1.0 + clump;
           data[idx] = clampByte(br * k);
-          data[idx + 1] = clampByte(bg * (k + 0.012));
-          data[idx + 2] = clampByte(bb * (k - 0.012));
+          data[idx + 1] = clampByte(bg * (k + 0.008));
+          data[idx + 2] = clampByte(bb * (k - 0.008));
         } else if (style === 'sand') {
-          const ripple = Math.sin(y * 0.18 + Math.sin(x * 0.06) * 1.4) * 0.032;
-          const speck = n > 0.95 ? 1.05 : (n < 0.05 ? 0.95 : 1.0);
-          const k = speck + ripple;
+          const ripple = Math.sin(y * 0.16 + Math.sin(x * 0.06) * 1.2) * 0.018;
+          const k = 1.0 + ripple;
           data[idx] = clampByte(br * k);
           data[idx + 1] = clampByte(bg * k);
           data[idx + 2] = clampByte(bb * k);
@@ -333,7 +328,7 @@ export function createGroundTextures(baseHex, style = 'grass', opts = {}) {
           const gx = Math.floor(x / 6);
           const gy = Math.floor(y / 6);
           const stone = hashTex(gx, gy, 241);
-          const k = 0.84 + stone * 0.30;
+          const k = 0.91 + stone * 0.16;
           data[idx] = clampByte(br * k);
           data[idx + 1] = clampByte(bg * k);
           data[idx + 2] = clampByte(bb * k);

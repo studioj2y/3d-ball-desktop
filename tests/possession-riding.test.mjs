@@ -479,6 +479,7 @@ test('InkPostPipeline.render overlays opts.foregroundScene with clearDepth and r
   };
   const rtPipe = new InkPostPipeline(rtRenderer, 320, 200);
   assert.equal(rtPipe.supported, true);
+  rtPipe.setDofEnabled(true);
   rtPipe.render(worldScene, cam, { foregroundScene: fgScene, cameraDist: 10 });
   assert.equal(rtRenderer.autoClear, true, 'autoClear must be restored on RT path');
   assert.equal(rtRenderer.shadowMap.enabled, true, 'shadowMap.enabled must be restored');
