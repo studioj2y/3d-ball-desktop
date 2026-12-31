@@ -28,31 +28,32 @@ const _MM_GHIBLI_ROOF_HEX = {
  */
 export const WC_TONE_PROFILES = {
   default: {
-    shadowTint: [0.94, 0.91, 1.05],
-    shadowStrength: 0.52,
-    litTint: [1.02, 1.01, 0.98],
-    litStrength: 0.45,
+    // 绘本赛璐璐冷暖反差：受光面暖奶油、背光面清透冷靛紫（吸收 pixel-worlds/drawn 配色逻辑）
+    shadowTint: [0.76, 0.77, 1.04],
+    shadowStrength: 0.72,
+    litTint: [1.06, 1.03, 0.93],
+    litStrength: 0.56,
   },
   foliage: {
-    // 绿植/草地/树冠：背光微偏冷青绿，受光面偏暖黄绿，通透而不闷暗
-    shadowTint: [0.85, 0.97, 1.04],
-    shadowStrength: 0.56,
-    litTint: [1.06, 1.04, 0.91],
-    litStrength: 0.50,
+    // 绿植/草地/树冠：背光偏冷青蓝、受光面偏暖嫩黄绿，清脆通透不发灰
+    shadowTint: [0.74, 0.90, 1.05],
+    shadowStrength: 0.70,
+    litTint: [1.07, 1.05, 0.89],
+    litStrength: 0.54,
   },
   stone: {
-    // 石材/崖壁/石灯笼/道床：背光偏冷蓝灰，受光面偏暖米石
-    shadowTint: [0.88, 0.93, 1.05],
-    shadowStrength: 0.56,
-    litTint: [1.05, 1.02, 0.93],
-    litStrength: 0.48,
+    // 石材/崖壁/石灯笼/道床：背光偏清透冷紫蓝、受光面偏暖米石
+    shadowTint: [0.76, 0.81, 1.05],
+    shadowStrength: 0.74,
+    litTint: [1.06, 1.02, 0.92],
+    litStrength: 0.54,
   },
   wood: {
-    // 木构/树干/暖砖：背光偏炭紫阴翳，受光面偏暖赭黄
-    shadowTint: [0.91, 0.88, 1.04],
-    shadowStrength: 0.54,
-    litTint: [1.06, 1.01, 0.92],
-    litStrength: 0.48,
+    // 木构/树干/电车/暖砖：背光偏深紫靛阴翳、受光面偏暖杏赭
+    shadowTint: [0.78, 0.74, 1.04],
+    shadowStrength: 0.72,
+    litTint: [1.07, 1.01, 0.90],
+    litStrength: 0.56,
   },
 };
 
@@ -151,7 +152,7 @@ export function applyWatercolorToon(mat, opts = {}) {
     wcUniforms,
   };
   // 统一程序缓存键：所有冷暖偏移/草地/高光均走轻量 uniform，避免 16× 组合着色器编译卡顿
-  mat.customProgramCacheKey = () => 'wc_toon_unified_v8';
+  mat.customProgramCacheKey = () => 'wc_toon_unified_v9';
 
   mat.onBeforeCompile = shader => {
     shader.uniforms.uWcShadowTint = wcUniforms.uWcShadowTint;
@@ -213,27 +214,43 @@ float _wcNoise(vec2 p) {
       vec3 _wcDirRatio = reflectedLight.directDiffuse / _wcAlbedo;
       float _wcLuma = dot(_wcDirRatio, vec3(0.299, 0.587, 0.114));
       vec3 _wcLightHue = _wcDirRatio / max(_wcLuma, 0.001);
-      float _wcGain = 0.14 + smoothstep(0.06, 0.24, _wcLuma) * 0.42 + smoothstep(0.36, 0.58, _wcLuma) * 0.44;
+      // 绘本赛璐璐明暗阶梯 + 世界空间水粉笔触微毛边（吸收 pixel-worlds/drawn 核心着色配方）
+      float _wcBrushN = _wcNoise(vWcWorldPos.xz * 2.15 + vec2(vWcWorldPos.y * 3.1, -vWcWorldPos.y * 2.2));
+      float _wcBrush = (_wcBrushN - 0.5) * 0.13 * smoothstep(0.04, 0.22, _wcLuma);
+      float _wcNoisedLuma = _wcLuma + _wcBrush;
+      float _wcCelT = smoothstep(0.15, 0.29, _wcNoisedLuma);
+      float _wcHighT = smoothstep(0.60, 0.76, _wcNoisedLuma);
+      float _wcGain = 0.09 + _wcCelT * 0.66 + _wcHighT * 0.18;
       float _wcNightScale = smoothstep(0.0, 0.45, _wcLuma);
-      float _wcToonMag = mix(_wcLuma, _wcGain * mix(0.36, 0.74, _wcNightScale), 0.44);
-      float _wcFinalMag = _wcLuma > 0.76 ? _wcLuma * 0.98 : _wcToonMag;
+      float _wcToonMag = mix(_wcLuma, _wcGain * mix(0.38, 0.86, _wcNightScale), 0.72);
+      float _wcFinalMag = _wcLuma > 0.84 ? _wcLuma * 0.99 : _wcToonMag;
       reflectedLight.directDiffuse = _wcAlbedo * _wcLightHue * _wcFinalMag;
 
-      float _wcShadowAmt = 1.0 - smoothstep(0.06, 0.28, _wcLuma);
+      // 冷靛紫阴影色偏 + 暗部微弱视向补光（保持阴影中立体的建筑与岩石结构）
+      float _wcShadowAmt = 1.0 - _wcCelT;
       float _wcHatch = 0.985 + 0.015 * sin((vWcWorldPos.x + vWcWorldPos.z + vWcWorldPos.y) * 18.0);
       vec3 _wcShadowTint = mix(vec3(1.0), uWcShadowTint.rgb * _wcHatch, _wcShadowAmt * uWcShadowTint.w);
       reflectedLight.indirectDiffuse *= _wcShadowTint;
 
-      float _wcLitAmt = smoothstep(0.42, 0.64, _wcLuma);
+      vec3 _wcV = normalize(vViewPosition);
+      float _wcNdotV = max(dot(normal, _wcV), 0.0);
+      float _wcViewFill = smoothstep(0.32, 0.62, _wcNdotV) * 0.11 * _wcShadowAmt;
+      reflectedLight.indirectDiffuse += _wcAlbedo * vec3(0.42, 0.40, 0.58) * _wcViewFill;
+
+      // 受光面暖奶油提亮 + 柔和暖光逆光轮廓光（Rim Light，昼/黄昏显现、夜间自然退隐）
+      float _wcLitAmt = smoothstep(0.34, 0.56, _wcNoisedLuma);
       reflectedLight.directDiffuse *= mix(vec3(1.0), uWcLitTint.rgb, _wcLitAmt * uWcLitTint.w);
+      float _wcRimBand = smoothstep(0.56, 0.80, 1.0 - _wcNdotV);
+      float _wcSunVis = smoothstep(0.18, 0.52, _wcLuma);
+      float _wcRim = _wcRimBand * _wcSunVis * mix(0.14, 0.06, uWcMode.x);
+      reflectedLight.directDiffuse += (_wcAlbedo * 0.55 + vec3(0.14)) * vec3(1.0, 0.88, 0.68) * _wcRim;
       if (uWcMode.z > 0.001) {
         #if NUM_DIR_LIGHTS > 0
-          vec3 _wcV = normalize(vViewPosition);
           vec3 _wcH = normalize(directionalLights[0].direction + _wcV);
           float _wcSpec = pow(max(dot(normal, _wcH), 0.0), uWcMode.w);
-          float _wcRim = pow(1.0 - max(dot(normal, _wcV), 0.0), 3.2);
+          float _wcSpecRim = pow(1.0 - _wcNdotV, 3.2);
           float _wcSpecMask = smoothstep(0.08, 0.32, _wcLuma);
-          reflectedLight.directDiffuse += directionalLights[0].color * (_wcSpec * (uWcMode.z * 0.42) + _wcRim * (uWcMode.z * 0.14)) * _wcSpecMask;
+          reflectedLight.directDiffuse += directionalLights[0].color * (_wcSpec * (uWcMode.z * 0.42) + _wcSpecRim * (uWcMode.z * 0.14)) * _wcSpecMask;
         #endif
       }`
     );
@@ -264,6 +281,159 @@ export function buildShaderPrewarmSignature(mat, isInstanced = false, receiveSha
     isInstanced ? 1 : 0,
     receiveShadow ? 1 : 0,
   ].join('|');
+}
+
+/**
+ * 为硬角与曲面网格计算闭合平滑外扩法线（重合顶点法线求和归一化，避免反面挤出墨线在棱角处裂口）
+ * weight 编码进向量长度，单属性实现逐部件可变线宽。
+ */
+export function computeClosedOutlineNormals(posArr, normArr, weight = 1.0) {
+  const count = Math.floor((posArr?.length || 0) / 3);
+  const out = new Float32Array(count * 3);
+  if (count === 0) return out;
+  const w = Number.isFinite(weight) ? weight : 1.0;
+  // 使用整数数值键（零字符串分配，V8 提速 10×），范围支持 [-65, +65] 世界坐标 2mm 精度
+  const sums = new Map();
+  const keys = new Float64Array(count);
+
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3;
+    const qx = Math.round(posArr[i3] * 500) + 32768;
+    const qy = Math.round(posArr[i3 + 1] * 500) + 32768;
+    const qz = Math.round(posArr[i3 + 2] * 500) + 32768;
+    const key = qx + qy * 65536 + qz * 4294967296;
+    keys[i] = key;
+    const nx = normArr[i3];
+    const ny = normArr[i3 + 1];
+    const nz = normArr[i3 + 2];
+    let entry = sums.get(key);
+    if (!entry) {
+      entry = { x: nx, y: ny, z: nz, dirs: [nx, ny, nz] };
+      sums.set(key, entry);
+    } else {
+      // 同一点处对共面三角形的重复法线去重，确保三角化盒体棱角三面等权平均、外扩无偏斜裂口
+      const dirs = entry.dirs;
+      let dup = false;
+      for (let k = 0; k < dirs.length; k += 3) {
+        if (dirs[k] * nx + dirs[k + 1] * ny + dirs[k + 2] * nz > 0.995) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup) {
+        dirs.push(nx, ny, nz);
+        entry.x += nx;
+        entry.y += ny;
+        entry.z += nz;
+      }
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const i3 = i * 3;
+    const entry = sums.get(keys[i]);
+    const len = Math.hypot(entry.x, entry.y, entry.z);
+    if (len > 1e-6) {
+      const inv = w / len;
+      out[i3] = entry.x * inv;
+      out[i3 + 1] = entry.y * inv;
+      out[i3 + 2] = entry.z * inv;
+    } else {
+      out[i3] = normArr[i3] * w;
+      out[i3 + 1] = normArr[i3 + 1] * w;
+      out[i3 + 2] = normArr[i3 + 2] * w;
+    }
+  }
+  return out;
+}
+
+const _MM_INK_DAY_COL = new THREE.Color('#241a38');
+const _MM_INK_SUNSET_COL = new THREE.Color('#341936');
+const _MM_INK_NIGHT_COL = new THREE.Color('#0c132a');
+const _MM_INK_TMP_COL = new THREE.Color();
+let _MM_SHARED_INK_MAT = null;
+
+/**
+ * 全局共享反面挤出几何墨线材质（单例 1 个 WebGL Program，支持距镜头自适应线宽与昼夜墨色联动）
+ */
+export function getSharedInkOutlineMaterial() {
+  if (_MM_SHARED_INK_MAT) return _MM_SHARED_INK_MAT;
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uInkColor: { value: _MM_INK_DAY_COL.clone() },
+      uOutlineWidth: { value: 0.0108 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aOutlineNormal;
+      uniform float uOutlineWidth;
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        float dist = max(1.0, -mvPos.z);
+        // 近景细腻如针管笔、总览清脆闭合的自适应笔触线宽
+        float w = clamp(uOutlineWidth * (0.52 + dist * 0.030), uOutlineWidth * 0.42, uOutlineWidth * 1.95);
+        vec3 extruded = position + aOutlineNormal * w;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(extruded, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uInkColor;
+      void main() {
+        gl_FragColor = vec4(uInkColor, 1.0);
+      }
+    `,
+    side: THREE.BackSide,
+    depthWrite: true,
+    depthTest: true,
+    transparent: false,
+    toneMapped: false,
+  });
+  mat.userData = { shared: true, isInkOutlineMat: true };
+  _MM_SHARED_INK_MAT = mat;
+  return _MM_SHARED_INK_MAT;
+}
+
+export function setInkOutlineUniforms(opts = {}) {
+  const mat = getSharedInkOutlineMaterial();
+  if (typeof opts.enabled === 'boolean') {
+    mat.visible = opts.enabled;
+  }
+  if (Number.isFinite(opts.width) && opts.width > 0) {
+    mat.uniforms.uOutlineWidth.value = opts.width;
+  }
+  if (opts.color) {
+    mat.uniforms.uInkColor.value.set(opts.color);
+  } else if (Number.isFinite(opts.nightAmt) || Number.isFinite(opts.sunsetAmt)) {
+    const night = Math.max(0, Math.min(1, Number(opts.nightAmt) || 0));
+    const sunset = Math.max(0, Math.min(1, Number(opts.sunsetAmt) || 0));
+    _MM_INK_TMP_COL.copy(_MM_INK_DAY_COL).lerp(_MM_INK_SUNSET_COL, sunset).lerp(_MM_INK_NIGHT_COL, night);
+    mat.uniforms.uInkColor.value.copy(_MM_INK_TMP_COL);
+  }
+  return mat;
+}
+
+/**
+ * 为任意静态/动态网格构建轻量反面挤出闭合墨线子网格（共享单例材质，不投射阴影、不参与射线拾取）
+ */
+export function createInvertedHullOutlineMesh(sourceGeo, weight = 1.0) {
+  if (!sourceGeo?.attributes?.position) return null;
+  const g = sourceGeo.index ? sourceGeo.toNonIndexed() : sourceGeo.clone();
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const posArr = g.attributes.position.array;
+  const normArr = g.attributes.normal.array;
+  const outNormals = computeClosedOutlineNormals(posArr, normArr, weight);
+
+  const outlineGeo = new THREE.BufferGeometry();
+  outlineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(posArr), 3));
+  outlineGeo.setAttribute('aOutlineNormal', new THREE.BufferAttribute(outNormals, 3));
+  outlineGeo.computeBoundingSphere();
+  g.dispose();
+
+  const mesh = new THREE.Mesh(outlineGeo, getSharedInkOutlineMaterial());
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.raycast = () => {};
+  mesh.userData = { isInkOutline: true };
+  return mesh;
 }
 
 /**

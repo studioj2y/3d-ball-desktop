@@ -34,6 +34,14 @@
 
 ## 当前进度与本轮完成项
 
+- **手绘绘本赛璐璐（`drawn` 风格）全管线美术升级（几何闭合墨线 + 水粉笔触赛璐璐明暗 + 断续波弧双色海面 + 光滑分层岩锥底座）**：
+  - **统一绘本赛璐璐着色器（`js/meshMaterials.js` + `js/atmosphere.js` + `js/inkRenderer.js`）**：保持单一程序缓存键 `wc_toon_unified_v9`（零着色器组合爆炸），将 `applyWatercolorToon` 升级为带世界空间水粉笔触噪点毛边的果断二阶赛璐璐明暗（`_wcCelT` + 上层高光阶 `_wcHighT`），拉开暖奶油受光面与清透冷靛紫暗部反差，补充暗部微弱视向结构补光与昼/黄昏暖色轮廓光（Rim Light）；同步重平衡 `TIME_PRESETS.day` 半球暗部色温（`#958eb8`、`hemiIntensity: 0.90`）与后处理色彩明晰度。
+  - **单 Draw Call 几何反面挤出闭合墨线（`js/meshMaterials.js` + `js/staticWorldBatch.js` + `js/trainModels.js` + `js/trainInstance.js` + `js/meshDioramaBase.js` + `js/main.js`）**：
+    - 新增 `computeClosedOutlineNormals()`（数值整数哈希键零字符串分配 + 共面法线去重，确保三角化盒体棱角三面等权平均、外扩无偏斜裂口）、全局共享单例 `getSharedInkOutlineMaterial()`（深靛紫 `#241a38` → 夕阳绛紫 → 深夜藏青，随距自适应针管笔线宽，与设置面板「手绘墨线」开关零重建联动）与 `createInvertedHullOutlineMesh()`；
+    - `StaticWorldBatchManager` 按分块预缓存闭合墨线法线并在 `renderGroup` 以单一 Draw Call 拼接全岛建筑/树冠/岩壁轮廓（跳过平铺草地/发光窗/透明件），局地编辑 1/9 分块重建实测仅 `99 ms`（较全量快 `5.38×`）；列车车厢与浮岛底座同步挂载闭合墨线（列车穿门环/穿窗淡隐时自动隐藏不留重影，换肤释放安全跳过共享材质）。
+  - **绘本双色波弧海面（`js/waterSystem.js`）**：升级 `shiooto-interactive-water-v5`，引入岸边青绿浅带 + 双色海面赛璐璐色块 + 域扭曲断续白色手绘波纹丝带（`_wsSwirlRibbon`），同时保留交互水波、焦散与昼/黄昏/夜自适应。
+  - **光滑分层浮岛岩锥底座（`js/meshDioramaBase.js`）**：去除底座/副岩柱/浮空小岩岛的生硬低模 `flatShading`，重做波浪形地质色带（暖砂岩 `#f6dca8` → 桃赭土 `#e5ab80` → 柔暮紫 `#bc99ba` → 浅靛紫基岩 `#968cba`）并叠加闭合墨线，消除旧版“低模棕色陶盆”违和感。
+  - **回归验证**：新增 `tests/drawn-art-style.test.mjs`（7 项全绿），全量 `188/188` 单元测试通过，Intel UHD 620 真机 `11/11` Smoke & 严格 Visual QA 全绿（昼/黄昏/夜 `0` 警告），已刷新双 Web 版本与根目录单文件版。
 - **全视角无缝「Walk-In / Walk-Out」空间推拉过渡落地（乘车车内↔车外/上下车 + 俯瞰↔跟车↔驾驶室 + 俯瞰↔附身游客）**：
   - **纯数学编排与前景内饰淡入淡出（`js/trainCabinRig.js`）**：新增 `evaluateWalkInTransition()`（含前瞻视线 `lookT` 略领先位姿 `posT`、穿窗重叠交叉淡隐窗口 `carOpacity / cabinOpacity` 与车厢包裹声场系数 `cabinMuffle`）、`computeQuadBezierPoint()`、`computeTrainLocalPoint()`，以及 `TrainCabinRig.setOpacity(alpha)`（保留 `depthWrite = true` 防止内饰自遮挡错乱，并在 `setVisible(false)` 同步归零吊环角度与透明度）。
   - **列车外车壳无缝交叉淡隐（`js/trainInstance.js` + `js/possessionController.js`）**：扩展 `_suppressedCarAlpha` 与 `TrainAndLifeSystem.setCabinTransitionBlend(cabinAlpha, carAlpha)`，配合上一轮补齐的深度预通道在穿窗瞬间平滑溶解外车壳并浮现 `TrainCabinRig`，同时 100% 兼容所有稳态隐藏断言。

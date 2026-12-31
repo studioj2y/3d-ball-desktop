@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { createVolumetricBeamMaterial, applyWatercolorToon } from './meshMaterials.js';
+import {
+  createVolumetricBeamMaterial,
+  applyWatercolorToon,
+  createInvertedHullOutlineMesh,
+} from './meshMaterials.js';
 import { normalizeShiootoMaterialKey } from './glbAssetLoader.js';
 import { getLoadedModelTemplate } from './modelRegistry.js';
 
@@ -479,6 +483,7 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
   }
 
   let depthPrepassMesh = null;
+  let outlineMesh = null;
   if (bodyMesh) {
     bodyMesh.castShadow = true;
     bodyMesh.receiveShadow = true;
@@ -499,6 +504,11 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
     depthPrepassMesh.raycast = () => {};
     depthPrepassMesh.userData = { isDepthPrepass: true };
     car.add(depthPrepassMesh);
+
+    outlineMesh = createInvertedHullOutlineMesh(bodyMesh.geometry, 0.72);
+    if (outlineMesh) {
+      car.add(outlineMesh);
+    }
   }
   if (winMesh) {
     winMesh.castShadow = false;
@@ -537,6 +547,7 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
     fadeMats,
     fadeMeshes,
     depthPrepassMesh,
+    outlineMesh,
     shadowMeshes,
   };
 }
@@ -547,6 +558,9 @@ export function setCarAlpha(car, alpha) {
   car.group.visible = vis;
   if (!vis) return;
   const useTransp = alpha < 0.995;
+  if (car.outlineMesh) {
+    car.outlineMesh.visible = !useTransp;
+  }
   if (car.depthPrepassMesh) {
     car.depthPrepassMesh.visible = useTransp;
     car.depthPrepassMesh.renderOrder = 10;

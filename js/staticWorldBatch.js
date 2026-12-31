@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { GRID_SIZE } from './constants.js';
-import { _getStaticFlatMat, _getStaticTintTexMat } from './meshMaterials.js';
+import {
+  _getStaticFlatMat,
+  _getStaticTintTexMat,
+  computeClosedOutlineNormals,
+  getSharedInkOutlineMaterial,
+} from './meshMaterials.js';
 
 export const STATIC_BATCH_CHUNK_SIZE = 6;
 
@@ -197,6 +202,38 @@ function _swbBuildBatchForIndices(tileGroups, indices, excludedIndices = new Set
     }
   }
 
+  // 按块预计算闭合外扩墨线顶点缓存（局地编辑仅重算脏块 1/9，_syncRenderGroup 直接 O(n) 拼接零哈希开销）
+  let chunkOutlineVerts = 0;
+  const chunkOutlineSources = [];
+  for (const ch of batchGroup.children) {
+    if (!ch.isMesh || !ch.geometry || !ch.castShadow) continue;
+    const mat = ch.material;
+    if (!mat || mat.transparent || mat.userData?.wcGrassMode) continue;
+    if (mat.emissive && mat.emissive.getHex() !== 0) continue;
+    const pAttr = ch.geometry.attributes?.position;
+    const nAttr = ch.geometry.attributes?.normal;
+    if (!pAttr || !nAttr || pAttr.count <= 0) continue;
+    chunkOutlineSources.push(ch);
+    chunkOutlineVerts += pAttr.count;
+  }
+  if (chunkOutlineVerts > 0) {
+    const cPos = new Float32Array(chunkOutlineVerts * 3);
+    const cNrm = new Float32Array(chunkOutlineVerts * 3);
+    let cOff = 0;
+    for (const src of chunkOutlineSources) {
+      const pAttr = src.geometry.attributes.position;
+      const nAttr = src.geometry.attributes.normal;
+      const cnt = pAttr.count;
+      cPos.set(pAttr.array.subarray(0, cnt * 3), cOff * 3);
+      cNrm.set(nAttr.array.subarray(0, cnt * 3), cOff * 3);
+      cOff += cnt;
+    }
+    const cClosed = computeClosedOutlineNormals(cPos, cNrm, 0.84);
+    batchGroup.userData.outlineCache = { pos: cPos, nrm: cClosed, count: chunkOutlineVerts };
+  } else {
+    batchGroup.userData.outlineCache = null;
+  }
+
   return batchGroup;
 }
 
@@ -377,6 +414,40 @@ export class StaticWorldBatchManager {
         mesh.userData.isStaticWorldBatch = true;
       }
       this.renderGroup.add(mesh);
+    }
+
+    // 单 Draw Call 全岛静态建筑/树冠/岩壁反面挤出闭合墨线（直接拼接分块预缓存 TypedArray，零哈希计算）
+    let outlineVerts = 0;
+    const chunkCaches = [];
+    for (const cg of this.chunkGroups.values()) {
+      const oc = cg?.userData?.outlineCache;
+      if (oc && oc.count > 0) {
+        chunkCaches.push(oc);
+        outlineVerts += oc.count;
+      }
+    }
+
+    if (outlineVerts > 0) {
+      const oPos = new Float32Array(outlineVerts * 3);
+      const oNrm = new Float32Array(outlineVerts * 3);
+      let oOff = 0;
+      for (const oc of chunkCaches) {
+        oPos.set(oc.pos, oOff * 3);
+        oNrm.set(oc.nrm, oOff * 3);
+        oOff += oc.count;
+      }
+      const outlineGeo = new THREE.BufferGeometry();
+      outlineGeo.setAttribute('position', new THREE.BufferAttribute(oPos, 3));
+      outlineGeo.setAttribute('aOutlineNormal', new THREE.BufferAttribute(oNrm, 3));
+      outlineGeo.computeBoundingSphere();
+
+      const outlineMesh = new THREE.Mesh(outlineGeo, getSharedInkOutlineMaterial());
+      outlineMesh.castShadow = false;
+      outlineMesh.receiveShadow = false;
+      outlineMesh.matrixAutoUpdate = false;
+      outlineMesh.raycast = () => {};
+      outlineMesh.userData = { isInkOutline: true };
+      this.renderGroup.add(outlineMesh);
     }
   }
 

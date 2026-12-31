@@ -429,7 +429,7 @@ export class InteractiveWaterSystem {
       waterMat.roughness = 0.14;
       waterMat.metalness = 0.08;
     }
-    waterMat.customProgramCacheKey = () => 'shiooto-interactive-water-v4';
+    waterMat.customProgramCacheKey = () => 'shiooto-interactive-water-v5';
 
     const uniforms = this.uniforms;
     waterMat.onBeforeCompile = shader => {
@@ -482,40 +482,51 @@ export class InteractiveWaterSystem {
         float _wsNScale = mix(0.24, 0.13, uNightAmt) * _wsSimFade;
         vec3 _wsWorldN = normalize(vec3(_wsNx * _wsNScale + _wsSwellX, 1.0, _wsNz * _wsNScale + _wsSwellZ));
 
-        // 1. 淡水彩海底深浅晕染
+        // 1. 绘本双层赛璐璐海水色块 + 岸边清透碧蓝浅带（吸收 pixel-worlds/drawn 海面配色与层次）
         float _wsDepth = _wsShore.a;
-        float _wsWash = (_wsNoise(vWaterWorldPos.xz * 0.65 + vec2(uWaterTime * 0.06, -uWaterTime * 0.04)) - 0.5) * 0.10;
-        float _wsBlend = clamp(_wsDepth + _wsWash * smoothstep(0.08, 0.45, _wsShore.r), 0.0, 1.0);
-        vec3 _wsColShallow = vec3(0.46, 0.96, 0.94);
-        vec3 _wsColMid = vec3(0.20, 0.76, 0.92);
-        vec3 _wsColDeep = vec3(0.11, 0.48, 0.74);
-        vec3 _wsWaterBase = _wsBlend < 0.48
-          ? mix(_wsColShallow, _wsColMid, _wsBlend / 0.48)
-          : mix(_wsColMid, _wsColDeep, (_wsBlend - 0.48) / 0.52);
-        diffuseColor.rgb *= mix(vec3(1.0), _wsWaterBase * 1.24, mix(0.72, 0.62, uNightAmt));
+        float _wsPatchW = _wsNoise(vWaterWorldPos.xz * 0.62 + vec2(uWaterTime * 0.08, -uWaterTime * 0.06)) - 0.5;
+        float _wsPatchStep = smoothstep(-0.04, 0.14, _wsPatchW);
+        vec3 _wsColShallow = vec3(0.39, 0.84, 0.92);
+        vec3 _wsColMid = vec3(0.16, 0.62, 0.82);
+        vec3 _wsColDeep = vec3(0.11, 0.44, 0.68);
+        vec3 _wsSeaPatch = mix(_wsColMid, _wsColShallow, _wsPatchStep * 0.46);
+        float _wsDeepBand = smoothstep(0.32, 0.78, _wsDepth + _wsPatchW * 0.14);
+        float _wsShallowBand = 1.0 - smoothstep(0.06, 0.34, _wsShore.r + _wsPatchW * 0.08);
+        vec3 _wsWaterBase = mix(_wsSeaPatch, _wsColDeep, _wsDeepBand * 0.58);
+        _wsWaterBase = mix(_wsWaterBase, _wsColShallow, _wsShallowBand * 0.72);
+        diffuseColor.rgb = mix(diffuseColor.rgb * _wsWaterBase * 1.18, _wsWaterBase * 1.08, mix(0.68, 0.42, uNightAmt));
 
-        // 2. 浅滩折射柔焦散（单层解析焦散，降 50% 三角函数开销；夜晚平滑淡出）
+        // 2. 手绘漂流白色细浪纹丝带 + 浅滩柔焦散（细腻断续手绘波弧，避免呆板闭合大环）
+        float _wsWarp = _wsNoise(vWaterWorldPos.xz * 0.96 + vec2(uWaterTime * 0.14, -uWaterTime * 0.11));
+        vec2 _wsSwirlP = vWaterWorldPos.xz * 1.48 + vec2(_wsWarp * 1.45 + _wsNx * 0.35 + uWaterTime * 0.12, -_wsWarp * 1.35 + _wsNz * 0.35 - uWaterTime * 0.09);
+        float _wsSwirlField = _wsNoise(_wsSwirlP) - 0.5;
+        float _wsBreakMask = smoothstep(0.30, 0.62, _wsNoise(vWaterWorldPos.xz * 0.72 + vec2(-uWaterTime * 0.05, uWaterTime * 0.07) + vec2(5.2, -3.1)));
+        float _wsSwirlRibbon = smoothstep(0.028, 0.011, abs(_wsSwirlField)) * _wsBreakMask * smoothstep(0.06, 0.24, _wsShore.r) * smoothstep(0.04, 0.15, _wsShore.g);
+        float _wsWeatherFade = mix(1.0, 0.45, clamp(uWeatherRain, 0.0, 1.0));
+        vec3 _wsSwirlCol = mix(vec3(0.95, 0.99, 1.0), vec3(1.0, 0.89, 0.78), uSunsetAmt * 0.82);
+        _wsSwirlCol = mix(_wsSwirlCol, vec3(0.42, 0.58, 0.82), uNightAmt * 0.85);
+        diffuseColor.rgb = mix(diffuseColor.rgb, _wsSwirlCol, _wsSwirlRibbon * mix(0.56, 0.12, uNightAmt) * _wsWeatherFade);
+
         vec2 _wsCausticUv = vWaterWorldPos.xz * 0.92 + _wsWorldN.xz * 0.55;
         float _wsCaustic = _wsCausticLayer(_wsCausticUv, uWaterTime);
-        float _wsShallowMask = (1.0 - smoothstep(0.12, 0.78, _wsShore.r)) * smoothstep(0.02, 0.08, _wsShore.r);
-        float _wsWeatherFade = mix(1.0, 0.35, clamp(uWeatherRain, 0.0, 1.0));
+        float _wsShallowMask = (1.0 - smoothstep(0.12, 0.72, _wsShore.r)) * smoothstep(0.02, 0.08, _wsShore.r);
         vec3 _wsCausticTint = mix(vec3(0.95, 1.0, 0.96), vec3(1.0, 0.83, 0.65), uSunsetAmt);
         _wsCausticTint = mix(_wsCausticTint, vec3(0.45, 0.65, 0.92), uNightAmt);
-        diffuseColor.rgb += _wsCausticTint * _wsCaustic * _wsShallowMask * mix(0.24, 0.01, uNightAmt) * _wsWeatherFade;
+        diffuseColor.rgb += _wsCausticTint * _wsCaustic * _wsShallowMask * mix(0.16, 0.01, uNightAmt) * _wsWeatherFade;
 
-        // 3. 海岸呼吸白沫 & 外圈石碗浅浪线（夜间收柔避免岸线泛白刺眼或条纹闪烁）
-        float _wsWobble = (_wsNoise(vWaterWorldPos.xz * 2.1 + uWaterTime * 0.28) - 0.5) * 0.055;
+        // 3. 海岸呼吸白沫 & 外圈石碗浅浪线（清晰手绘岸沫圈，夜间自动收柔）
+        float _wsWobble = (_wsNoise(vWaterWorldPos.xz * 2.1 + uWaterTime * 0.28) - 0.5) * 0.052;
         float _wsShoreDist = _wsShore.r + _wsWobble;
         float _wsWaveScroll = fract(_wsShoreDist * 4.4 - uWaterTime * 0.38);
         float _wsSurfBand = smoothstep(0.06, 0.14, _wsWaveScroll) * (1.0 - smoothstep(0.20, 0.34, _wsWaveScroll));
-        float _wsCoastGlow = 1.0 - smoothstep(0.01, 0.25, _wsShoreDist);
+        float _wsCoastGlow = 1.0 - smoothstep(0.01, 0.23, _wsShoreDist);
         float _wsRimFoam = (1.0 - smoothstep(0.02, 0.11, _wsShore.g + _wsWobble * 0.5)) * 0.55;
-        float _wsSurfVis = mix(0.55, 0.20, uNightAmt);
-        float _wsFoam = clamp(_wsCoastGlow * (0.42 + _wsSurfVis * _wsSurfBand) + _wsRimFoam * mix(1.0, 0.45, uNightAmt), 0.0, 0.82);
-        vec3 _wsFoamCol = mix(vec3(0.96, 0.99, 1.0), vec3(1.0, 0.90, 0.82), uSunsetAmt * 0.75);
+        float _wsSurfVis = mix(0.58, 0.20, uNightAmt);
+        float _wsFoam = clamp(_wsCoastGlow * (0.48 + _wsSurfVis * _wsSurfBand) + _wsRimFoam * mix(1.0, 0.45, uNightAmt), 0.0, 0.86);
+        vec3 _wsFoamCol = mix(vec3(0.97, 1.0, 1.0), vec3(1.0, 0.90, 0.82), uSunsetAmt * 0.75);
         _wsFoamCol = mix(_wsFoamCol, vec3(0.32, 0.44, 0.62), uNightAmt * 0.88);
-        diffuseColor.rgb = mix(diffuseColor.rgb, _wsFoamCol, _wsFoam * mix(0.76, 0.34, uNightAmt));
-        diffuseColor.a = clamp(mix(0.68, 0.90, smoothstep(0.0, 0.55, _wsDepth)) + _wsFoam * 0.20, 0.68, 0.96);`
+        diffuseColor.rgb = mix(diffuseColor.rgb, _wsFoamCol, _wsFoam * mix(0.82, 0.34, uNightAmt));
+        diffuseColor.a = clamp(mix(0.80, 0.94, smoothstep(0.0, 0.55, _wsDepth)) + _wsFoam * 0.16, 0.80, 0.97);`
       );
 
       shader.fragmentShader = shader.fragmentShader.replace(

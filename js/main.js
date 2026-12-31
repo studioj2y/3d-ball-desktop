@@ -9,6 +9,7 @@ import {
 } from './constants.js';
 import { WorldState } from './worldState.js';
 import { worldToGrid } from './railGraph.js';
+import { setInkOutlineUniforms } from './meshMaterials.js';
 import {
   SceneAssets,
   createDioramaBase,
@@ -597,6 +598,11 @@ class DioramaApp {
   renderSceneFrame() {
     const nightAmt = this.atmosphere?.currentNightAmt || 0;
     const sunsetAmt = this.atmosphere?.currentSunsetAmt || 0;
+    setInkOutlineUniforms({
+      enabled: this.inkPipeline ? this.inkPipeline.inkEnabled : true,
+      nightAmt,
+      sunsetAmt,
+    });
     const camDist = this.camera.position.distanceTo(this.controls.target);
     const tier = this.qualityGov?.getProfile?.()?.tier || 3;
     const dof = computeMiniatureDofParams(camDist, {

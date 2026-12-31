@@ -122,7 +122,9 @@ export class TrainInstance {
           }
           if (obj.material) {
             const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-            for (const m of mats) m?.dispose?.();
+            for (const m of mats) {
+              if (m && !m.userData?.shared) m.dispose?.();
+            }
           }
         }
       });

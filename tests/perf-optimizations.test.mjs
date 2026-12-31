@@ -124,8 +124,11 @@ test('StaticWorldBatchManager.renderGroup collapses 3x3 chunk meshes into unifie
   const mgr = new StaticWorldBatchManager(GRID_SIZE);
   mgr.rebuildAll(tileGroups);
   assert.equal(mgr.rootGroup.children.length, 9);
-  assert.equal(mgr.renderGroup.children.length, 2, '9 chunks x 2 buckets should collapse to 2 global draw calls');
-  assert.equal(mgr.getStats().renderDrawCalls, 2);
+  const surfaceMeshes = mgr.renderGroup.children.filter(m => !m.userData?.isInkOutline);
+  const outlineMeshes = mgr.renderGroup.children.filter(m => m.userData?.isInkOutline === true);
+  assert.equal(surfaceMeshes.length, 2, '9 chunks x 2 buckets should collapse to 2 global surface draw calls');
+  assert.equal(outlineMeshes.length, 1, 'shadow-casting solids across all chunks should collapse to 1 global ink outline draw call');
+  assert.equal(mgr.getStats().renderDrawCalls, 3);
 
   const raycastable = mgr.renderGroup.children.filter(m => m.userData?.isStaticWorldBatch === true);
   assert.equal(raycastable.length, 1);

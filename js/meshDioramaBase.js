@@ -13,6 +13,7 @@ import {
   applyWatercolorToon,
   mergeStaticGroupByMaterial,
   _mbMergeToVertexColoredMesh,
+  createInvertedHullOutlineMesh,
 } from './meshMaterials.js';
 
 /**
@@ -84,23 +85,28 @@ export function createDioramaBase(scene, assets) {
   });
   const seabedMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#2b6a8a' }));
   const stoneRimHiMat = assets?.mat('stone') || applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#c4b9a8' }));
-  const mossMat = new THREE.MeshLambertMaterial({ color: '#68b256', flatShading: true });
-  const mossDeepMat = new THREE.MeshLambertMaterial({ color: '#4f914a', flatShading: true });
-  const mossBrightMat = new THREE.MeshLambertMaterial({ color: '#84c466', flatShading: true });
+  const mossMat = new THREE.MeshLambertMaterial({ color: '#68b256' });
+  const mossDeepMat = new THREE.MeshLambertMaterial({ color: '#4f914a' });
+  const mossBrightMat = new THREE.MeshLambertMaterial({ color: '#84c466' });
   const mossMergedMat =
-    assets?.mat('mossVertexCol', () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })) ||
-    applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    assets?.mat('mossVertexCol', () => new THREE.MeshLambertMaterial({ vertexColors: true })) ||
+    applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true }), { toneProfile: 'foliage' });
 
-  // 1. 深邃 3D 浮空岛雕塑感层状海岸岩锥（阶状节理 + 暖陶红至暮紫水彩岩层色带）
-  const rockGeo = new THREE.CylinderGeometry(rockTopR, 0.22, rockHeight, 44, 14, false);
+  // 1. 柔和手绘分层海岸岩锥（光滑曲面 + 暖砂岩 → 赭红土 → 暮紫石 → 深靛基岩地质色带，告别低模硬折面）
+  const rockGeo = new THREE.CylinderGeometry(rockTopR, 0.26, rockHeight, 56, 18, false);
   const rPos = rockGeo.attributes.position;
   const rCols = new Float32Array(rPos.count * 3);
-  const cTop = new THREE.Color('#ebb998');
-  const cUpper = new THREE.Color('#de9482');
-  const cLower = new THREE.Color('#bf8192');
-  const cTip = new THREE.Color('#927b9e');
+  const cSand = new THREE.Color('#f6dca8');
+  const cOchre = new THREE.Color('#e5ab80');
+  const cMauve = new THREE.Color('#bc99ba');
+  const cIndigo = new THREE.Color('#968cba');
+  const cDeep = new THREE.Color('#8079ab');
   const tmpCol = new THREE.Color();
   const rockHalfH = rockHeight * 0.5;
+  const smoothstep01 = (e0, e1, x) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-5, e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
 
   for (let i = 0; i < rPos.count; i++) {
     const x = rPos.getX(i);
@@ -108,36 +114,37 @@ export function createDioramaBase(scene, assets) {
     const z = rPos.getZ(i);
     const horizR = Math.hypot(x, z);
     const tDown = Math.max(0, Math.min(1, (rockHalfH - y) / rockHeight));
+    const theta = horizR > 0.001 ? Math.atan2(z, x) : 0;
     let ledgeWave = 0;
 
-    if (horizR > 0.08 && tDown > 0.03) {
-      const theta = Math.atan2(z, x);
-      const prof = Math.pow(Math.max(0, 1 - Math.pow(tDown, 1.42)), 0.64);
-      const baseTargetR = Math.max(0.20, rockTopR * prof);
+    if (horizR > 0.08 && tDown > 0.025) {
+      const prof = Math.pow(Math.max(0, 1 - Math.pow(tDown, 1.44)), 0.62);
+      const baseTargetR = Math.max(0.24, rockTopR * prof);
       const strataMask = Math.sin(tDown * Math.PI);
-      ledgeWave = Math.sin(tDown * Math.PI * 5.0 + Math.sin(theta * 3.0) * 0.45);
+      ledgeWave = Math.sin(tDown * Math.PI * 5.0 + Math.sin(theta * 3.0) * 0.55);
       const crag = tDown < 0.95
         ? (
-            Math.sin(theta * 5 + tDown * 3.8) * 0.56 +
-            Math.cos(theta * 9 - tDown * 2.6) * 0.36 +
-            Math.sin(theta * 14 + tDown * 6.0) * 0.16 +
-            ledgeWave * 0.18
-          ) * (0.72 * strataMask)
+            Math.sin(theta * 5 + tDown * 3.2) * 0.42 +
+            Math.cos(theta * 8 - tDown * 2.4) * 0.26 +
+            Math.sin(theta * 13 + tDown * 5.2) * 0.11 +
+            ledgeWave * 0.16
+          ) * (0.66 * strataMask)
         : 0;
-      const targetR = Math.max(0.18, baseTargetR + crag);
+      const targetR = Math.max(0.22, baseTargetR + crag);
       const scale = targetR / horizR;
       rPos.setX(i, x * scale);
       rPos.setZ(i, z * scale);
     }
 
-    if (tDown < 0.30) {
-      tmpCol.lerpColors(cTop, cUpper, tDown / 0.30);
-    } else if (tDown < 0.68) {
-      tmpCol.lerpColors(cUpper, cLower, (tDown - 0.30) / 0.38);
-    } else {
-      tmpCol.lerpColors(cLower, cTip, (tDown - 0.68) / 0.32);
-    }
-    const creviceShade = Math.max(0.90, 1.0 - Math.max(0, -ledgeWave) * 0.08);
+    // 波浪形手绘地质分带（仿 pixel-worlds/drawn 截面土层与紫岩过渡）
+    const strataShift = Math.sin(theta * 3.0) * 0.042 + Math.cos(theta * 6.0 + 0.8) * 0.022;
+    const tb = Math.max(0, Math.min(1, tDown + strataShift));
+    tmpCol.copy(cSand);
+    tmpCol.lerp(cOchre, smoothstep01(0.14, 0.24, tb));
+    tmpCol.lerp(cMauve, smoothstep01(0.38, 0.50, tb));
+    tmpCol.lerp(cIndigo, smoothstep01(0.64, 0.76, tb));
+    tmpCol.lerp(cDeep, smoothstep01(0.84, 0.98, tb));
+    const creviceShade = Math.max(0.91, 1.0 - Math.max(0, -ledgeWave) * 0.07);
     tmpCol.multiplyScalar(creviceShade);
     rCols[i * 3] = tmpCol.r;
     rCols[i * 3 + 1] = tmpCol.g;
@@ -148,27 +155,34 @@ export function createDioramaBase(scene, assets) {
 
   const rockMat = applyWatercolorToon(new THREE.MeshLambertMaterial({
     vertexColors: true,
-    flatShading: true,
+    flatShading: false,
   }), { toneProfile: 'stone' });
   const rockMesh = new THREE.Mesh(rockGeo, rockMat);
   rockMesh.position.y = WATER_Y - rockHalfH - 0.05;
   rockMesh.castShadow = false;
   rockMesh.receiveShadow = false;
+  rockMesh.userData = { isDioramaRockBase: true };
   baseGroup.add(rockMesh);
 
-  // 1b. 7 处错落海蚀岩台与副岩柱（替换旧版 3 根呆板尖刺，合并单 Draw Call）
+  const rockOutline = createInvertedHullOutlineMesh(rockGeo, 1.35);
+  if (rockOutline) {
+    rockOutline.position.copy(rockMesh.position);
+    baseGroup.add(rockOutline);
+  }
+
+  // 1b. 7 处圆润海蚀岩台与副岩柱（柔和着色 + 明亮紫岩分层，合并单 Draw Call）
   const spireGroup = new THREE.Group();
-  const spireUpperMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#e0a68f', flatShading: true }));
-  const spireMidMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#c28696', flatShading: true }));
-  const spireTipMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#9a81a2', flatShading: true }));
+  const spireUpperMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#e5ab80' }));
+  const spireMidMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#bc99ba' }));
+  const spireTipMat = applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#968cba' }));
   const buttressSpecs = [
-    { angle: 0.72, radial: 5.55 * baseScale, topY: -0.75, h: 2.8, topR: 1.35, botR: 0.28, segs: 7 },
-    { angle: 1.48, radial: 5.20 * baseScale, topY: -1.10, h: 3.1, topR: 1.05, botR: 0.22, segs: 6 },
-    { angle: 2.24, radial: 5.40 * baseScale, topY: -0.95, h: 3.6, topR: 1.42, botR: 0.26, segs: 7 },
-    { angle: 3.25, radial: 5.65 * baseScale, topY: -0.82, h: 2.6, topR: 1.18, botR: 0.25, segs: 6 },
-    { angle: 4.18, radial: 5.05 * baseScale, topY: -1.25, h: 3.9, topR: 1.34, botR: 0.22, segs: 7 },
-    { angle: 5.02, radial: 5.75 * baseScale, topY: -0.88, h: 2.4, topR: 1.08, botR: 0.26, segs: 6 },
-    { angle: 5.80, radial: 5.25 * baseScale, topY: -1.02, h: 3.2, topR: 1.24, botR: 0.22, segs: 7 },
+    { angle: 0.72, radial: 5.55 * baseScale, topY: -0.75, h: 2.8, topR: 1.35, botR: 0.28, segs: 12 },
+    { angle: 1.48, radial: 5.20 * baseScale, topY: -1.10, h: 3.1, topR: 1.05, botR: 0.22, segs: 11 },
+    { angle: 2.24, radial: 5.40 * baseScale, topY: -0.95, h: 3.6, topR: 1.42, botR: 0.26, segs: 12 },
+    { angle: 3.25, radial: 5.65 * baseScale, topY: -0.82, h: 2.6, topR: 1.18, botR: 0.25, segs: 11 },
+    { angle: 4.18, radial: 5.05 * baseScale, topY: -1.25, h: 3.9, topR: 1.34, botR: 0.22, segs: 12 },
+    { angle: 5.02, radial: 5.75 * baseScale, topY: -0.88, h: 2.4, topR: 1.08, botR: 0.26, segs: 11 },
+    { angle: 5.80, radial: 5.25 * baseScale, topY: -1.02, h: 3.2, topR: 1.24, botR: 0.22, segs: 12 },
   ];
   for (let i = 0; i < buttressSpecs.length; i++) {
     const sp = buttressSpecs[i];
@@ -196,6 +210,8 @@ export function createDioramaBase(scene, assets) {
     mergedSpires.receiveShadow = false;
     mergedSpires.raycast = () => {};
     baseGroup.add(mergedSpires);
+    const spireOutline = createInvertedHullOutlineMesh(mergedSpires.geometry, 1.12);
+    if (spireOutline) baseGroup.add(spireOutline);
   }
   spireUpperMat.dispose();
   spireMidMat.dispose();
@@ -250,25 +266,25 @@ export function createDioramaBase(scene, assets) {
     { x: 4.3 * baseScale, y: -4.3, z: -4.2 * baseScale, r: 0.44, grass: true, phase: 4.9 },
     { x: -1.1 * baseScale, y: -4.7, z: 4.9 * baseScale, r: 0.36, grass: false, phase: 5.7 },
   ];
-  const satRockUpperMat = new THREE.MeshLambertMaterial({ color: '#e0a68f', flatShading: true });
-  const satRockTipMat = new THREE.MeshLambertMaterial({ color: '#9e85a6', flatShading: true });
-  const satGrassMat = new THREE.MeshLambertMaterial({ color: '#92c46e', flatShading: true });
+  const satRockUpperMat = new THREE.MeshLambertMaterial({ color: '#e5ab80' });
+  const satRockTipMat = new THREE.MeshLambertMaterial({ color: '#968cba' });
+  const satGrassMat = new THREE.MeshLambertMaterial({ color: '#8db56a' });
   const satMergedMat =
-    assets?.mat('satVertexCol') ||
-    applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
+    assets?.mat('satVertexCol', () => new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: false })) ||
+    applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: false }), { toneProfile: 'stone' });
   for (const sd of satDefs) {
     const g = new THREE.Group();
-    const topSlab = new THREE.Mesh(new THREE.CylinderGeometry(sd.r * 1.05, sd.r * 0.92, sd.r * 0.42, 7), satRockUpperMat);
+    const topSlab = new THREE.Mesh(new THREE.CylinderGeometry(sd.r * 1.05, sd.r * 0.92, sd.r * 0.42, 11), satRockUpperMat);
     topSlab.position.y = sd.r * 0.25;
     g.add(topSlab);
 
-    const botCone = new THREE.Mesh(new THREE.CylinderGeometry(sd.r * 0.88, sd.r * 0.14, sd.r * 0.95, 7), satRockTipMat);
+    const botCone = new THREE.Mesh(new THREE.CylinderGeometry(sd.r * 0.88, sd.r * 0.16, sd.r * 0.95, 11), satRockTipMat);
     botCone.position.y = -sd.r * 0.42;
     botCone.rotation.y = 0.45;
     g.add(botCone);
 
     if (sd.grass) {
-      const cap = new THREE.Mesh(new THREE.IcosahedronGeometry(sd.r * 0.92, 0), satGrassMat);
+      const cap = new THREE.Mesh(new THREE.IcosahedronGeometry(sd.r * 0.92, 1), satGrassMat);
       cap.scale.set(1.12, 0.36, 1.04);
       cap.position.y = sd.r * 0.52;
       g.add(cap);
@@ -278,6 +294,8 @@ export function createDioramaBase(scene, assets) {
       mergedSat.castShadow = false;
       mergedSat.receiveShadow = false;
       mergedSat.raycast = () => {};
+      const satOutline = createInvertedHullOutlineMesh(mergedSat.geometry, 0.95);
+      if (satOutline) g.add(satOutline);
     }
     g.position.set(sd.x, sd.y, sd.z);
     baseGroup.add(g);
@@ -305,6 +323,13 @@ export function createDioramaBase(scene, assets) {
     rimGroup.add(stoneSeg);
   }
   mergeStaticGroupByMaterial(rimGroup);
+  for (const ch of rimGroup.children) {
+    if (ch.isMesh && ch.geometry) {
+      const rimOutline = createInvertedHullOutlineMesh(ch.geometry, 0.78);
+      if (rimOutline) rimGroup.add(rimOutline);
+      break;
+    }
+  }
   baseGroup.add(rimGroup);
 
   // 3. 圆形海底深盆与动态极坐标碧海圆盘

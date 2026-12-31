@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { setInkOutlineUniforms } from './meshMaterials.js';
 
 const _INK_VERT = /* glsl */ `
   varying vec2 vUv;
@@ -256,9 +257,9 @@ const _INK_FRAG = /* glsl */ `
           float distInk = uInkStrength * mix(0.94, 0.42, farFactor) * focusMask;
           float inkMask = clamp(max(depthEdge, seamEdge) * distInk, 0.0, 0.58);
 
-          vec3 dayInk = vec3(0.12, 0.09, 0.07);
-          vec3 sunsetInk = vec3(0.14, 0.065, 0.105);
-          vec3 nightInk = vec3(0.025, 0.035, 0.085);
+          vec3 dayInk = vec3(0.14, 0.10, 0.22);
+          vec3 sunsetInk = vec3(0.20, 0.09, 0.21);
+          vec3 nightInk = vec3(0.035, 0.05, 0.13);
           vec3 inkCol = mix(dayInk, sunsetInk, clamp(uSunsetAmt, 0.0, 1.0));
           inkCol = mix(inkCol, nightInk, clamp(uNightAmt, 0.0, 1.0));
           col = mix(col, inkCol, inkMask);
@@ -295,9 +296,9 @@ const _INK_FRAG = /* glsl */ `
 
     float lum = luma(col);
     float dayFactor = 1.0 - clamp(uSunsetAmt + uNightAmt, 0.0, 1.0);
-    float toySat = mix(mix(0.89, 0.94, centerPop), mix(0.97, 1.02, centerPop), dayFactor);
+    float toySat = mix(mix(0.92, 0.98, centerPop), mix(1.03, 1.08, centerPop), dayFactor);
     col = max(vec3(0.0), mix(vec3(lum), col, toySat));
-    float toyContrast = mix(mix(0.95, 0.99, centerPop), mix(1.01, 1.05, centerPop), dayFactor);
+    float toyContrast = mix(mix(0.96, 1.01, centerPop), mix(1.03, 1.07, centerPop), dayFactor);
     float gradePivot = mix(0.48, 0.34, clamp(uNightAmt, 0.0, 1.0));
     col = max(vec3(0.0), (col - gradePivot) * toyContrast + gradePivot);
 
@@ -387,7 +388,7 @@ export class InkPostPipeline {
         uSunsetAmt: { value: 0.0 },
         uLineScale: { value: 1.0 },
         uPaperAmt: { value: 0.0025 },
-        uInkStrength: { value: 0.62 },
+        uInkStrength: { value: 0.34 },
         uCamDist: { value: 34.0 },
         uDofEnabled: { value: 1.0 },
         uFocalDist: { value: 34.0 },
@@ -454,8 +455,9 @@ export class InkPostPipeline {
     this.inkEnabled = Boolean(flag);
     this.enabled = this.inkEnabled;
     if (this.quadMat?.uniforms?.uInkStrength) {
-      this.quadMat.uniforms.uInkStrength.value = this.inkEnabled ? 0.62 : 0.0;
+      this.quadMat.uniforms.uInkStrength.value = this.inkEnabled ? 0.34 : 0.0;
     }
+    setInkOutlineUniforms({ enabled: this.inkEnabled });
   }
 
   setDofEnabled(flag) {
