@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `e3bcd11` (2026-12-31 14:32:29 +0800) |
+| 最新提交 | `ca3b6a9` (2026-12-31 15:12:23 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 188/188 unit PASS; 11/11 strict GPU Visual QA smoke PASS (0 warns, chunked rebuild 99ms / 5.38x) |
-| 自动刷新时间 (UTC) | `2026-12-31T06:32:30Z` |
+| 最近验证结果 | 193/193 unit PASS; 11/11 strict GPU Visual QA smoke PASS (Studio 1-Pass MSAA P50=18.1ms) |
+| 自动刷新时间 (UTC) | `2026-12-31T07:12:23Z` |
 
 ### 最近提交记录
+- `ca3b6a9 feat(visuals): add 1-pass crisp MSAA fast-path, glassy translucent water with sunlit seabed, and Studio gallery backdrop`
+- `72e03ef chore: update HANDOFF.md snapshot for drawn cel-shaded art upgrade`
 - `e3bcd11 feat(art): upgrade to drawn cel-shaded style with closed inverted-hull ink, ribbon-swirl water, and smooth stratified base`
 - `fea6ed0 chore: update HANDOFF.md snapshot for seamless Walk-In/Walk-Out camera transitions`
 - `ab53e54 feat(camera): add seamless Walk-In/Walk-Out transitions across cabin, follow/cab, and possession views`
 - `908d380 chore: update HANDOFF.md snapshot for train portal fade roof fix`
 - `cd08474 fix(train): add depth-only prepass for portal fade and align fade boundary to 18x18 ring`
 - `c5253dd chore: update HANDOFF.md snapshot for startup and first-edit shader prewarm optimization`
-- `e72b02d perf(boot+shaders): unify watercolor shader, cache critter materials, staggered prewarm, and instant-paint staged boot`
-- `3ea4e02 chore: update HANDOFF.md snapshot for quality lock, P1 content depth, and 2K hero`
 <!-- AUTO:END -->
 
 ---
