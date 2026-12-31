@@ -14,20 +14,20 @@
 | :--- | :--- |
 | 仓库远端 | `https://github.com/studioj2y/3d-ball-desktop.git` |
 | 当前分支 | `main` |
-| 最新提交 | `ca3b6a9` (2026-12-31 15:12:23 +0800) |
+| 最新提交 | `0f18b61` (2026-12-31 18:56:25 +0800) |
 | 锁定试玩版 Tag | `demo-v0.1.0` |
-| 最近验证结果 | 193/193 unit PASS; 11/11 strict GPU Visual QA smoke PASS (Studio 1-Pass MSAA P50=18.1ms) |
-| 自动刷新时间 (UTC) | `2026-12-31T07:12:23Z` |
+| 最近验证结果 | 195/195 unit PASS; 11/11 strict GPU Visual QA PASS (lighthouse 5738ms->147ms, sunset 6383ms->542ms) |
+| 自动刷新时间 (UTC) | `2026-12-31T10:56:26Z` |
 
 ### 最近提交记录
+- `0f18b61 perf(stalls): pool scene SpotLights, prewarm dual render targets, and decode BGM async`
+- `1174c19 chore: update HANDOFF.md snapshot for crisp MSAA, glass water, and Studio backdrop`
 - `ca3b6a9 feat(visuals): add 1-pass crisp MSAA fast-path, glassy translucent water with sunlit seabed, and Studio gallery backdrop`
 - `72e03ef chore: update HANDOFF.md snapshot for drawn cel-shaded art upgrade`
 - `e3bcd11 feat(art): upgrade to drawn cel-shaded style with closed inverted-hull ink, ribbon-swirl water, and smooth stratified base`
 - `fea6ed0 chore: update HANDOFF.md snapshot for seamless Walk-In/Walk-Out camera transitions`
 - `ab53e54 feat(camera): add seamless Walk-In/Walk-Out transitions across cabin, follow/cab, and possession views`
 - `908d380 chore: update HANDOFF.md snapshot for train portal fade roof fix`
-- `cd08474 fix(train): add depth-only prepass for portal fade and align fade boundary to 18x18 ring`
-- `c5253dd chore: update HANDOFF.md snapshot for startup and first-edit shader prewarm optimization`
 <!-- AUTO:END -->
 
 ---
