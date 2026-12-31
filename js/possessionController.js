@@ -20,22 +20,28 @@ import {
   cycleRideAlightIntent,
   toggleRideViewMode,
 } from './uxHelpers.js';
-import { _trWrapAngle } from './trainInstance.js';
+import { _trWrapAngle, computePortalCarAlpha } from './trainInstance.js';
+import { setCarAlpha } from './trainModels.js';
 
 export function installPossessionMethods(proto) {
   Object.assign(proto, {
-    _setHiddenRideCar(train, car) {
+    _setHiddenRideCar(train, car, alpha = 0) {
       if (!car) return;
       if (this._hiddenRideCar && this._hiddenRideCar !== car) {
         this._restoreHiddenRideCar();
       }
+      const clampedAlpha = Math.max(0, Math.min(1, Number.isFinite(Number(alpha)) ? Number(alpha) : 0));
       this._hiddenRideTrain = train || null;
       this._hiddenRideCar = car;
       if (train) {
         train._suppressedCar = car;
+        train._suppressedCarAlpha = clampedAlpha;
       }
-      if (car.group) {
-        car.group.visible = false;
+      if (clampedAlpha <= 0.01) {
+        if (car.group) car.group.visible = false;
+      } else {
+        const portalAlpha = computePortalCarAlpha(car.group?.position?.x || 0);
+        setCarAlpha(car, Math.min(portalAlpha, clampedAlpha));
       }
     },
 
@@ -44,12 +50,19 @@ export function installPossessionMethods(proto) {
       const prevCar = this._hiddenRideCar;
       if (prevTrain) {
         prevTrain._suppressedCar = null;
+        prevTrain._suppressedCarAlpha = 1;
       }
       if (prevCar && prevCar.group) {
-        prevCar.group.visible = !(prevTrain && prevTrain.phase === 'wait');
+        if (prevTrain && prevTrain.phase === 'wait') {
+          prevCar.group.visible = false;
+        } else {
+          const portalAlpha = computePortalCarAlpha(prevCar.group.position?.x || 0);
+          setCarAlpha(prevCar, portalAlpha);
+        }
       }
       this._hiddenRideCar = null;
       this._hiddenRideTrain = null;
+      this._cabinTransitionActive = false;
     },
 
     /**
@@ -216,11 +229,14 @@ export function installPossessionMethods(proto) {
       v.sepZ = 0;
       v.curYaw = smoothedYaw;
 
-      if (ps.rideViewMode === 'cabin') {
+      if (this._cabinTransitionActive) {
+        this.cabinRig?.updatePose(carPos, smoothedYaw, yawRate, speed, isWait ? 0 : stepDt);
+      } else if (ps.rideViewMode === 'cabin') {
         const targetCar = tr.cars[ps.rideCarIdx];
         if (targetCar) {
-          this._setHiddenRideCar(tr, targetCar);
+          this._setHiddenRideCar(tr, targetCar, 0);
         }
+        this.cabinRig?.setOpacity?.(1);
         this.cabinRig?.setVisible(true);
         this.cabinRig?.updatePose(carPos, smoothedYaw, yawRate, speed, isWait ? 0 : stepDt);
       } else {
@@ -394,14 +410,57 @@ export function installPossessionMethods(proto) {
      */
     getPossessedCabinScene() {
       if (
-        this.possessedVillager &&
-        this.possessState?.phase === 'ride' &&
-        this.possessState.rideViewMode === 'cabin' &&
-        this.cabinRig?.visible
+        this.cabinRig?.visible &&
+        (this.cabinRig.opacity ?? 1) > 0.01 &&
+        ((this.possessedVillager &&
+          this.possessState?.phase === 'ride' &&
+          (this.possessState.rideViewMode === 'cabin' || this._cabinTransitionActive)) ||
+          this._cabinTransitionActive)
       ) {
         return this.cabinRig.scene;
       }
       return null;
+    },
+
+    /**
+     * Walk-In / Walk-Out 过渡期交叉混合车厢内饰与外车壳透明度（零跳变、零白顶穿帮）
+     */
+    setCabinTransitionBlend(cabinAlpha, carAlpha, explicitTrain = null, explicitCarIdx = null) {
+      const cabA = Math.max(0, Math.min(1, Number.isFinite(Number(cabinAlpha)) ? Number(cabinAlpha) : 0));
+      const carA = Math.max(0, Math.min(1, Number.isFinite(Number(carAlpha)) ? Number(carAlpha) : 1));
+      const inBlend = (cabA > 0.01 && cabA < 0.995) || (carA > 0.01 && carA < 0.995);
+
+      const ps = this.possessState;
+      const tr = explicitTrain || (ps?.rideTrainId !== null && ps?.rideTrainId !== undefined
+        ? this.trains.find(t => t.id === ps.rideTrainId && t.active) || null
+        : null);
+      const carIdx = explicitCarIdx !== null && explicitCarIdx !== undefined
+        ? explicitCarIdx
+        : (ps ? ps.rideCarIdx : 0);
+      const targetCar = tr && tr.cars?.length > 0
+        ? tr.cars[Math.max(0, Math.min(tr.cars.length - 1, carIdx | 0))]
+        : null;
+
+      if (cabA > 0.01) {
+        if (tr?.skin && this.cabinRig?._skinId !== tr.skin.id) {
+          this.cabinRig.setSkin(tr.skin);
+        }
+        this.cabinRig?.setVisible(true);
+        this.cabinRig?.setOpacity?.(cabA);
+      } else {
+        this.cabinRig?.setVisible(false);
+      }
+
+      if (targetCar && tr) {
+        if (carA < 0.995) {
+          this._setHiddenRideCar(tr, targetCar, carA);
+        } else {
+          this._restoreHiddenRideCar();
+        }
+      } else if (carA >= 0.995) {
+        this._restoreHiddenRideCar();
+      }
+      this._cabinTransitionActive = inBlend;
     },
 
     /**
@@ -410,13 +469,15 @@ export function installPossessionMethods(proto) {
     togglePossessedRideViewMode() {
       const ps = this.possessState;
       if (!this.possessedVillager || !ps || ps.phase !== 'ride') return null;
+      this._cabinTransitionActive = false;
       ps.rideViewMode = toggleRideViewMode(ps.rideViewMode);
       const tr = this.trains.find(t => t.id === ps.rideTrainId && t.active) || null;
       if (ps.rideViewMode === 'cabin' && tr) {
         const carIdx = Math.max(0, Math.min(Math.max(0, tr.cars.length - 1), ps.rideCarIdx | 0));
         const targetCar = tr.cars[carIdx];
-        if (targetCar) this._setHiddenRideCar(tr, targetCar);
+        if (targetCar) this._setHiddenRideCar(tr, targetCar, 0);
         this.cabinRig?.setSkin(tr.skin);
+        this.cabinRig?.setOpacity?.(1);
         this.cabinRig?.setVisible(true);
         if (this._ridePoseCache?.carPos) {
           this.cabinRig?.updatePose(this._ridePoseCache.carPos, this._ridePoseCache.travelYaw, 0, 0, 0);

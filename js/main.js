@@ -109,6 +109,7 @@ class DioramaApp {
     this.qualityGov = new AdaptiveQualityGovernor({ initialTier: 3, compactMode: false });
     this.powerLimiter = createIdlePowerLimiter();
     this.camTween = null;
+    this._walkInTrans = null;
     this._shadowFrame = 0;
     this._pendingHoverEvent = null;
     this._skipNextPointerDown = false;
@@ -1498,11 +1499,13 @@ class DioramaApp {
           this.renderTravelerPill();
           this.scheduleAutoSave();
         },
-        onBoardTrain: () => {
+        onBoardTrain: tr => {
           this.audio.playStationChime();
+          this.startBoardTrainWalkIn?.(tr);
         },
-        onAlightTrain: () => {
+        onAlightTrain: tr => {
           this.audio.playStationChime();
+          this.startAlightTrainWalkOut?.(tr);
         },
         onStationWaitTimeout: () => {
           this.showToast('🚉', '这班车还没来，先去别处逛逛吧');
@@ -1535,8 +1538,27 @@ class DioramaApp {
       this.camTween.age += dt;
       const p = Math.min(1, this.camTween.age / this.camTween.duration);
       const k = MOTION_EASE.easeInOut(p);
-      this.camera.position.lerpVectors(this.camTween.fromPos, this.camTween.toPos, k);
+      if (this.camTween.viaPos) {
+        const inv = 1 - k;
+        this.camera.position.set(
+          inv * inv * this.camTween.fromPos.x + 2 * inv * k * this.camTween.viaPos.x + k * k * this.camTween.toPos.x,
+          inv * inv * this.camTween.fromPos.y + 2 * inv * k * this.camTween.viaPos.y + k * k * this.camTween.toPos.y,
+          inv * inv * this.camTween.fromPos.z + 2 * inv * k * this.camTween.viaPos.z + k * k * this.camTween.toPos.z
+        );
+      } else {
+        this.camera.position.lerpVectors(this.camTween.fromPos, this.camTween.toPos, k);
+      }
       this.controls.target.lerpVectors(this.camTween.fromTarget, this.camTween.toTarget, k);
+      let projDirty = false;
+      if (Number.isFinite(this.camTween.toFov)) {
+        this.camera.fov = this.camTween.fromFov + (this.camTween.toFov - this.camTween.fromFov) * k;
+        projDirty = true;
+      }
+      if (Number.isFinite(this.camTween.toNear)) {
+        this.camera.near = this.camTween.fromNear + (this.camTween.toNear - this.camTween.fromNear) * k;
+        projDirty = true;
+      }
+      if (projDirty) this.camera.updateProjectionMatrix();
       this.camera.lookAt(this.controls.target);
       if (p >= 1) this.camTween = null;
     } else if (this.roamMode) {

@@ -6,21 +6,165 @@ import {
   isTunnelTile,
   isInsideBottle,
 } from './railGraph.js';
-import { computeCabinCameraPose } from './trainCabinRig.js';
+import {
+  computeCabinCameraPose,
+  evaluateWalkInTransition,
+  computeQuadBezierPoint,
+  computeTrainLocalPoint,
+} from './trainCabinRig.js';
 import { syncTopBannerBodyClass, stepPossessLookReturn, pickNextPossessionVillager } from './uxHelpers.js';
 import { isIntroScreenOpen } from './introScreen.js';
 
 export function installAppCameraMethods(proto) {
   Object.assign(proto, {
-    startCameraTween(toPos, toTarget, duration = 0.45) {
+    startCameraTween(toPos, toTarget, duration = 0.45, opts = {}) {
+      const fromPos = this.camera.position.clone();
+      const dstPos = toPos.clone();
+      const arcLift = Number.isFinite(opts?.arcLift) ? Math.max(0, opts.arcLift) : 0;
+      let viaPos = null;
+      if (arcLift > 0.01) {
+        viaPos = fromPos.clone().lerp(dstPos, 0.5);
+        viaPos.y = Math.max(fromPos.y, dstPos.y) + arcLift;
+      }
       this.camTween = {
-        fromPos: this.camera.position.clone(),
+        fromPos,
+        viaPos,
         fromTarget: this.controls.target.clone(),
-        toPos: toPos.clone(),
+        toPos: dstPos,
         toTarget: toTarget.clone(),
+        fromFov: this.camera.fov,
+        toFov: Number.isFinite(opts?.toFov) ? opts.toFov : null,
+        fromNear: this.camera.near,
+        toNear: Number.isFinite(opts?.toNear) ? opts.toNear : null,
         age: 0,
         duration: Math.max(0.12, duration),
       };
+    },
+
+    _cancelWalkInTransition(restoreBlend = false) {
+      if (!this._walkInTrans) return;
+      const prev = this._walkInTrans;
+      this._walkInTrans = null;
+      if (restoreBlend && prev.hasCabinBlend) {
+        const ps = this.trainSys?.possessState;
+        if (this.possessedVillager && ps?.phase === 'ride' && ps.rideViewMode === 'cabin') {
+          this.trainSys?.setCabinTransitionBlend?.(1, 0);
+        } else {
+          this.trainSys?.setCabinTransitionBlend?.(0, 1);
+        }
+      }
+    },
+
+    _pickTrainSideSign(carPos, travelYaw) {
+      if (!carPos) return 1;
+      const yaw = Number.isFinite(travelYaw) ? travelYaw : 0;
+      const rightX = Math.cos(yaw);
+      const rightZ = -Math.sin(yaw);
+      const dot = (this.camera.position.x - carPos.x) * rightX + (this.camera.position.z - carPos.z) * rightZ;
+      return dot >= 0 ? 1 : -1;
+    },
+
+    _startWalkInTransition(kind, opts = {}) {
+      const direction = opts.direction || (kind.endsWith('_out') ? 'out' : 'in');
+      const hasCabinBlend = kind === 'cabin_in' || kind === 'cabin_out' || kind === 'alight_out';
+      const fromPos = this.camera.position.clone();
+      const fromLook = this.controls.target.clone();
+      const fromFov = this.camera.fov;
+      const fromNear = this.camera.near;
+      const sideSign = opts.sideSign ?? this._pickTrainSideSign(opts.carPos, opts.travelYaw);
+
+      this._walkInTrans = {
+        kind,
+        direction,
+        hasCabinBlend,
+        age: 0,
+        duration: Math.max(0.24, Number(opts.duration) || 0.74),
+        fromPos,
+        fromLook,
+        fromFov,
+        fromNear,
+        sideSign,
+        alightTrain: opts.alightTrain || null,
+        alightCarIdx: Number.isFinite(opts.alightCarIdx) ? opts.alightCarIdx : 0,
+      };
+
+      if (hasCabinBlend) {
+        const st0 = evaluateWalkInTransition(0, direction);
+        this.trainSys?.setCabinTransitionBlend?.(
+          st0.cabinOpacity,
+          st0.carOpacity,
+          this._walkInTrans.alightTrain,
+          this._walkInTrans.alightCarIdx
+        );
+      }
+    },
+
+    toggleFollowCabView() {
+      this.followCabView = !this.followCabView;
+      document.getElementById('btn-follow-cab')?.classList.toggle('active', this.followCabView);
+      const lbl = document.getElementById('follow-banner-text');
+      if (lbl && !this._lastBannerInTunnel) {
+        lbl.textContent = this.followCabView ? '🚂 驾驶室车头第一视角' : '🎥 正在随小电车巡游';
+      }
+      if (this.followCam) {
+        const tr = this.trainSys.getActiveTrain();
+        if (tr?.active && tr.phase !== 'wait') {
+          this._startWalkInTransition('follow_cab', {
+            direction: this.followCabView ? 'in' : 'out',
+            duration: 0.68,
+            carPos: tr.headPos,
+            travelYaw: tr.headYaw,
+          });
+        }
+      }
+    },
+
+    togglePossessedRideView() {
+      const prevPose = this.trainSys?.getPossessedPose?.();
+      const nextMode = this.trainSys?.togglePossessedRideViewMode?.();
+      if (!nextMode) return null;
+      this._possessLookYaw = 0;
+      this._possessLookPitch = 0;
+      this._possessLookIdleSec = 0;
+      const pose = this.trainSys.getPossessedPose();
+      if (pose) this._syncPossessBannerUi(pose);
+      const refPos = pose?.carPos || prevPose?.carPos || null;
+      const refYaw = pose?.travelYaw ?? prevPose?.travelYaw ?? 0;
+      this._startWalkInTransition(nextMode === 'cabin' ? 'cabin_in' : 'cabin_out', {
+        direction: nextMode === 'cabin' ? 'in' : 'out',
+        duration: nextMode === 'cabin' ? 0.78 : 0.74,
+        carPos: refPos,
+        travelYaw: refYaw,
+      });
+      return nextMode;
+    },
+
+    startBoardTrainWalkIn(tr) {
+      if (!this.possessedVillager) return;
+      const pose = this.trainSys?.getPossessedPose?.();
+      this._possessLookYaw = 0;
+      this._possessLookPitch = 0;
+      this._possessLookIdleSec = 0;
+      this._startWalkInTransition('cabin_in', {
+        direction: 'in',
+        duration: 0.82,
+        carPos: pose?.carPos || tr?.headPos || null,
+        travelYaw: pose?.travelYaw ?? tr?.headYaw ?? 0,
+      });
+    },
+
+    startAlightTrainWalkOut(tr) {
+      if (!this.possessedVillager) return;
+      const ps = this.trainSys?.possessState;
+      if (ps?.rideViewMode !== 'cabin') return;
+      this._startWalkInTransition('alight_out', {
+        direction: 'out',
+        duration: 0.42,
+        carPos: tr?.headPos || null,
+        travelYaw: tr?.headYaw ?? 0,
+        alightTrain: tr || null,
+        alightCarIdx: ps?.rideCarIdx ?? 0,
+      });
     },
 
     resetDefaultCamera() {
@@ -50,15 +194,13 @@ export function installAppCameraMethods(proto) {
       if (next && !this.followCam) {
         this.savedCameraPos.copy(this.camera.position);
         this.savedCameraTarget.copy(this.controls.target);
-      } else if (!next && this.followCam) {
-        this.camera.position.copy(this.savedCameraPos);
-        this.controls.target.copy(this.savedCameraTarget);
+        this._savedFollowNear = this.camera.near;
       }
+      this._cancelWalkInTransition(false);
+      this.camTween = null;
       this.followCam = next;
       this.controls.enabled = !next;
       if (next) {
-        this.camera.near = 0.05;
-        this.camera.updateProjectionMatrix();
         const tr = this.trainSys.getActiveTrain();
         this.tunnelCamBlend = this._sampleTunnelFactor(tr);
         this._lastBannerInTunnel = this.tunnelCamBlend > 0.55;
@@ -69,7 +211,17 @@ export function installAppCameraMethods(proto) {
             ? '🚇 正在穿越山腹红砖隧道…'
             : (this.followCabView ? '🚂 驾驶室车头第一视角' : '🎥 正在随小电车巡游');
         }
-        if (tr?.active && tr.phase !== 'wait') this._snapFollowCamera(tr);
+        if (tr?.active && tr.phase !== 'wait') {
+          this._startWalkInTransition('follow_in', {
+            direction: 'in',
+            duration: 0.72,
+            carPos: tr.headPos,
+            travelYaw: tr.headYaw,
+          });
+        } else {
+          this.camera.near = 0.05;
+          this.camera.updateProjectionMatrix();
+        }
       } else {
         this.tunnelCamBlend = 0;
         this._lastBannerInTunnel = false;
@@ -77,8 +229,6 @@ export function installAppCameraMethods(proto) {
         if (this.tunnelLight) {
           this.tunnelLight.intensity = 0;
         }
-        this.camera.near = 0.1;
-        this.onWindowResize();
       }
       document.getElementById('follow-banner').classList.toggle('hidden', !next);
       document.getElementById('btn-follow').classList.toggle('active', next);
@@ -86,7 +236,14 @@ export function installAppCameraMethods(proto) {
       if (!next) {
         this.atmosphere.setShadowFocus(0, 0, 10.2);
         this.requestShadowRefresh();
-        this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.42);
+        const targetFov = this.getOverviewBaseFov();
+        const targetNear = this._savedFollowNear ?? 0.2;
+        this._savedFollowNear = null;
+        this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.56, {
+          toFov: targetFov,
+          toNear: targetNear,
+          arcLift: 1.4,
+        });
       } else {
         this.requestShadowRefresh();
       }
@@ -318,11 +475,6 @@ export function installAppCameraMethods(proto) {
       if (!ok) return false;
 
       this.possessedVillager = villager;
-      this.camera.near = 0.04;
-      if (!wasAlreadyPossessing) {
-        this.camera.fov = 50;
-      }
-      this.camera.updateProjectionMatrix();
       this.controls.enabled = false;
       this._possessLookYaw = 0;
       this._possessLookPitch = 0;
@@ -348,13 +500,17 @@ export function installAppCameraMethods(proto) {
       if (pose) {
         this._syncPossessBannerUi(pose);
       }
-      this.updatePossessedCamera(0, true);
+      this._startWalkInTransition('possess_in', {
+        direction: 'in',
+        duration: wasAlreadyPossessing ? 0.46 : 0.72,
+      });
       this.requestShadowRefresh();
       return true;
     },
 
     exitPossessionMode(reasonToast = null, opts = {}) {
       if (!this.possessedVillager) return;
+      this._cancelWalkInTransition(false);
       this.trainSys?.clearPossessedVillager?.();
       this.possessedVillager = null;
       this._possessLookYaw = 0;
@@ -372,9 +528,9 @@ export function installAppCameraMethods(proto) {
         this.tunnelLight.intensity = 0;
       }
 
-      this.camera.near = this._savedPossessNear ?? 0.1;
+      const targetNear = this._savedPossessNear ?? 0.2;
       this._savedPossessNear = null;
-      this.onWindowResize();
+      const targetFov = this.getOverviewBaseFov();
 
       document.body.classList.remove('possessing-mode');
       document.getElementById('possess-banner')?.classList.add('hidden');
@@ -407,11 +563,18 @@ export function installAppCameraMethods(proto) {
       this.requestShadowRefresh();
 
       if (opts?.skipTween) {
+        this.camera.near = targetNear;
+        this.camera.fov = targetFov;
+        this.camera.updateProjectionMatrix();
         this.camera.position.copy(this.savedCameraPos);
         this.controls.target.copy(this.savedCameraTarget);
         this.camTween = null;
       } else {
-        this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.48);
+        this.startCameraTween(this.savedCameraPos, this.savedCameraTarget, 0.56, {
+          toFov: targetFov,
+          toNear: targetNear,
+          arcLift: 1.6,
+        });
       }
 
       if (reasonToast) {
@@ -426,6 +589,7 @@ export function installAppCameraMethods(proto) {
         this.showToast('👀', '附近暂时没有其他可切换的游客哦');
         return false;
       }
+      this._cancelWalkInTransition(false);
       const ok = this.trainSys.setPossessedVillager(nextV, this.state, this.activeScenes || null);
       if (!ok) return false;
       this.possessedVillager = nextV;
@@ -446,7 +610,10 @@ export function installAppCameraMethods(proto) {
       if (pose) {
         this._syncPossessBannerUi(pose);
       }
-      this.updatePossessedCamera(0, true);
+      this._startWalkInTransition('possess_in', {
+        direction: 'in',
+        duration: 0.46,
+      });
       this.showToast('🔄', '已切换跟随另一位游客');
       return true;
     },
@@ -510,7 +677,7 @@ export function installAppCameraMethods(proto) {
       }
     },
 
-    _syncPossessTunnelFx(tr, dt, snap = false) {
+    _syncPossessTunnelFx(tr, dt, snap = false, cabinMuffle = 0) {
       if (tr && tr.active && tr.phase !== 'wait') {
         const targetTunnel = this._sampleTunnelFactor(tr);
         const blendRate = targetTunnel > this.tunnelCamBlend ? 7.5 : 4.2;
@@ -527,10 +694,8 @@ export function installAppCameraMethods(proto) {
           this.tunnelLight.intensity = tInt > 0.03 ? tInt : 0;
         }
         const inTunnelNow = this.tunnelCamBlend > 0.55;
-        if (inTunnelNow !== this._lastBannerInTunnel) {
-          this._lastBannerInTunnel = inTunnelNow;
-          this.audio?.setTunnelMuffle?.(inTunnelNow ? 1 : 0);
-        }
+        this._lastBannerInTunnel = inTunnelNow;
+        this.audio?.setTunnelMuffle?.(Math.max(inTunnelNow ? 1 : 0, cabinMuffle));
       } else {
         this.tunnelCamBlend = snap ? 0 : Math.max(0, this.tunnelCamBlend - dt * 5.0);
         if (this.tunnelLight) {
@@ -539,8 +704,8 @@ export function installAppCameraMethods(proto) {
         }
         if (this._lastBannerInTunnel && this.tunnelCamBlend <= 0.25) {
           this._lastBannerInTunnel = false;
-          this.audio?.setTunnelMuffle?.(0);
         }
+        this.audio?.setTunnelMuffle?.(cabinMuffle);
       }
     },
 
@@ -565,14 +730,83 @@ export function installAppCameraMethods(proto) {
         this._possessLookPitch = nextLook.pitch;
       }
 
-      const desiredNear = (pose.phase === 'ride' && pose.rideViewMode === 'cabin') ? 0.025 : 0.04;
-      if (Math.abs(this.camera.near - desiredNear) > 1e-5) {
-        this.camera.near = desiredNear;
-        this.camera.updateProjectionMatrix();
+      const wt = this._walkInTrans;
+      const isCabinTarget = pose.phase === 'ride' && pose.rideViewMode === 'cabin' && Boolean(pose.carPos);
+      const isExtRideTarget = pose.phase === 'ride' && pose.rideViewMode === 'exterior' && Boolean(pose.rideTrain);
+
+      // 1. 乘车车内 ↔ 车外 / 上车穿窗 Walk-In / Walk-Out 弧线过渡
+      if (wt && (wt.kind === 'cabin_in' || wt.kind === 'cabin_out') && pose.phase === 'ride' && pose.carPos) {
+        wt.age += dt;
+        const rawT = Math.min(1, wt.age / wt.duration);
+        const st = evaluateWalkInTransition(rawT, wt.direction);
+        this._syncPossessTunnelFx(pose.rideTrain, dt, snap, st.cabinMuffle);
+
+        const toPos = this._walkTmpToPos || (this._walkTmpToPos = new THREE.Vector3());
+        const toLook = this._walkTmpToLook || (this._walkTmpToLook = new THREE.Vector3());
+        let toFov = 50;
+        let toNear = 0.025;
+        if (isCabinTarget) {
+          const cab = computeCabinCameraPose(pose.carPos, pose.travelYaw, this._possessLookYaw, this._possessLookPitch);
+          toPos.set(cab.eyeX, cab.eyeY, cab.eyeZ);
+          toLook.set(cab.lookX, cab.lookY, cab.lookZ);
+          toFov = 50;
+          toNear = 0.025;
+        } else if (pose.rideTrain) {
+          const extPose = this._computeFollowPose(pose.rideTrain, this.tunnelCamBlend, true);
+          toPos.copy(extPose.pos);
+          toLook.copy(extPose.look);
+          toFov = 32;
+          toNear = 0.04;
+        }
+
+        // 实时绑定移动车厢的最近侧窗外缘作为弧线途径点，实现丝滑穿窗进出
+        const via = this._walkTmpVia || (this._walkTmpVia = new THREE.Vector3());
+        computeTrainLocalPoint(pose.carPos, pose.travelYaw, wt.sideSign * 0.62, 0.36, -0.16, via);
+        computeQuadBezierPoint(wt.fromPos, via, toPos, st.posT, this.camera.position);
+        this.controls.target.lerpVectors(wt.fromLook, toLook, st.lookT);
+
+        const nextFov = wt.fromFov + (toFov - wt.fromFov) * st.fovT;
+        const nextNear = wt.fromNear + (toNear - wt.fromNear) * st.posT;
+        if (Math.abs(this.camera.fov - nextFov) > 0.04 || Math.abs(this.camera.near - nextNear) > 1e-4) {
+          this.camera.fov = nextFov;
+          this.camera.near = nextNear;
+          this.camera.updateProjectionMatrix();
+        }
+        this.camera.lookAt(this.controls.target);
+
+        this.trainSys?.setCabinTransitionBlend?.(st.cabinOpacity, st.carOpacity);
+        this.atmosphere.setShadowFocus(pose.carPos.x, pose.carPos.z, 5.2);
+        this._syncPossessBannerUi(pose);
+
+        if (rawT >= 1) {
+          this._walkInTrans = null;
+          this.trainSys?.setCabinTransitionBlend?.(isCabinTarget ? 1 : 0, isCabinTarget ? 0 : 1);
+        }
+        return;
       }
 
-      if (pose.phase === 'ride' && pose.rideViewMode === 'cabin' && pose.carPos) {
-        this._syncPossessTunnelFx(pose.rideTrain, dt, snap);
+      // 2. 下车离舱时同步柔和淡出车厢内饰并实化外车壳
+      if (wt && wt.kind === 'alight_out') {
+        wt.age += dt;
+        const rawT = Math.min(1, wt.age / wt.duration);
+        const st = evaluateWalkInTransition(rawT, 'out');
+        this.trainSys?.setCabinTransitionBlend?.(st.cabinOpacity, st.carOpacity, wt.alightTrain, wt.alightCarIdx);
+        if (rawT >= 1 || pose.phase !== 'alight') {
+          this._walkInTrans = null;
+          this.trainSys?.setCabinTransitionBlend?.(0, 1, wt.alightTrain, wt.alightCarIdx);
+        }
+      }
+
+      // 3. 计算稳态目标位姿（车内 / 车外乘车 / 地面游客第一人称）
+      const desiredNear = isCabinTarget ? 0.025 : 0.04;
+      const desiredFov = isExtRideTarget ? 32 : 50;
+
+      if (isCabinTarget) {
+        this._syncPossessTunnelFx(pose.rideTrain, dt, snap, 0.28);
+        if (Math.abs(this.camera.near - desiredNear) > 1e-5) {
+          this.camera.near = desiredNear;
+          this.camera.updateProjectionMatrix();
+        }
         const cab = computeCabinCameraPose(
           pose.carPos,
           pose.travelYaw,
@@ -587,8 +821,13 @@ export function installAppCameraMethods(proto) {
         return;
       }
 
-      if (pose.phase === 'ride' && pose.rideViewMode === 'exterior' && pose.rideTrain) {
-        this._syncPossessTunnelFx(pose.rideTrain, dt, snap);
+      if (isExtRideTarget) {
+        this._syncPossessTunnelFx(pose.rideTrain, dt, snap, 0);
+        if (Math.abs(this.camera.near - desiredNear) > 1e-5 || Math.abs(this.camera.fov - desiredFov) > 0.08) {
+          this.camera.near = desiredNear;
+          this.camera.fov += (desiredFov - this.camera.fov) * (snap ? 1 : Math.min(1, dt * 8));
+          this.camera.updateProjectionMatrix();
+        }
         if (pose.rideTrain.phase !== 'wait') {
           const extPose = this._computeFollowPose(pose.rideTrain, this.tunnelCamBlend, true);
           if (snap) {
@@ -606,7 +845,7 @@ export function installAppCameraMethods(proto) {
         return;
       }
 
-      this._syncPossessTunnelFx(null, dt, snap);
+      this._syncPossessTunnelFx(null, dt, snap, 0);
 
       const eyePos = this._possessTmpEye || (this._possessTmpEye = new THREE.Vector3());
       eyePos.set(pose.eyeX, pose.eyeY, pose.eyeZ);
@@ -622,6 +861,34 @@ export function installAppCameraMethods(proto) {
         pose.eyeZ + Math.cos(totalYaw) * cosPitch * lookDist
       );
 
+      // 4. 俯瞰 → 游客第一人称 Walk-In 俯冲滑入过渡
+      if (wt && wt.kind === 'possess_in' && !snap) {
+        wt.age += dt;
+        const rawT = Math.min(1, wt.age / wt.duration);
+        const st = evaluateWalkInTransition(rawT, 'in');
+        const via = this._walkTmpVia || (this._walkTmpVia = new THREE.Vector3());
+        via.lerpVectors(wt.fromPos, eyePos, 0.52);
+        via.y = Math.max(via.y, eyePos.y + 1.15);
+        computeQuadBezierPoint(wt.fromPos, via, eyePos, st.posT, this.camera.position);
+        this.controls.target.lerpVectors(wt.fromLook, lookTgt, st.lookT);
+        const nextFov = wt.fromFov + (50 - wt.fromFov) * st.fovT;
+        const nextNear = wt.fromNear + (0.04 - wt.fromNear) * st.posT;
+        if (Math.abs(this.camera.fov - nextFov) > 0.04 || Math.abs(this.camera.near - nextNear) > 1e-4) {
+          this.camera.fov = nextFov;
+          this.camera.near = nextNear;
+          this.camera.updateProjectionMatrix();
+        }
+        this.camera.lookAt(this.controls.target);
+        this.atmosphere.setShadowFocus(pose.eyeX, pose.eyeZ, 4.8);
+        this._syncPossessBannerUi(pose);
+        if (rawT >= 1) this._walkInTrans = null;
+        return;
+      }
+
+      if (Math.abs(this.camera.near - desiredNear) > 1e-5) {
+        this.camera.near = desiredNear;
+        this.camera.updateProjectionMatrix();
+      }
       if (snap) {
         this.camera.position.copy(eyePos);
         this.controls.target.copy(lookTgt);
@@ -718,11 +985,8 @@ export function installAppCameraMethods(proto) {
 
       const aspect = window.innerWidth / Math.max(1, window.innerHeight);
       const baseFov = aspect < 1.25 ? Math.min(40, 28 * (1.28 / Math.max(0.75, aspect))) : 28;
-      const nextFov = baseFov + this.tunnelCamBlend * 8.0;
-      if (Math.abs(this.camera.fov - nextFov) > 0.05) {
-        this.camera.fov = nextFov;
-        this.camera.updateProjectionMatrix();
-      }
+      const cabBoost = this.followCabView ? 8.0 : 0;
+      const nextFov = baseFov + cabBoost + this.tunnelCamBlend * 8.0;
 
       const inTunnelNow = this.tunnelCamBlend > 0.55;
       if (inTunnelNow !== this._lastBannerInTunnel) {
@@ -737,6 +1001,38 @@ export function installAppCameraMethods(proto) {
       }
 
       const pose = this._computeFollowPose(tr, this.tunnelCamBlend);
+      const wt = this._walkInTrans;
+      if (wt && (wt.kind === 'follow_in' || wt.kind === 'follow_cab')) {
+        wt.age += dt;
+        const rawT = Math.min(1, wt.age / wt.duration);
+        const st = evaluateWalkInTransition(rawT, wt.direction);
+        const via = this._walkTmpVia || (this._walkTmpVia = new THREE.Vector3());
+        if (wt.kind === 'follow_cab') {
+          computeTrainLocalPoint(tr.headPos, tr.headYaw, wt.sideSign * 0.68, 0.92, -0.35, via);
+        } else {
+          via.lerpVectors(wt.fromPos, pose.pos, 0.5);
+          via.y = Math.max(via.y, pose.pos.y + 1.5);
+        }
+        computeQuadBezierPoint(wt.fromPos, via, pose.pos, st.posT, this.camera.position);
+        this.controls.target.lerpVectors(wt.fromLook, pose.look, st.lookT);
+        const curFov = wt.fromFov + (nextFov - wt.fromFov) * st.fovT;
+        const curNear = wt.fromNear + (0.05 - wt.fromNear) * st.posT;
+        if (Math.abs(this.camera.fov - curFov) > 0.04 || Math.abs(this.camera.near - curNear) > 1e-4) {
+          this.camera.fov = curFov;
+          this.camera.near = curNear;
+          this.camera.updateProjectionMatrix();
+        }
+        this.camera.lookAt(this.controls.target);
+        if (rawT >= 1) this._walkInTrans = null;
+        return;
+      }
+
+      if (Math.abs(this.camera.fov - nextFov) > 0.05 || Math.abs(this.camera.near - 0.05) > 1e-4) {
+        this.camera.fov += (nextFov - this.camera.fov) * Math.min(1, dt * 8);
+        this.camera.near = 0.05;
+        this.camera.updateProjectionMatrix();
+      }
+
       const lerpK = Math.min(1, dt * pose.lerpRate);
       this.camera.position.lerp(pose.pos, lerpK);
       this.controls.target.lerp(pose.look, lerpK);

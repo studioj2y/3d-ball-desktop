@@ -34,6 +34,14 @@
 
 ## 当前进度与本轮完成项
 
+- **全视角无缝「Walk-In / Walk-Out」空间推拉过渡落地（乘车车内↔车外/上下车 + 俯瞰↔跟车↔驾驶室 + 俯瞰↔附身游客）**：
+  - **纯数学编排与前景内饰淡入淡出（`js/trainCabinRig.js`）**：新增 `evaluateWalkInTransition()`（含前瞻视线 `lookT` 略领先位姿 `posT`、穿窗重叠交叉淡隐窗口 `carOpacity / cabinOpacity` 与车厢包裹声场系数 `cabinMuffle`）、`computeQuadBezierPoint()`、`computeTrainLocalPoint()`，以及 `TrainCabinRig.setOpacity(alpha)`（保留 `depthWrite = true` 防止内饰自遮挡错乱，并在 `setVisible(false)` 同步归零吊环角度与透明度）。
+  - **列车外车壳无缝交叉淡隐（`js/trainInstance.js` + `js/possessionController.js`）**：扩展 `_suppressedCarAlpha` 与 `TrainAndLifeSystem.setCabinTransitionBlend(cabinAlpha, carAlpha)`，配合上一轮补齐的深度预通道在穿窗瞬间平滑溶解外车壳并浮现 `TrainCabinRig`，同时 100% 兼容所有稳态隐藏断言。
+  - **三大视角切换统一接管（`js/appCamera.js` + `js/appInput.js` + `js/main.js`）**：
+    - 附身乘车「车内 ↔ 车外」及站台自动上/下车：实时绑定移动车厢最近侧窗外缘作为贝塞尔弧线途径点，0.74–0.82s 平滑穿窗进出并同步插值 FOV（`32° ↔ 50°`）、`near`（`0.04 ↔ 0.025`）与车厢包裹低通音效；
+    - 俯瞰 ↔ 跟车巡游 ↔ 驾驶室车头第一视角：移除旧版跟车退出瞬移 Bug，接入弧线进出与翻顶推镜（FOV `22° ↔ 28° ↔ 36°`）；
+    - 俯瞰 ↔ 第一人称附身游客（含切换游客）：接入平滑俯冲滑入与抬升拉出过渡（FOV `22° ↔ 50°`）。
+  - **回归验证**：新增 `tests/walk-in-transitions.test.mjs`（4 项全绿），真机实拍确认穿窗重叠交叉淡隐无黑帧、无车顶发白、无硬切跳变。
 - **列车穿球门环淡隐车顶变白修复（深度预通道 + 18×18 门环边界校准）**：
   - **修复球内海上栈桥提前半透明**：`js/trainInstance.js` 新增 `computePortalCarAlpha()`，将遗留的 14×14 旧阈值 `6.95` 修正为 `_TS_GATE_X - 0.05`（`8.95`，对齐 18×18 金色门环 `rimR = 9.05` 与球外天际轨起点 `skyStartX = 9.00`），列车在球内栈桥全程保持 100% 实色不透明，驶出金色门环后才沿天际轨平滑淡隐。
   - **消除半透明淡隐时的车顶发白穿帮**：`js/trainModels.js` 为每节车厢增加透明态按需启用的纯深度预通道 `depthPrepassMesh`（共享 `bodyMesh.geometry`、`colorWrite: false`、`depthWrite: true`、`transparent: true`、`renderOrder = 10`），配合车身/车窗 `renderOrder = 11` 与 `LessEqualDepth`，先锁死最外层车顶与前壁深度，彻底阻止合批几何中后绘制的奶油色 `UpperBody` 与车窗覆盖深灰车顶；真机实拍已确认车顶与受电弓在球门外半透明淡隐时保持清晰深灰无穿帮。

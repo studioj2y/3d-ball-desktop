@@ -136,6 +136,86 @@ export function computeCabinCameraPose(carPos, travelYaw, lookYaw = 0, lookPitch
   };
 }
 
+function _crSmoothstep(edge0, edge1, x) {
+  const span = Math.max(1e-5, edge1 - edge0);
+  const t = Math.max(0, Math.min(1, (x - edge0) / span));
+  return t * t * (3 - 2 * t);
+}
+
+function _crEaseInOutCubic(t) {
+  const c = Math.max(0, Math.min(1, Number(t) || 0));
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
+
+/**
+ * 评估无缝「走进/走出（Walk-In / Walk-Out）」镜头的统一编排曲线：
+ * - posT / lookT / fovT：平滑推拉与前瞻视线曲线（lookT 略领先 posT 模拟自然移步转头）
+ * - carOpacity / cabinOpacity：在穿窗窗口（0.36..0.78）形成重叠交叉淡隐，零黑帧零跳变
+ * - cabinMuffle：车厢内包裹感低通系数（0..0.28）
+ */
+export function evaluateWalkInTransition(rawT, direction = 'in') {
+  const t = Math.max(0, Math.min(1, Number(rawT) || 0));
+  const isOut = direction === 'out';
+  const posT = _crEaseInOutCubic(t);
+  const lookT = _crSmoothstep(0, 0.86, t);
+  const fovT = _crEaseInOutCubic(t);
+
+  if (!isOut) {
+    const carOpacity = 1 - _crSmoothstep(0.36, 0.68, t);
+    const cabinOpacity = _crSmoothstep(0.44, 0.78, t);
+    const cabinMuffle = _crSmoothstep(0.45, 0.85, t) * 0.28;
+    return { t, posT, lookT, fovT, carOpacity, cabinOpacity, cabinMuffle };
+  }
+  const cabinOpacity = 1 - _crSmoothstep(0.22, 0.56, t);
+  const carOpacity = _crSmoothstep(0.32, 0.64, t);
+  const cabinMuffle = (1 - _crSmoothstep(0.15, 0.55, t)) * 0.28;
+  return { t, posT, lookT, fovT, carOpacity, cabinOpacity, cabinMuffle };
+}
+
+/**
+ * 二次贝塞尔曲线采样（用于穿过侧窗/车门弧线滑入，避免直线斜穿车顶）
+ */
+export function computeQuadBezierPoint(p0, via, p2, t, out = new THREE.Vector3()) {
+  const u = Math.max(0, Math.min(1, Number(t) || 0));
+  const inv = 1 - u;
+  const a = inv * inv;
+  const b = 2 * inv * u;
+  const c = u * u;
+  out.set(
+    a * p0.x + b * via.x + c * p2.x,
+    a * p0.y + b * via.y + c * p2.y,
+    a * p0.z + b * via.z + c * p2.z
+  );
+  return out;
+}
+
+/**
+ * 将列车车厢局部坐标（右侧偏移 / 高度偏移 / 前向偏移）实时变换到世界坐标
+ */
+export function computeTrainLocalPoint(
+  carPos,
+  travelYaw,
+  localRight = 0,
+  localUp = 0,
+  localForward = 0,
+  out = new THREE.Vector3()
+) {
+  const cx = Number.isFinite(carPos?.x) ? carPos.x : 0;
+  const cy = Number.isFinite(carPos?.y) ? carPos.y : 0;
+  const cz = Number.isFinite(carPos?.z) ? carPos.z : 0;
+  const yaw = Number.isFinite(travelYaw) ? travelYaw : 0;
+  const fwdX = Math.sin(yaw);
+  const fwdZ = Math.cos(yaw);
+  const rightX = Math.cos(yaw);
+  const rightZ = -Math.sin(yaw);
+  out.set(
+    cx + rightX * localRight + fwdX * localForward,
+    cy + localUp,
+    cz + rightZ * localRight + fwdZ * localForward
+  );
+  return out;
+}
+
 /**
  * 3D 随车微缩车厢内饰前景 Rig（开放式全景明窗、木窗棂、暖光顶灯与晃动吊环）
  */
@@ -151,6 +231,7 @@ export class TrainCabinRig {
     this._skinId = null;
     this._strapPivots = [];
     this._disposed = false;
+    this.opacity = 1;
 
     this.hemiLight = new THREE.HemisphereLight('#f4f9ff', '#d2c2d0', 1.15);
     this.scene.add(this.hemiLight);
@@ -180,6 +261,18 @@ export class TrainCabinRig {
     });
     this._railMat = new THREE.MeshLambertMaterial({ color: '#cfc6b4' });
     this._strapMat = new THREE.MeshLambertMaterial({ color: '#efe6d2' });
+    this._allMats = [
+      this._floorMat,
+      this._aisleMat,
+      this._woodMat,
+      this._wainscotMat,
+      this._seatMat,
+      this._accentMat,
+      this._ceilingMat,
+      this._lampMat,
+      this._railMat,
+      this._strapMat,
+    ];
 
     this._buildCabinGeometry();
     this.setSkin(null);
@@ -357,12 +450,33 @@ export class TrainCabinRig {
     return this._sway;
   }
 
+  setOpacity(alpha) {
+    const a = Math.max(0, Math.min(1, Number.isFinite(Number(alpha)) ? Number(alpha) : 1));
+    this.opacity = a;
+    const useTransp = a < 0.995;
+    for (const mat of this._allMats) {
+      if (!mat) continue;
+      if (mat.transparent !== useTransp) {
+        mat.transparent = useTransp;
+        mat.depthWrite = true;
+        mat.needsUpdate = true;
+      }
+      mat.opacity = a;
+    }
+  }
+
   setVisible(vis) {
     const next = Boolean(vis);
     this.visible = next;
     this.root.visible = next;
     if (!next) {
       this._sway = { roll: 0, pitch: 0, velRoll: 0, velPitch: 0 };
+      for (const item of this._strapPivots) {
+        item.pivot.rotation.set(0, 0, 0);
+      }
+      if (this.opacity !== 1) {
+        this.setOpacity(1);
+      }
     }
   }
 

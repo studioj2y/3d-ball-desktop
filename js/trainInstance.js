@@ -132,6 +132,7 @@ export class TrainInstance {
     }
     this.cars = [];
     this._suppressedCar = null;
+    this._suppressedCarAlpha = 0;
   }
 
   buildVisuals() {
@@ -631,11 +632,11 @@ export class TrainInstance {
 
     for (let i = 0; i < this.cars.length; i++) {
       const c = this.cars[i];
-      const carAlpha = computePortalCarAlpha(c.group.position.x);
-      setCarAlpha(c, carAlpha);
+      let carAlpha = computePortalCarAlpha(c.group.position.x);
       if (c === this._suppressedCar) {
-        c.group.visible = false;
+        carAlpha = Math.min(carAlpha, Number.isFinite(this._suppressedCarAlpha) ? this._suppressedCarAlpha : 0);
       }
+      setCarAlpha(c, carAlpha);
       c.winMat.emissiveIntensity = 0.22 + lightGain * 1.45;
       if (this.cars.length === 1) {
         const frontIsLead = this.singleFrontEnd === 0;

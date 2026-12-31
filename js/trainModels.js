@@ -542,6 +542,7 @@ export function createCarMesh(skin, isLead, trainId, opts = {}) {
 }
 
 export function setCarAlpha(car, alpha) {
+  if (!car || !car.group) return;
   const vis = alpha > 0.01;
   car.group.visible = vis;
   if (!vis) return;
@@ -556,18 +557,22 @@ export function setCarAlpha(car, alpha) {
       m.renderOrder = order;
     }
   }
-  for (const mat of car.fadeMats) {
-    if (mat.transparent !== useTransp) {
-      mat.transparent = useTransp;
-      mat.depthWrite = !useTransp;
-      mat.depthFunc = THREE.LessEqualDepth;
-      mat.needsUpdate = true;
+  if (Array.isArray(car.fadeMats)) {
+    for (const mat of car.fadeMats) {
+      if (mat.transparent !== useTransp) {
+        mat.transparent = useTransp;
+        mat.depthWrite = !useTransp;
+        mat.depthFunc = THREE.LessEqualDepth;
+        mat.needsUpdate = true;
+      }
+      mat.opacity = alpha;
     }
-    mat.opacity = alpha;
   }
   const cast = alpha >= 0.55;
-  for (const m of car.shadowMeshes) {
-    m.castShadow = cast;
+  if (Array.isArray(car.shadowMeshes)) {
+    for (const m of car.shadowMeshes) {
+      m.castShadow = cast;
+    }
   }
 }
 

@@ -405,16 +405,7 @@ export function installAppInputMethods(proto) {
       document.getElementById('btn-follow').addEventListener('click', () => this.toggleFollowCam());
       document.getElementById('btn-exit-follow').addEventListener('click', () => this.toggleFollowCam(false));
       document.getElementById('btn-follow-cab')?.addEventListener('click', () => {
-        this.followCabView = !this.followCabView;
-        document.getElementById('btn-follow-cab')?.classList.toggle('active', this.followCabView);
-        const lbl = document.getElementById('follow-banner-text');
-        if (lbl && !this._lastBannerInTunnel) {
-          lbl.textContent = this.followCabView ? '🚂 驾驶室车头第一视角' : '🎥 正在随小电车巡游';
-        }
-        if (this.followCam) {
-          const tr = this.trainSys.getActiveTrain();
-          if (tr?.active && tr.phase !== 'wait') this._snapFollowCamera(tr);
-        }
+        this.toggleFollowCabView();
       });
       document.getElementById('btn-follow-horn').addEventListener('click', () => this.triggerHorn());
       document.getElementById('btn-follow-next').addEventListener('click', () => {
@@ -440,14 +431,7 @@ export function installAppInputMethods(proto) {
         }
       });
       document.getElementById('btn-possess-view')?.addEventListener('click', () => {
-        const nextMode = this.trainSys?.togglePossessedRideViewMode?.();
-        if (!nextMode) return;
-        this._possessLookYaw = 0;
-        this._possessLookPitch = 0;
-        this._possessLookIdleSec = 0;
-        const pose = this.trainSys.getPossessedPose();
-        if (pose) this._syncPossessBannerUi(pose);
-        this.updatePossessedCamera(0, true);
+        this.togglePossessedRideView();
       });
       document.getElementById('btn-possess-alight')?.addEventListener('click', () => {
         const nextIntent = this.trainSys?.cyclePossessedAlightIntent?.();
