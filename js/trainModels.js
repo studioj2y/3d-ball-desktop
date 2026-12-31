@@ -104,15 +104,7 @@ export function _trAttachEndLights(car, skin, zDir, trainId, isSteamLoco = Boole
   beamMesh.raycast = () => {};
   car.add(beamMesh);
 
-  const headSpot = new THREE.SpotLight('#ffe8a6', 0, 5.8, Math.PI * 0.25, 0.72, 1.6);
-  headSpot.castShadow = false;
-  headSpot.visible = true;
-  headSpot.position.set(0, 0.22, zDir * 0.38);
-  headSpot.target.position.set(0, 0.05, zDir * 3.2);
-  car.add(headSpot);
-  car.add(headSpot.target);
-
-  return { headlightMat, tailLightMat, beamMat, beamMesh, headSpot };
+  return { headlightMat, tailLightMat, beamMat, beamMesh, zDir };
 }
 
 export function _trSetEndLightState(endRig, isLeading, lightGain, carAlpha) {
@@ -127,10 +119,6 @@ export function _trSetEndLightState(endRig, isLeading, lightGain, carAlpha) {
     const beamOp = isLeading ? lightGain * 0.24 * carAlpha : 0;
     endRig.beamMat.uniforms.uOpacity.value = beamOp;
     if (endRig.beamMesh) endRig.beamMesh.visible = beamOp > 0.01;
-  }
-  if (endRig.headSpot) {
-    const hsInt = isLeading ? lightGain * 3.8 * carAlpha : 0;
-    endRig.headSpot.intensity = hsInt > 0.03 ? hsInt : 0;
   }
 }
 

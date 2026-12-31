@@ -274,10 +274,23 @@ export class AudioEngine {
 
     const task = (async () => {
       try {
+        // 先让出当前交互帧，避免首次点击/切昼夜时同步 Base64 解码阻塞主线程
+        await new Promise(r => setTimeout(r, 0));
+        if (!this.ctx || this._disposed) return null;
         let ab = null;
         const embedded = typeof window !== 'undefined' ? window.__SHIOOTO_BGM_DATA__ : null;
         if (embedded && typeof embedded[key] === 'string' && embedded[key].length > 0) {
-          ab = this._base64ToArrayBuffer(embedded[key]);
+          if (typeof fetch === 'function') {
+            try {
+              const res = await fetch(`data:audio/mp4;base64,${embedded[key]}`);
+              if (res.ok) ab = await res.arrayBuffer();
+            } catch {
+              ab = null;
+            }
+          }
+          if (!ab) {
+            ab = this._base64ToArrayBuffer(embedded[key]);
+          }
         } else if (typeof fetch === 'function') {
           const res = await fetch(`./assets/bgm/${key}.m4a`);
           if (res.ok) ab = await res.arrayBuffer();

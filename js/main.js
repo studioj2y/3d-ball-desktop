@@ -9,7 +9,12 @@ import {
 } from './constants.js';
 import { WorldState } from './worldState.js';
 import { worldToGrid } from './railGraph.js';
-import { setInkOutlineUniforms } from './meshMaterials.js';
+import {
+  setInkOutlineUniforms,
+  getSharedInkOutlineMaterial,
+  createVolumetricBeamMaterial,
+  applyWatercolorToon,
+} from './meshMaterials.js';
 import {
   SceneAssets,
   createDioramaBase,
@@ -340,22 +345,47 @@ class DioramaApp {
   _initShaderPrewarmQueue() {
     this._disposePrewarmProbes();
     const probeGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
+    const pCnt = probeGeo.attributes.position.count;
+    probeGeo.setAttribute('aOutlineNormal', new THREE.BufferAttribute(new Float32Array(pCnt * 3), 3));
     const probeVcolGeo = new THREE.BoxGeometry(0.01, 0.01, 0.01);
     const vCnt = probeVcolGeo.attributes.position.count;
     const ones = new Float32Array(vCnt * 3);
     ones.fill(1);
     probeVcolGeo.setAttribute('color', new THREE.BufferAttribute(ones, 3));
-    this._prewarmGeos = { probeGeo, probeVcolGeo };
+    probeVcolGeo.setAttribute('aOutlineNormal', new THREE.BufferAttribute(new Float32Array(vCnt * 3), 3));
+    this._prewarmGeos = { probeGeo, probeVcolGeo, extraMats: [] };
 
+    const bootUseRT = Boolean(this.inkPipeline?.getSceneRenderTarget?.());
+    const altRT = this.inkPipeline?.getOffscreenRenderTarget?.() || null;
     const seen = new Set();
     const coreQueue = [];
     const bgQueue = [];
+    const coreSpecs = [];
 
-    const enqueue = (mat, isInstanced, receiveShadow, queue) => {
+    // 常见未合批纯 Lambert 与体积光束兜底变体（常驻引用保活 GPU 程序引用计数，防止 WebGLPrograms 回收预热结果）
+    if (!this._prewarmRetainedMats) {
+      const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+      dummyTex.colorSpace = THREE.SRGBColorSpace;
+      dummyTex.needsUpdate = true;
+      this._prewarmRetainedMats = [
+        new THREE.MeshLambertMaterial({ color: '#ffffff' }),
+        new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, opacity: 0.5 }),
+        new THREE.MeshLambertMaterial({ vertexColors: true }),
+        applyWatercolorToon(new THREE.MeshLambertMaterial({ map: dummyTex })),
+        applyWatercolorToon(new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide })),
+        applyWatercolorToon(new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide })),
+        createVolumetricBeamMaterial('#ffe49e', 0.02),
+      ];
+    }
+    const [plainLambert, plainLambertTransp, plainLambertVcol, wcMappedMat, wcDoubleMat, wcDoubleVcolMat, beamSampleMat] = this._prewarmRetainedMats;
+
+    const enqueue = (mat, isInstanced, receiveShadow, queue, useRT = bootUseRT, recordForAlt = false) => {
       if (!mat || !mat.isMaterial) return;
-      const sig = buildShaderPrewarmSignature(mat, isInstanced, receiveShadow);
-      if (!sig || seen.has(sig)) return;
-      seen.add(sig);
+      const baseSig = buildShaderPrewarmSignature(mat, isInstanced, receiveShadow);
+      if (!baseSig) return;
+      const fullSig = `${useRT ? 'rt' : 'scr'}|${baseSig}`;
+      if (seen.has(fullSig)) return;
+      seen.add(fullSig);
       const geo = mat.vertexColors ? probeVcolGeo : probeGeo;
       let probe;
       if (isInstanced) {
@@ -368,10 +398,13 @@ class DioramaApp {
       probe.receiveShadow = Boolean(receiveShadow);
       probe.castShadow = false;
       probe.frustumCulled = false;
-      queue.push(probe);
+      queue.push({ probe, useRT });
+      if (recordForAlt) {
+        coreSpecs.push({ mat, isInstanced, receiveShadow });
+      }
     };
 
-    const collectGroup = (root, queue) => {
+    const collectGroup = (root, queue, useRT = bootUseRT, recordForAlt = false) => {
       if (!root || typeof root.traverse !== 'function') return;
       root.traverse(obj => {
         if (!obj || (!obj.isMesh && !obj.isInstancedMesh) || !obj.material) return;
@@ -379,24 +412,32 @@ class DioramaApp {
         const isInst = Boolean(obj.isInstancedMesh);
         const recv = Boolean(obj.receiveShadow);
         for (const m of mats) {
-          enqueue(m, isInst, recv, queue);
+          enqueue(m, isInst, recv, queue, useRT, recordForAlt);
         }
       });
     };
 
-    // Priority 1 (Core): 静态合批 + 岛屿底座/海面 + 列车/生灵(含雨伞/脚印) + 全部共享未合批建造材质(栈桥/房屋/道口/地形)
-    collectGroup(this.staticBatchGroup, coreQueue);
-    collectGroup(this.baseRig?.root, coreQueue);
-    collectGroup(this.trainSys?.group, coreQueue);
-    collectGroup(this.trainSys?.crittersGroup, coreQueue);
+    // Priority 1 (Core): 静态合批 + 岛屿底座/海面/海底 + 列车/生灵(含雨伞/脚印) + 几何墨线 + 全部共享未合批建造材质
+    collectGroup(this.staticBatchGroup, coreQueue, bootUseRT, true);
+    collectGroup(this.baseRig?.baseGroup, coreQueue, bootUseRT, true);
+    for (const tr of (this.trainSys?.trains || [])) {
+      collectGroup(tr?.root, coreQueue, bootUseRT, true);
+    }
+    collectGroup(this.trainSys?.crittersGroup, coreQueue, bootUseRT, true);
+    enqueue(getSharedInkOutlineMaterial(), false, false, coreQueue, bootUseRT, true);
     if (this.assets?.mats) {
       for (const [key, mat] of Object.entries(this.assets.mats)) {
         const recv = key !== 'contactShadow' && key !== 'edgeAo';
-        enqueue(mat, false, recv, coreQueue);
+        enqueue(mat, false, recv, coreQueue, bootUseRT, true);
+        // 发光窗/灯笼/未接阴影装饰件在黄昏/夜晚也会以 receiveShadow=false 现身，补充入后台队列
+        if (recv && mat.isMeshLambertMaterial && !mat.userData?.wcToonApplied) {
+          enqueue(mat, false, false, bgQueue, bootUseRT, true);
+        }
       }
     }
-    // 建造扬尘 / 悬停框 / 引导环同样纳入核心预热，确保首次点击零编译卡顿
+    // 建造扬尘 / 悬停框 / 引导环 / 展台地板纳入核心预热，确保首次点击零编译卡顿
     for (const fxObj of [
+      this.atmosphere?.studioFloorMesh,
       this.atmosphere?.dustInst,
       this.atmosphere?.steamInst,
       this.atmosphere?.petalFxInst,
@@ -404,12 +445,15 @@ class DioramaApp {
       this.guideRingPool?.[0],
     ]) {
       if (fxObj?.material) {
-        enqueue(fxObj.material, Boolean(fxObj.isInstancedMesh), false, coreQueue);
+        enqueue(fxObj.material, Boolean(fxObj.isInstancedMesh), false, coreQueue, bootUseRT, true);
       }
     }
 
-    // Priority 2 (Background idle): 天气粒子、夜萤、烟囱轻烟与彩蛋场景特效
+    // Priority 2 (Background idle): 天空穹顶/云层/体积光 + 天气粒子/夜萤/烟囱烟 + 彩蛋场景 + 另一渲染目标(srgb-linear RT)静默预热
+    // 彻底消除首次切换黄昏/夜晚/晴空/景深时 27 个着色器同步重编译造成的 6 秒假死！
     for (const bgObj of [
+      this.atmosphere?.skyDome,
+      this.atmosphere?.cloudInst,
       this.atmosphere?.chimneySmokeInst,
       this.atmosphere?.fireflyMesh,
       this.atmosphere?.rainMesh,
@@ -417,11 +461,28 @@ class DioramaApp {
       this.atmosphere?.sakuraMesh,
     ]) {
       if (bgObj?.material) {
-        enqueue(bgObj.material, Boolean(bgObj.isInstancedMesh), false, bgQueue);
+        enqueue(bgObj.material, Boolean(bgObj.isInstancedMesh), false, bgQueue, bootUseRT, true);
       }
     }
-    collectGroup(this.sceneEffects?.group, bgQueue);
-    collectGroup(this.travelerSys?.group, bgQueue);
+    collectGroup(this.atmosphere?.sunBeamGroup, bgQueue, bootUseRT, true);
+    collectGroup(this.sceneEffects?.group, bgQueue, bootUseRT, true);
+    collectGroup(this.travelerSys?.group, bgQueue, bootUseRT, true);
+    for (const extraMat of [plainLambert, plainLambertTransp, plainLambertVcol, wcMappedMat, wcDoubleMat, wcDoubleVcolMat, beamSampleMat]) {
+      enqueue(extraMat, false, false, bgQueue, bootUseRT, true);
+      if (extraMat !== beamSampleMat && extraMat !== plainLambertTransp) {
+        enqueue(extraMat, false, true, bgQueue, bootUseRT, true);
+      }
+    }
+
+    if (altRT) {
+      const altUseRT = !bootUseRT;
+      for (const spec of coreSpecs) {
+        enqueue(spec.mat, spec.isInstanced, spec.receiveShadow, bgQueue, altUseRT, false);
+      }
+      if (this.inkPipeline?.quadMesh && this.inkPipeline?.quadScene && this.inkPipeline?.quadCam) {
+        bgQueue.push({ postWarm: true });
+      }
+    }
 
     this._prewarmCoreQueue = coreQueue;
     this._prewarmBgQueue = bgQueue;
@@ -433,16 +494,30 @@ class DioramaApp {
     if (!queue || queue.length === 0 || !this.renderer || !this.camera || !this.scene) return 0;
     const t0 = performance.now();
     const prevRT = this.renderer.getRenderTarget();
-    const sceneRT = this.inkPipeline?.getSceneRenderTarget?.() || null;
-    if (sceneRT) {
-      this.renderer.setRenderTarget(sceneRT);
-    }
+    const offscreenRT = this.inkPipeline?.getOffscreenRenderTarget?.() || null;
     let compiled = 0;
     try {
       while (queue.length > 0 && compiled < maxItems) {
-        const probe = queue.shift();
+        const item = queue.shift();
         try {
-          this.renderer.compile(probe, this.camera, this.scene);
+          if (item?.postWarm) {
+            const pipe = this.inkPipeline;
+            if (pipe?.quadMesh && pipe?.quadScene && pipe?.quadCam) {
+              if (pipe.blurMat) {
+                pipe.quadMesh.material = pipe.blurMat;
+                this.renderer.setRenderTarget(pipe.blurRtA);
+                this.renderer.compile(pipe.quadScene, pipe.quadCam);
+              }
+              if (pipe.quadMat) {
+                pipe.quadMesh.material = pipe.quadMat;
+                this.renderer.setRenderTarget(null);
+                this.renderer.compile(pipe.quadScene, pipe.quadCam);
+              }
+            }
+          } else if (item?.probe) {
+            this.renderer.setRenderTarget(item.useRT ? offscreenRT : null);
+            this.renderer.compile(item.probe, this.camera, this.scene);
+          }
         } catch (err) {
           console.warn('[ShaderPrewarm] 预热跳过:', err);
         }
@@ -1420,9 +1495,9 @@ class DioramaApp {
       return;
     }
     if (this._prewarmBgQueue.length > 0 && this.animatingTiles.size === 0) {
-      this._prewarmBgTick = (this._prewarmBgTick + 1) % 8;
+      this._prewarmBgTick = (this._prewarmBgTick + 1) % 3;
       if (this._prewarmBgTick === 0) {
-        this._stepShaderPrewarmQueue(this._prewarmBgQueue, 1, 8);
+        this._stepShaderPrewarmQueue(this._prewarmBgQueue, 1, 10);
         if (this._prewarmBgQueue.length === 0) {
           this._disposePrewarmProbes();
           this.bootState.fullyReady = true;

@@ -34,6 +34,11 @@
 
 ## 当前进度与本轮完成项
 
+- **消除试玩期长达 5–6 秒主线程卡顿（固定数量 SpotLight 场景池 + 双目标着色器后台静默预热 + 异步 BGM 解码）**：
+  - **固定数量 `SpotLight` 场景池（`js/trainSystem.js` + `js/meshBuildings.js` + `js/trainModels.js`）**：定位到此前建造灯塔单帧卡死 **`5,738.5 ms`**（`+16` 着色器重编译）的根因是灯塔与列车车厢动态增删 `THREE.SpotLight`，改变全场景 `NUM_SPOT_LIGHTS` 宏定义导致全部受光材质同步重编译；现已移除单体/车厢内置 `SpotLight`，改为在 `TrainAndLifeSystem` 构造期一次性建立常驻 `visible = true` 的固定 **4 盏场景聚光灯池**（2 列车头灯 + 2 灯塔光束，运行期仅更新世界位姿与 `intensity`），彻底锁死 `NUM_SPOT_LIGHTS = 4`，建造灯塔由 **`5,738.5 ms → 146.9 ms`（提速 39×，`+0` 重编译）**，增车/切涂装全部 **`+0` 重编译（`11–51 ms`）**。
+  - **双渲染目标（`screen` + `rt`）静默后台预热与签名碰撞修复（`js/main.js` + `js/inkRenderer.js` + `js/meshMaterials.js`）**：定位到首次切换昼→黄昏卡死 **`6,383 ms`**（`+27` 着色器重编译）的根因是晴日 1-Pass 直出（`srgb`）切换至离屏 `rt`（`srgb-linear`）时未预热离屏变体，且旧版预热队列遗漏了 `baseRig.baseGroup`、`trainSys.trains`、`skyDome` 及多个自定义 `ShaderMaterial`（`buildShaderPrewarmSignature` 空键碰撞）；现已修复签名去重与全分组采集，新增 `InkPostPipeline.getOffscreenRenderTarget()` 并在空闲帧静默预热另一渲染目标与常驻保活兜底变体，昼→黄昏冷缓存切换由 **`6,383 ms → 542 ms`（提速 11.8×）**、展台↔晴空由 **`468.7 ms → 64.5 ms`**、建造温泉由 **`856.3 ms → 105.8 ms`**。
+  - **异步 BGM Base64 解码（`js/audioEngine.js`）**：`_loadBgmBuffer()` 改为先让出当前交互帧并优先走原生 `fetch('data:audio/mp4;base64,...')` 后台解码，避免 858 KB 音频 `atob` 循环阻塞点击帧。
+  - **回归验证**：扩充 `tests/startup-and-prewarm.test.mjs` 与 `tests/glb-pipeline.test.mjs`，全量 `195/195` 单元测试 PASS，Intel UHD 620 实机 `11/11` Smoke & 严格 Visual QA 全绿（`0` 警告），已刷新双 Web 版本与根目录单文件版。
 - **单 Pass 硬件 MSAA 清透直出 + 琉璃透明海面 + Studio 极简微缩展台背景落地**：
   - **单 Pass 硬件 MSAA 清透快路径与贴图净化（`js/main.js` + `js/inkRenderer.js` + `js/motionAndQuality.js` + `js/proceduralTextures.js` + `js/worldState.js`）**：
     - `WebGLRenderer` 开启原生硬件抗锯齿（`antialias: true`），默认关闭日常移轴模糊（`dofEnabled: false`，设置面板「📷 微缩景深」仍可一键开启）；`InkPostPipeline` 新增 `shouldBypassPost()`，晴日无模糊时直接单 Pass 原生 MSAA 直绘屏幕（零离屏 RT 拷贝、零高斯模糊、零 20-tap 后处理与噪点纸纹）；黄昏/夜晚或开启景深走离屏 Bloom 时，同步修复 `render()` 覆盖 `uInkStrength` 的旧 Bug（降至 `0.14` 轻描边避免与几何墨线重影、清零 `uPaperAmt` 纸纹噪点，并为 Tier 2/3 开启 `2×/4×` 离屏 MSAA）。

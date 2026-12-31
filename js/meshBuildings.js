@@ -1228,14 +1228,6 @@ function _mbldAttachLighthouseBeacon(bGroup, gx, gz, beaconPos, dynamicRefs) {
   innerMesh.raycast = () => {};
   beamPivot.add(innerMesh);
 
-  const spotLight = new THREE.SpotLight('#ffe49e', 0, 12.0, Math.PI * 0.22, 0.72, 1.45);
-  spotLight.castShadow = false;
-  spotLight.visible = true;
-  spotLight.position.set(0, 0, 0);
-  spotLight.target.position.set(0, -0.55, 3.6);
-  beamPivot.add(spotLight);
-  beamPivot.add(spotLight.target);
-
   bGroup.add(beamPivot);
 
   dynamicRefs.lighthouses.push({
@@ -1243,7 +1235,6 @@ function _mbldAttachLighthouseBeacon(bGroup, gx, gz, beaconPos, dynamicRefs) {
     gz,
     beamPivot,
     beamMat,
-    spotLight,
     phase: (gx + gz) * 0.7,
   });
 }

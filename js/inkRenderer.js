@@ -519,6 +519,10 @@ export class InkPostPipeline {
     return this.supported && this.rt ? this.rt : null;
   }
 
+  getOffscreenRenderTarget() {
+    return this.supported && this.rt ? this.rt : null;
+  }
+
   _renderForeground(foregroundScene, camera) {
     if (!foregroundScene) return;
     const prevAutoClear = this.renderer.autoClear;

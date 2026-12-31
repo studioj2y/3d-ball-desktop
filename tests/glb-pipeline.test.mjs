@@ -236,9 +236,11 @@ test('buildLighthouseMesh 在内联 GLB 加载后使用 Blender 模型并保留�
 
     assert.equal(glbRefs.lighthouses.length, 1);
     const lhRef = glbRefs.lighthouses[0];
-    // 校验探照光束锚点精确对齐 Blender BeaconOrigin
+    // 校验探照光束锚点精确对齐 Blender BeaconOrigin，且灯塔自身不挂载动态 SpotLight（改由场景固定池接管，防止建造触发 5 秒重编译）
     assert.ok(Math.abs(lhRef.beamPivot.position.y - 1.166) < 0.03);
-    assert.equal(lhRef.spotLight.visible, true, '灯塔聚光灯应保持常驻可见仅调 intensity，避免昼夜切换重编译着色器');
+    let embeddedSpot = 0;
+    glbGroup.traverse(o => { if (o.isSpotLight) embeddedSpot++; });
+    assert.equal(embeddedSpot, 0, '灯塔地块网格不得内置动态 SpotLight，必须由固定池统一接管');
     // 校验体积光束红线：无阴影、无深度写入、无射线拾取、不参与合并
     assert.equal(lhRef.beamPivot.userData.noMerge, true);
     assert.equal(lhRef.beamMat.depthWrite, false);
@@ -323,7 +325,10 @@ test('P2 原创海滨电车与复古蒸汽机车 3 套 Blender GLB 满足尺寸/
     assert.equal(TRAIN_SKIN_MAP.enoden.name, '潮音松绿号');
     const tramLead = createCarMesh(TRAIN_SKIN_MAP.enoden, true, 0, { hasCab: true, dualCab: false });
     assert.equal(tramLead.shadowMeshes.length, 1, 'GLB 电车车身应合并为单一顶点色 Mesh');
-    assert.equal(tramLead.frontEnd.headSpot.visible, true, '车头聚光灯须常驻可见仅调 intensity');
+    assert.equal(tramLead.frontEnd.zDir, 1, '车头灯组应记录朝向由场景固定聚光灯池统一驱动');
+    let carSpot = 0;
+    tramLead.group.traverse(o => { if (o.isSpotLight) carSpot++; });
+    assert.equal(carSpot, 0, '单节车厢不得内置动态 SpotLight，防止换肤/加车重编译着色器');
     assert.equal(tramLead.rearEnd, null);
     const electricVerts = tramLead.shadowMeshes[0].geometry.attributes.position.count;
     assert.ok(electricVerts > 5000, '应使用 Blender 电车高精度拓扑');

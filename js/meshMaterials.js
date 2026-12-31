@@ -263,7 +263,8 @@ float _wcNoise(vec2 p) {
 
 export function buildShaderPrewarmSignature(mat, isInstanced = false, receiveShadow = false) {
   if (!mat) return '';
-  const cacheKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
+  const rawCacheKey = typeof mat.customProgramCacheKey === 'function' ? mat.customProgramCacheKey() : '';
+  const cacheKey = mat.isShaderMaterial ? `${rawCacheKey}:${mat.uuid}` : rawCacheKey;
   const side = mat.side ?? THREE.FrontSide;
   const blending = mat.blending ?? THREE.NormalBlending;
   return [

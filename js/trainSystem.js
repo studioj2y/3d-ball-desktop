@@ -90,6 +90,29 @@ export class TrainAndLifeSystem {
     this._lastRideCarPos = null;
     this._ridePoseCache = null;
     this._critterMats = null;
+    this._spotOriginTmp = new THREE.Vector3();
+    this._spotTargetTmp = new THREE.Vector3();
+
+    // 场景级固定数量 SpotLight 池（2 列车头灯 + 2 灯塔光束，常驻 visible=true 仅调 intensity 与位姿）：
+    // 保证 NUM_SPOT_LIGHTS 恒定为 4，彻底杜绝建造/拆除灯塔、增减列车或切换涂装触发全场景 5.7 秒着色器重编译！
+    this.trainSpotPool = [];
+    for (let i = 0; i < 2; i++) {
+      const sl = new THREE.SpotLight('#ffe8a6', 0, 5.8, Math.PI * 0.25, 0.72, 1.6);
+      sl.castShadow = false;
+      sl.visible = true;
+      this.scene.add(sl);
+      this.scene.add(sl.target);
+      this.trainSpotPool.push(sl);
+    }
+    this.lighthouseSpotPool = [];
+    for (let i = 0; i < 2; i++) {
+      const sl = new THREE.SpotLight('#ffe49e', 0, 12.0, Math.PI * 0.22, 0.72, 1.45);
+      sl.castShadow = false;
+      sl.visible = true;
+      this.scene.add(sl);
+      this.scene.add(sl.target);
+      this.lighthouseSpotPool.push(sl);
+    }
   }
 
   _getCritterMats() {
@@ -134,6 +157,12 @@ export class TrainAndLifeSystem {
       }
       this._critterMats = null;
     }
+    for (const sl of [...(this.trainSpotPool || []), ...(this.lighthouseSpotPool || [])]) {
+      if (sl?.target?.parent) sl.target.parent.remove(sl.target);
+      if (sl?.parent) sl.parent.remove(sl);
+    }
+    this.trainSpotPool = [];
+    this.lighthouseSpotPool = [];
   }
 
   ensureTrainCount(state, count, skinId) {
@@ -572,9 +601,32 @@ export class TrainAndLifeSystem {
   }
 
   update(dt, time, state, dynamicRefs, nightAmt, callbacks) {
-    // 1. 更新所有电车
+    // 1. 更新所有电车 + 同步固定池化列车头灯聚光灯（最多 2 盏，零动态增删光源）
     for (const tr of this.trains) {
       tr.update(dt, state, this.speedMultiplier, nightAmt, callbacks);
+    }
+    let trainSpotUsed = 0;
+    const trainLightGain = Math.max(0, Math.min(1, (nightAmt - 0.15) / 0.55));
+    if (trainLightGain > 0.01) {
+      for (const tr of this.trains) {
+        if (trainSpotUsed >= this.trainSpotPool.length) break;
+        if (!tr || !tr.active || tr.phase === 'wait' || !tr.cars || tr.cars.length === 0) continue;
+        const leadCar = tr.cars.length > 1 ? (tr.cars[tr.leadIdx] || tr.cars[0]) : tr.cars[0];
+        if (!leadCar?.group?.visible) continue;
+        const zDir = tr.cars.length === 1 && tr.singleFrontEnd === 1 ? -1 : 1;
+        leadCar.group.updateMatrixWorld(true);
+        const sl = this.trainSpotPool[trainSpotUsed++];
+        this._spotOriginTmp.set(0, 0.22, zDir * 0.38).applyMatrix4(leadCar.group.matrixWorld);
+        this._spotTargetTmp.set(0, 0.05, zDir * 3.2).applyMatrix4(leadCar.group.matrixWorld);
+        sl.position.copy(this._spotOriginTmp);
+        sl.target.position.copy(this._spotTargetTmp);
+        sl.target.updateMatrixWorld();
+        const hsInt = trainLightGain * 3.8;
+        sl.intensity = hsInt > 0.03 ? hsInt : 0;
+      }
+    }
+    for (let i = trainSpotUsed; i < this.trainSpotPool.length; i++) {
+      this.trainSpotPool[i].intensity = 0;
     }
 
     // 2. 更新道口栏杆与交错红灯
@@ -609,17 +661,30 @@ export class TrainAndLifeSystem {
       }
     }
 
-    // 3. 更新灯塔旋转体积光与真实聚光灯（白天或超出 2 盏时主动关闭，避免无效光照着色开销）
-    dynamicRefs.lighthouses.forEach((lh, idx) => {
+    // 3. 更新灯塔旋转体积光 + 同步固定池化灯塔聚光灯（最多 2 盏，彻底消除建造灯塔重编译卡顿）
+    const lighthouses = dynamicRefs?.lighthouses || [];
+    let lhSpotUsed = 0;
+    for (let idx = 0; idx < lighthouses.length; idx++) {
+      const lh = lighthouses[idx];
       lh.beamPivot.rotation.y = time * 0.75 + lh.phase;
       if (lh.beamMat?.uniforms?.uOpacity) {
         lh.beamMat.uniforms.uOpacity.value = 0.015 + nightAmt * 0.24;
       }
-      if (lh.spotLight) {
-        const sInt = (idx < 2 && nightAmt > 0.05) ? (0.25 + nightAmt * 8.2) : 0;
-        lh.spotLight.intensity = sInt > 0.03 ? sInt : 0;
+      if (lhSpotUsed < this.lighthouseSpotPool.length && nightAmt > 0.05) {
+        const sl = this.lighthouseSpotPool[lhSpotUsed++];
+        lh.beamPivot.updateMatrixWorld(true);
+        this._spotOriginTmp.set(0, 0, 0).applyMatrix4(lh.beamPivot.matrixWorld);
+        this._spotTargetTmp.set(0, -0.55, 3.6).applyMatrix4(lh.beamPivot.matrixWorld);
+        sl.position.copy(this._spotOriginTmp);
+        sl.target.position.copy(this._spotTargetTmp);
+        sl.target.updateMatrixWorld();
+        const sInt = 0.25 + nightAmt * 8.2;
+        sl.intensity = sInt > 0.03 ? sInt : 0;
       }
-    });
+    }
+    for (let i = lhSpotUsed; i < this.lighthouseSpotPool.length; i++) {
+      this.lighthouseSpotPool[i].intensity = 0;
+    }
 
     // 4. 更新温泉热气粒子触发
     for (const on of dynamicRefs.onsens) {

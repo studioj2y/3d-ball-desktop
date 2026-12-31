@@ -29,6 +29,8 @@ const { TRAIN_SKIN_MAP } = await import('../js/constants.js');
 const trainInstMod = await import('../js/trainInstance.js');
 const computePortalCarAlpha = trainInstMod.computePortalCarAlpha;
 const { AudioEngine } = await import('../js/audioEngine.js');
+const { InkPostPipeline } = await import('../js/inkRenderer.js');
+const { buildLighthouseMesh } = await import('../js/meshBuildings.js');
 const modelReg = await import('../js/modelRegistry.js');
 const preloadInlineModelsChunk = modelReg.preloadInlineModelsChunk;
 
@@ -222,6 +224,16 @@ test('buildShaderPrewarmSignature deduplicates identical unified shader variants
     buildShaderPrewarmSignature(mWood, false, true),
     buildShaderPrewarmSignature(mWood, false, false)
   );
+  // Distinct ShaderMaterials (e.g. skyMat vs studioFloorMat vs beamMat) must never collide on empty cacheKey
+  const smA = new THREE.ShaderMaterial({ vertexShader: 'void main(){}', fragmentShader: 'void main(){}' });
+  const smB = new THREE.ShaderMaterial({ vertexShader: 'void main(){}', fragmentShader: 'void main(){}' });
+  assert.notEqual(
+    buildShaderPrewarmSignature(smA, false, false),
+    buildShaderPrewarmSignature(smB, false, false),
+    'distinct ShaderMaterials must get distinct prewarm signatures'
+  );
+  smA.dispose();
+  smB.dispose();
 });
 
 test('computePortalCarAlpha keeps cars fully opaque inside bottle & sea trestle until golden portal ring', () => {
@@ -261,4 +273,84 @@ test('setCarAlpha uses depth-only prepass while fading so interior/upper-body fa
   assert.equal(car.depthPrepassMesh.visible, false);
   assert.equal(car.fadeMats[0].transparent, false);
   assert.equal(car.fadeMats[0].depthWrite, true);
+});
+
+test('Fixed scene SpotLight pool prevents NUM_SPOT_LIGHTS changes on lighthouse build, train count, and skin swaps', () => {
+  const scene = new THREE.Scene();
+  const state = new WorldState();
+  state.loadPreset('bottle');
+  const sys = new TrainAndLifeSystem(scene);
+
+  const countSpotLights = root => {
+    let n = 0;
+    root.traverse(o => { if (o.isSpotLight) n++; });
+    return n;
+  };
+
+  // Fixed pool of 4 always-visible scene SpotLights (2 train + 2 lighthouse) from frame 0
+  assert.equal(countSpotLights(scene), 4, 'scene should own a fixed pool of exactly 4 SpotLights');
+  assert.equal(sys.trainSpotPool?.length, 2);
+  assert.equal(sys.lighthouseSpotPool?.length, 2);
+  for (const sl of [...sys.trainSpotPool, ...sys.lighthouseSpotPool]) {
+    assert.equal(sl.visible, true);
+    assert.equal(sl.castShadow, false);
+    assert.equal(sl.intensity, 0);
+  }
+
+  // Adding trains or switching dual-cab skins must NOT change total SpotLight count in scene
+  sys.ensureTrainCount(state, 1, 'enoden');
+  assert.equal(countSpotLights(scene), 4);
+  sys.ensureTrainCount(state, 2, 'sakura');
+  assert.equal(countSpotLights(scene), 4, 'adding 2nd dual-cab train must NOT add SpotLights (prevents 5.7s shader recompile)');
+  sys.ensureTrainCount(state, 3, 'steam');
+  assert.equal(countSpotLights(scene), 4);
+
+  // Building a lighthouse must NOT add any SpotLight to the tile group either
+  const lhGroup = new THREE.Group();
+  const dynRefs = { crossings: [], lighthouses: [], onsens: [], trees: [], cats: [] };
+  const matCache = new Map();
+  const fakeAssets = {
+    mat: (k, f) => {
+      if (!matCache.has(k)) matCache.set(k, typeof f === 'function' ? f() : new THREE.MeshLambertMaterial({ color: '#ddd' }));
+      return matCache.get(k);
+    },
+    geo: (k, f) => f(),
+    getPaletteRoofMat: () => new THREE.MeshLambertMaterial({ color: '#4e84b0' }),
+    emissiveWindows: [],
+    emissiveLanterns: [],
+  };
+  buildLighthouseMesh(lhGroup, fakeAssets, 6, 12, 0.5, dynRefs);
+  scene.add(lhGroup);
+  assert.equal(countSpotLights(lhGroup), 0, 'lighthouse tile mesh must NOT embed a dynamic SpotLight');
+  assert.equal(countSpotLights(scene), 4, 'building a lighthouse must keep scene SpotLight count strictly fixed at 4');
+
+  // At night, pooled lighthouse spotlight tracks beamPivot and lights up; in daytime it stays 0
+  sys.update(0.016, 1.0, state, dynRefs, 0.9, null);
+  assert.ok(sys.lighthouseSpotPool[0].intensity > 1.0, 'pooled lighthouse SpotLight should illuminate at night');
+  assert.equal(sys.lighthouseSpotPool[1].intensity, 0, 'unused 2nd lighthouse slot must stay 0');
+
+  sys.update(0.016, 1.1, state, dynRefs, 0.0, null);
+  assert.equal(sys.lighthouseSpotPool[0].intensity, 0, 'pooled lighthouse SpotLight should stay 0 in daytime');
+
+  sys.dispose();
+  assert.equal(countSpotLights(scene), 0, 'dispose() must remove pooled SpotLights cleanly');
+});
+
+test('InkPostPipeline exposes getOffscreenRenderTarget() for background srgb-linear shader prewarm while daytime bypass is active', () => {
+  const fakeRenderer = {
+    capabilities: { isWebGL2: true, maxSamples: 4 },
+    extensions: { get: () => true },
+    shadowMap: { enabled: true, autoUpdate: false, needsUpdate: false },
+    autoClear: true,
+    setRenderTarget() {},
+    clear() {},
+    clearDepth() {},
+    render() {},
+  };
+  const pipe = new InkPostPipeline(fakeRenderer, 640, 400);
+  pipe.setDofEnabled(false);
+  assert.equal(pipe.getSceneRenderTarget(), null, 'active daytime target is null (direct screen)');
+  assert.equal(typeof pipe.getOffscreenRenderTarget, 'function');
+  assert.ok(pipe.getOffscreenRenderTarget() !== null, 'offscreen RT must still be retrievable for silent background sunset/night/DoF prewarm');
+  pipe.dispose();
 });
