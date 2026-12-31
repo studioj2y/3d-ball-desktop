@@ -697,18 +697,21 @@ export class TrainInstance {
       }
     }
 
-    // 蒸汽机车噗噗冒白烟（仅从机车本节烟囱冒出）
+    // 蒸汽机车噗噗冒白烟（仅从机车本节烟囱冒出；雪天/冬季冷空气自动加浓加密）
     const steamCar = this.cars[0];
     const steamPos = steamCar ? steamCar.group.position : this.headPos;
     const steamYaw = steamCar ? steamCar.group.rotation.y : this.headYaw;
+    const eco = callbacks?.ecoMultipliers;
+    const steamInterval = 0.24 * (eco?.steamIntervalMult || 1.0);
+    const steamScale = eco?.steamScale || 1.0;
     if (this.skin.isSteam && speedMult > 0.05 && this.stopTimer <= 0 && Math.abs(steamPos.x) < _TS_STEAM_CUTOFF_X) {
       this.smokeTimer += dt * (0.8 + speedMult);
-      if (this.smokeTimer >= 0.24) {
+      if (this.smokeTimer >= steamInterval) {
         this.smokeTimer = 0;
         if (callbacks?.onSteamPuff) {
           const sx = steamPos.x + Math.sin(steamYaw) * 0.24;
           const sz = steamPos.z + Math.cos(steamYaw) * 0.24;
-          callbacks.onSteamPuff(sx, steamPos.y + 0.48, sz);
+          callbacks.onSteamPuff(sx, steamPos.y + 0.48, sz, steamScale);
         }
       }
     }

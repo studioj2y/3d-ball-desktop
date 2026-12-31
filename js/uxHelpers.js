@@ -1487,3 +1487,174 @@ export function clampCabinLookOffsets(yaw, pitch) {
     pitch: Math.max(-0.38, Math.min(0.60, rawPitch)),
   };
 }
+
+/**
+ * #20 Systems That Collide：查找列车穿行或汽笛声波范围内的树木（纯标签规则，不限坐标）
+ */
+export function findNearbyTreesForWave(wx, wz, trees, opts = {}) {
+  if (!Array.isArray(trees) || trees.length === 0) return [];
+  const radius = Math.max(0.1, Number(opts.radius) || 2.0);
+  const rSq = radius * radius;
+  const nowSec = Number.isFinite(opts.nowSec) ? opts.nowSec : 0;
+  const cooldownSec = Math.max(0, Number(opts.cooldownSec) || 0);
+  const hits = [];
+  for (let i = 0; i < trees.length; i++) {
+    const tr = trees[i];
+    if (!tr) continue;
+    const dx = (tr.wx ?? 0) - wx;
+    const dz = (tr.wz ?? 0) - wz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > rSq) continue;
+    const lastT = Number.isFinite(tr._lastWaveTime) ? tr._lastWaveTime : -1e9;
+    if (nowSec - lastT < cooldownSec) continue;
+    hits.push({ tree: tr, dSq });
+  }
+  hits.sort((a, b) => a.dSq - b.dSq);
+  return hits.map(h => h.tree);
+}
+
+/**
+ * #20 Systems That Collide：选取汽笛或列车进站附近欢呼挥手的游客并按情境匹配表情
+ */
+export function pickHornReactingVillagers(wx, wz, villagers, opts = {}) {
+  if (!Array.isArray(villagers) || villagers.length === 0) return [];
+  const radius = Math.max(0.1, Number(opts.radius) || 3.6);
+  const rSq = radius * radius;
+  const maxCount = Math.max(1, (opts.maxCount | 0) || 4);
+  const exclude = opts.excludeVillager || null;
+  const ctx = opts.context || {};
+
+  const candidates = [];
+  for (let i = 0; i < villagers.length; i++) {
+    const v = villagers[i];
+    if (!v || v === exclude) continue;
+    const vx = Number.isFinite(v.rawX) ? v.rawX : (v.px ?? 0);
+    const vz = Number.isFinite(v.rawZ) ? v.rawZ : (v.pz ?? 0);
+    const dx = wx - vx;
+    const dz = wz - vz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq > rSq) continue;
+    candidates.push({ villager: v, dSq, cheerYaw: Math.atan2(dx, dz) });
+  }
+  candidates.sort((a, b) => a.dSq - b.dSq);
+
+  const pickEmoji = idx => {
+    if (ctx.nearFestivalNight) return idx % 2 === 0 ? '🎆' : '🏮';
+    if (ctx.nearSakura) return idx % 2 === 0 ? '🌸' : '👋';
+    if (ctx.nearSea) return idx % 2 === 0 ? '🌊' : '👋';
+    return idx % 2 === 0 ? '👋' : '🚂';
+  };
+
+  return candidates.slice(0, maxCount).map((c, idx) => ({
+    villager: c.villager,
+    cheerYaw: c.cheerYaw,
+    emoji: pickEmoji(idx),
+  }));
+}
+
+/**
+ * #20 Systems That Collide：天气/季节 × 蒸汽机车与温泉热气耦合倍率
+ */
+export function computeWeatherEcoMultipliers(opts = {}) {
+  const weather = opts.weatherMode || 'clear';
+  const season = opts.seasonMode || 'spring';
+  const isCold = weather === 'snow' || season === 'winter';
+  const isRain = weather === 'rain';
+  const steamScale = isCold ? 1.38 : (isRain ? 1.15 : 1.0);
+  const steamIntervalMult = isCold ? 0.68 : (isRain ? 0.88 : 1.0);
+  const onsenInterval = isCold ? 0.26 : (isRain ? 0.30 : 0.42);
+  const onsenSteamScale = isCold ? 1.36 : (isRain ? 1.24 : 1.0);
+  return {
+    steamScale,
+    steamIntervalMult,
+    onsenInterval,
+    onsenSteamScale,
+  };
+}
+
+/**
+ * #20 Systems That Collide：判定列车/汽笛位置附近的彩蛋场景跨系统共鸣（夏日祭烟花、星光海角萤火、温泉汤雾）
+ */
+export function evaluateSceneResonance(opts = {}) {
+  const wx = Number(opts.wx) || 0;
+  const wz = Number(opts.wz) || 0;
+  const timeMode = opts.timeMode || 'day';
+  const radius = Math.max(0.5, Number(opts.radius) || 4.0);
+  const rSq = radius * radius;
+  const isNightish = timeMode === 'sunset' || timeMode === 'night';
+  const onsens = Array.isArray(opts.onsens) ? opts.onsens : [];
+
+  // 支持运行时真实的 Map<sceneId, Array<instance>>，同时兼容数组输入
+  const sceneEntries = [];
+  const rawScenes = opts.activeScenes;
+  if (rawScenes && typeof rawScenes.forEach === 'function' && typeof rawScenes.get === 'function') {
+    rawScenes.forEach((list, sceneId) => {
+      if (!Array.isArray(list)) return;
+      for (let i = 0; i < list.length; i++) {
+        if (list[i]) sceneEntries.push({ id: sceneId, sc: list[i] });
+      }
+    });
+  } else if (Array.isArray(rawScenes)) {
+    for (let i = 0; i < rawScenes.length; i++) {
+      const sc = rawScenes[i];
+      if (sc) sceneEntries.push({ id: sc.sceneId || sc.id || '', sc });
+    }
+  }
+
+  let triggerFestivalFirework = false;
+  let festivalAnchor = null;
+  let triggerCapeFireflies = false;
+  let capeAnchor = null;
+
+  for (let i = 0; i < sceneEntries.length; i++) {
+    const { id, sc } = sceneEntries[i];
+    if (!sc || (id !== 'summer_festival' && id !== 'starlight_cape')) continue;
+    const cells = [];
+    if (sc.lighthouseCell) cells.push(sc.lighthouseCell);
+    if (Array.isArray(sc.roadCells)) cells.push(...sc.roadCells);
+    if (Array.isArray(sc.affectedCells)) cells.push(...sc.affectedCells);
+    if (Array.isArray(sc.cells)) cells.push(...sc.cells);
+    let bestDSq = Infinity;
+    let bestPos = null;
+    for (let j = 0; j < cells.length; j++) {
+      const c = cells[j];
+      if (!c) continue;
+      const gx = Array.isArray(c) ? c[0] : (Number.isFinite(c.x) ? c.x : c.gx);
+      const gz = Array.isArray(c) ? c[1] : (Number.isFinite(c.z) ? c.z : c.gz);
+      if (!Number.isFinite(gx) || !Number.isFinite(gz)) continue;
+      const p = gridToWorld(gx, gz);
+      const dSq = (p.wx - wx) * (p.wx - wx) + (p.wz - wz) * (p.wz - wz);
+      if (dSq < bestDSq) {
+        bestDSq = dSq;
+        bestPos = p;
+      }
+    }
+    if (bestDSq > rSq || !bestPos) continue;
+    if (id === 'summer_festival' && isNightish) {
+      triggerFestivalFirework = true;
+      festivalAnchor = bestPos;
+    } else if (id === 'starlight_cape' && isNightish) {
+      triggerCapeFireflies = true;
+      capeAnchor = bestPos;
+    }
+  }
+
+  const nearbyOnsens = [];
+  for (let i = 0; i < onsens.length; i++) {
+    const on = onsens[i];
+    if (!on) continue;
+    const dx = (on.wx ?? 0) - wx;
+    const dz = (on.wz ?? 0) - wz;
+    if (dx * dx + dz * dz <= rSq) {
+      nearbyOnsens.push(on);
+    }
+  }
+
+  return {
+    triggerFestivalFirework,
+    festivalAnchor,
+    triggerCapeFireflies,
+    capeAnchor,
+    nearbyOnsens,
+  };
+}

@@ -665,6 +665,17 @@ export function installAppBuildToolsMethods(proto) {
       if (tr) {
         tr.bounceTimer = 0.3;
         this.audio.playHorn(Boolean(tr.skin?.isSteam));
+        this.trainSys.triggerHornWave(tr, this.state, this.dynamicRefs, this.elapsedTime, {
+          timeMode: this.atmosphere?.timeMode || 'day',
+          weatherMode: this.atmosphere?.weatherMode || 'clear',
+          activeScenes: this.activeScenes || [],
+          onSakuraPetalBurst: (wx, wy, wz, cnt) => this.atmosphere?.burstPetals?.(wx, wy, wz, cnt),
+          onVillagerEmote: (wx, wy, wz, emoji) => this.showVillagerEmote(wx, wy, wz, emoji),
+          onFestivalFirework: (wx, wz) => this.sceneEffects?.launchManualFirework?.(wx, wz, this.atmosphere?.timeMode || 'day', this.audio),
+          onCapeFireflies: (wx, wy, wz) => this.sceneEffects?.burstCapeFireflies?.(wx, wy, wz, this.audio, this.atmosphere?.timeMode || 'day'),
+          onOnsenBurst: (wx, wy, wz, cnt) => this.sceneEffects?.burstOnsenSteam?.(wx, wy, wz, cnt),
+          onWaterSplash: (wx, wz, r, s) => this.waterSys?.addDropWorld?.(wx, wz, r, s),
+        });
       } else {
         this.audio.playHorn(false);
       }

@@ -1590,6 +1590,21 @@ class DioramaApp {
           this.state.totalTrips += 1;
           this.syncDiscoveryAndWishes(false);
           this.travelerSys?.notifyStationStop(headPos, this.state);
+          this.trainSys?.triggerHornWave(
+            { headPos },
+            this.state,
+            this.dynamicRefs,
+            this.elapsedTime,
+            {
+              isStationArrival: true,
+              timeMode: this.atmosphere?.timeMode || 'day',
+              weatherMode: this.atmosphere?.weatherMode || 'clear',
+              activeScenes: this.activeScenes || [],
+              onSakuraPetalBurst: (wx, wy, wz, cnt) => this.atmosphere?.burstPetals?.(wx, wy, wz, cnt),
+              onVillagerEmote: (wx, wy, wz, emoji) => this.showVillagerEmote(wx, wy, wz, emoji),
+              onOnsenBurst: (wx, wy, wz, cnt) => this.sceneEffects?.burstOnsenSteam?.(wx, wy, wz, cnt),
+            }
+          );
           this.renderTravelerPill();
           this.scheduleAutoSave();
         },
@@ -1612,11 +1627,15 @@ class DioramaApp {
             this.exitPossessionMode('列车变动，已回到俯瞰视角');
           }
         },
-        onSteamPuff: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 0.85),
-        onOnsenSteam: (x, y, z) => this.atmosphere.spawnSteam(x, y, z, 1.0),
+        onSteamPuff: (x, y, z, s = 1.0) => this.atmosphere.spawnSteam(x, y, z, 0.85 * s),
+        onOnsenSteam: (x, y, z, s = 1.0) => this.atmosphere.spawnSteam(x, y, z, s),
+        onSakuraPetalBurst: (wx, wy, wz, cnt) => this.atmosphere?.burstPetals?.(wx, wy, wz, cnt),
+        onFestivalFirework: (wx, wz) => this.sceneEffects?.launchManualFirework?.(wx, wz, this.atmosphere?.timeMode || 'day', this.audio),
+        onCapeFireflies: (wx, wy, wz) => this.sceneEffects?.burstCapeFireflies?.(wx, wy, wz, this.audio, this.atmosphere?.timeMode || 'day'),
         envMood: {
           timeMode: this.atmosphere?.timeMode || 'day',
           weatherMode: this.atmosphere?.weatherMode || 'clear',
+          seasonMode: this.atmosphere?.seasonMode || 'spring',
         },
         activeScenes: this.activeScenes || null,
         onVillagerEmote: (wx, wy, wz, emoji) => this.showVillagerEmote(wx, wy, wz, emoji),

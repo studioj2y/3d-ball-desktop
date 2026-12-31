@@ -34,6 +34,15 @@
 
 ## 当前进度与本轮完成项
 
+- **全岛跨系统生态共振（吸收 `game-mechanics-skill` #20 *Systems That Collide* 涌现设计）**：
+  - **纯标签化涌现规则层（`js/uxHelpers.js`）**：新增 `findNearbyTreesForWave`、`pickHornReactingVillagers`、`computeWeatherEcoMultipliers`、`evaluateSceneResonance`（完整兼容运行时 `Map<sceneId, Array<instance>>` 与数组两种输入形态），不绑定任何固定坐标，所有联动均由空间距离与标签自动涌现。
+  - **五大跨系统生态联动落地（`js/trainSystem.js` + `js/trainInstance.js` + `js/appBuildTools.js` + `js/main.js`）**：
+    1. **列车行驶气流 × 沿途树木/樱花与海鸥**：电车行经树旁自动拂动树冠并震落樱花花雨（每棵树独立 `2.6s` 冷却防刷屏）；驶过跨海栈桥时自动鼓舞海鸥低空加速盘旋。
+    2. **主动鸣笛（`Space` / 汽笛键）声波脉冲（`triggerHornWave`）**：一键辐射周边——摇动树冠/落樱、惊跳屋顶橘猫、振翅海鸥、紧邻海面震出清透水波，并让附近最多 4 名非附身游客转身面向电车欢呼跳跃与弹出情境表情（`🎆/🏮/🌸/🌊/👋/🚂`）；进站停靠也会触发温和欢迎欢呼与周边温泉轻雾。
+    3. **列车/鸣笛 × 夜间彩蛋场景共鸣**：黄昏/夜晚电车经过或鸣笛靠近「潮音夏日祭」自动触发夜空烟花（行车 `9s` 冷却）、靠近「星光海角」惊起螺旋萤火（行车 `6s` 冷却）、靠近「温泉汤屋」涌起热腾汤雾。
+    4. **天气/季节 × 蒸汽与温泉物理耦合**：雪天/冬季时蒸汽机车烟雾更密更厚（`steamScale 1.38×`、频率 `0.68×`），雨天/雪天温泉白雾更加浓郁（`onsenInterval 0.26–0.30s`、`onsenSteamScale 1.24–1.36×`）。
+    5. **零额外着色器编译与防呆守卫**：所有特效全部复用既有对象池（零运行时材质/光源新增），并在 `update()` 补齐轻量 mock 列车 `headPos` 空安全守卫。
+  - **回归验证**：新增 `tests/systems-collide.test.mjs`（5 项全绿，覆盖全部 5 条规则与真实 `Map` 形态），全量 `200/200` 单元测试 PASS；Intel UHD 620 真机 GPU 实测 `triggerHorn()` 完整触发 `petalsDelta=+14`、`fwDelta=+4`、`ffDelta=+60`、`onsenDelta=+24`、`cheering=4`、`boostedGulls=3`、`shakenTrees=1`、`progDelta=0`、`errors=[]`，已刷新双 Web 版本与根目录单文件版。
 - **消除试玩期长达 5–6 秒主线程卡顿（固定数量 SpotLight 场景池 + 双目标着色器后台静默预热 + 异步 BGM 解码）**：
   - **固定数量 `SpotLight` 场景池（`js/trainSystem.js` + `js/meshBuildings.js` + `js/trainModels.js`）**：定位到此前建造灯塔单帧卡死 **`5,738.5 ms`**（`+16` 着色器重编译）的根因是灯塔与列车车厢动态增删 `THREE.SpotLight`，改变全场景 `NUM_SPOT_LIGHTS` 宏定义导致全部受光材质同步重编译；现已移除单体/车厢内置 `SpotLight`，改为在 `TrainAndLifeSystem` 构造期一次性建立常驻 `visible = true` 的固定 **4 盏场景聚光灯池**（2 列车头灯 + 2 灯塔光束，运行期仅更新世界位姿与 `intensity`），彻底锁死 `NUM_SPOT_LIGHTS = 4`，建造灯塔由 **`5,738.5 ms → 146.9 ms`（提速 39×，`+0` 重编译）**，增车/切涂装全部 **`+0` 重编译（`11–51 ms`）**。
   - **双渲染目标（`screen` + `rt`）静默后台预热与签名碰撞修复（`js/main.js` + `js/inkRenderer.js` + `js/meshMaterials.js`）**：定位到首次切换昼→黄昏卡死 **`6,383 ms`**（`+27` 着色器重编译）的根因是晴日 1-Pass 直出（`srgb`）切换至离屏 `rt`（`srgb-linear`）时未预热离屏变体，且旧版预热队列遗漏了 `baseRig.baseGroup`、`trainSys.trains`、`skyDome` 及多个自定义 `ShaderMaterial`（`buildShaderPrewarmSignature` 空键碰撞）；现已修复签名去重与全分组采集，新增 `InkPostPipeline.getOffscreenRenderTarget()` 并在空闲帧静默预热另一渲染目标与常驻保活兜底变体，昼→黄昏冷缓存切换由 **`6,383 ms → 542 ms`（提速 11.8×）**、展台↔晴空由 **`468.7 ms → 64.5 ms`**、建造温泉由 **`856.3 ms → 105.8 ms`**。

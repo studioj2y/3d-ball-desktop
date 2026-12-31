@@ -27,6 +27,10 @@ import {
   computeStopsToRide,
   findStationAlightRoadCell,
   evaluateStationStopAction,
+  findNearbyTreesForWave,
+  pickHornReactingVillagers,
+  computeWeatherEcoMultipliers,
+  evaluateSceneResonance,
 } from './uxHelpers.js';
 import { TrainCabinRig } from './trainCabinRig.js';
 import {
@@ -92,6 +96,8 @@ export class TrainAndLifeSystem {
     this._critterMats = null;
     this._spotOriginTmp = new THREE.Vector3();
     this._spotTargetTmp = new THREE.Vector3();
+    this._lastPassFestivalTime = -20;
+    this._lastPassCapeTime = -20;
 
     // 场景级固定数量 SpotLight 池（2 列车头灯 + 2 灯塔光束，常驻 visible=true 仅调 intensity 与位姿）：
     // 保证 NUM_SPOT_LIGHTS 恒定为 4，彻底杜绝建造/拆除灯塔、增减列车或切换涂装触发全场景 5.7 秒着色器重编译！
@@ -600,10 +606,173 @@ export class TrainAndLifeSystem {
     return this.trains[this.activeTrainIdx] || this.trains[0] || null;
   }
 
+  /**
+   * #20 Systems That Collide：列车鸣笛 / 进站声波触发全岛跨系统生态共振
+   * （沿途樱花吹雪、屋顶猫跳起、海鸥振翅盘旋、海面涟漪、附近游客转身欢呼、夏日祭烟花/萤火/温泉汤雾）
+   */
+  triggerHornWave(train, state, dynamicRefs, time = 0, opts = {}) {
+    const tr = train || this.getActiveTrain();
+    const wx = tr?.headPos?.x ?? 0;
+    const wz = tr?.headPos?.z ?? 0;
+    const wy = tr?.headPos?.y ?? 0.55;
+    const isStationArrival = Boolean(opts.isStationArrival);
+    const treeRadius = isStationArrival ? 2.6 : 3.8;
+    const trees = findNearbyTreesForWave(wx, wz, dynamicRefs?.trees || [], {
+      radius: treeRadius,
+      nowSec: time,
+      cooldownSec: isStationArrival ? 1.5 : 0.45,
+    });
+    let sakuraHit = 0;
+    for (const tree of trees) {
+      tree.shakeTimer = Math.max(tree.shakeTimer || 0, 0.52);
+      tree._lastWaveTime = time;
+      if (tree.isSakura) {
+        sakuraHit++;
+        opts.onSakuraPetalBurst?.(tree.wx, tree.wy, tree.wz, isStationArrival ? 10 : 14);
+      }
+    }
+
+    // 附近屋顶橘猫惊奇小跳
+    let catsBounced = 0;
+    const cats = dynamicRefs?.cats || [];
+    const catRadSq = (isStationArrival ? 3.0 : 4.5) ** 2;
+    for (const cat of cats) {
+      const cp = gridToWorld(cat.gx, cat.gz);
+      const dx = cp.wx - wx;
+      const dz = cp.wz - wz;
+      if (dx * dx + dz * dz <= catRadSq) {
+        cat.bounceTimer = 0.35;
+        catsBounced++;
+      }
+    }
+
+    // 海鸥受汽笛鼓舞振翅高飞盘旋
+    if (!isStationArrival) {
+      for (const g of this.seagulls) {
+        g.boostTimer = Math.max(g.boostTimer || 0, 2.6);
+      }
+    }
+
+    // 若列车在海上栈桥或紧邻水面，汽笛震出一圈清透水波
+    let nearSea = false;
+    if (state && typeof state.getTile === 'function') {
+      const gCell = worldToGrid(wx, wz);
+      for (let dz = -1; dz <= 1 && !nearSea; dz++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const t = state.getTile(gCell.gx + dx, gCell.gz + dz);
+          if (t && t.level === 0) {
+            nearSea = true;
+            break;
+          }
+        }
+      }
+      if (nearSea && !isStationArrival) {
+        opts.onWaterSplash?.(wx, wz, 0.048, 0.24);
+      }
+    }
+
+    // 彩蛋场景共振（夏日祭烟花、星光海角萤火、温泉汤雾）
+    const res = evaluateSceneResonance({
+      wx,
+      wz,
+      timeMode: opts.timeMode || 'day',
+      activeScenes: opts.activeScenes || this._possessActiveScenes || [],
+      onsens: dynamicRefs?.onsens || [],
+      radius: isStationArrival ? 3.2 : 4.2,
+    });
+    if (!isStationArrival && res.triggerFestivalFirework && res.festivalAnchor) {
+      opts.onFestivalFirework?.(res.festivalAnchor.wx, res.festivalAnchor.wz);
+    }
+    if (!isStationArrival && res.triggerCapeFireflies && res.capeAnchor) {
+      opts.onCapeFireflies?.(res.capeAnchor.wx, wy + 0.15, res.capeAnchor.wz);
+    }
+    for (const on of res.nearbyOnsens) {
+      opts.onOnsenBurst?.(on.wx, on.wy, on.wz, isStationArrival ? 6 : 12);
+    }
+
+    // 附近游客转身欢呼跳跃 + 情境表情包
+    const reactors = pickHornReactingVillagers(wx, wz, this.villagers, {
+      radius: isStationArrival ? 2.8 : 4.0,
+      maxCount: isStationArrival ? 3 : 4,
+      excludeVillager: this.possessedVillager,
+      context: {
+        nearFestivalNight: res.triggerFestivalFirework,
+        nearSakura: sakuraHit > 0,
+        nearSea,
+      },
+    });
+    for (const r of reactors) {
+      r.villager._cheerTimer = isStationArrival ? 0.95 : 1.15;
+      r.villager._cheerYaw = r.cheerYaw;
+      opts.onVillagerEmote?.(
+        r.villager.rawX ?? r.villager.px ?? wx,
+        (r.villager.py ?? 0.5) + 0.26 * (r.villager.scaleY || 1),
+        r.villager.rawZ ?? r.villager.pz ?? wz,
+        r.emoji
+      );
+    }
+
+    return {
+      treesShaken: trees.length,
+      sakuraHit,
+      catsBounced,
+      villagersCheered: reactors.length,
+      resonance: res,
+    };
+  }
+
   update(dt, time, state, dynamicRefs, nightAmt, callbacks) {
+    const envMood = callbacks?.envMood || {};
+    const ecoMultipliers = computeWeatherEcoMultipliers(envMood);
+    const trainCb = callbacks ? { ...callbacks, ecoMultipliers } : { ecoMultipliers };
+
     // 1. 更新所有电车 + 同步固定池化列车头灯聚光灯（最多 2 盏，零动态增删光源）
     for (const tr of this.trains) {
-      tr.update(dt, state, this.speedMultiplier, nightAmt, callbacks);
+      tr.update(dt, state, this.speedMultiplier, nightAmt, trainCb);
+    }
+
+    // 1b. #20 Systems That Collide：电车行驶气流带动沿途樱花吹雪、海鸥盘旋与夜间场景轻共振
+    const activeSceneList = callbacks?.activeScenes || this._possessActiveScenes || [];
+    for (const tr of this.trains) {
+      if (!tr || !tr.active || tr.phase !== 'inside' || tr.stopTimer > 0 || !tr.headPos) continue;
+      const hx = tr.headPos.x;
+      const hz = tr.headPos.z;
+      const passTrees = findNearbyTreesForWave(hx, hz, dynamicRefs?.trees || [], {
+        radius: 1.65,
+        nowSec: time,
+        cooldownSec: 2.6,
+      });
+      for (const tree of passTrees) {
+        tree.shakeTimer = Math.max(tree.shakeTimer || 0, 0.45);
+        tree._lastWaveTime = time;
+        if (tree.isSakura) {
+          callbacks?.onSakuraPetalBurst?.(tree.wx, tree.wy, tree.wz, 8);
+        }
+      }
+      const curTile = state?.getTile?.(tr.gx, tr.gz);
+      if (curTile && curTile.level === 0) {
+        for (const g of this.seagulls) {
+          if ((g.boostTimer || 0) < 0.2) g.boostTimer = 1.4;
+        }
+      }
+      if (envMood.timeMode === 'sunset' || envMood.timeMode === 'night') {
+        const res = evaluateSceneResonance({
+          wx: hx,
+          wz: hz,
+          timeMode: envMood.timeMode,
+          activeScenes: activeSceneList,
+          onsens: [],
+          radius: 2.8,
+        });
+        if (res.triggerFestivalFirework && res.festivalAnchor && time - this._lastPassFestivalTime >= 9.0) {
+          this._lastPassFestivalTime = time;
+          callbacks?.onFestivalFirework?.(res.festivalAnchor.wx, res.festivalAnchor.wz);
+        }
+        if (res.triggerCapeFireflies && res.capeAnchor && time - this._lastPassCapeTime >= 6.0) {
+          this._lastPassCapeTime = time;
+          callbacks?.onCapeFireflies?.(res.capeAnchor.wx, tr.headPos.y + 0.15, res.capeAnchor.wz);
+        }
+      }
     }
     let trainSpotUsed = 0;
     const trainLightGain = Math.max(0, Math.min(1, (nightAmt - 0.15) / 0.55));
@@ -686,12 +855,15 @@ export class TrainAndLifeSystem {
       this.lighthouseSpotPool[i].intensity = 0;
     }
 
-    // 4. 更新温泉热气粒子触发
-    for (const on of dynamicRefs.onsens) {
+    // 4. 更新温泉热气粒子触发（雨雪/冬季自动加浓加密，营造冷暖反差汤雾感）
+    const onsens = dynamicRefs?.onsens || [];
+    for (const on of onsens) {
       on.timer += dt;
-      if (on.timer >= 0.42) {
+      if (on.timer >= ecoMultipliers.onsenInterval) {
         on.timer = 0;
-        if (callbacks?.onOnsenSteam) callbacks.onOnsenSteam(on.wx, on.wy, on.wz);
+        if (callbacks?.onOnsenSteam) {
+          callbacks.onOnsenSteam(on.wx, on.wy, on.wz, ecoMultipliers.onsenSteamScale);
+        }
       }
     }
 
@@ -1353,6 +1525,16 @@ export class TrainAndLifeSystem {
           }
         }
 
+        // 汽笛/进站欢呼叠加（非附身游客转身朝向列车轻跳挥手）
+        if (v !== this.possessedVillager && v._cheerTimer > 0) {
+          v._cheerTimer = Math.max(0, v._cheerTimer - stepDt);
+          if (Number.isFinite(v._cheerYaw)) {
+            targetYaw = v._cheerYaw;
+          }
+          hop = Math.max(hop, Math.abs(Math.sin(v._cheerTimer * 12.0)) * 0.026);
+          waddleZ = Math.sin(v._cheerTimer * 10.0) * 0.075;
+        }
+
         const skipYawLerp =
           v === this.possessedVillager &&
           (this.possessState?.phase === 'ride' || this.possessState?.phase === 'alight');
@@ -1559,10 +1741,16 @@ export class TrainAndLifeSystem {
       this._dummy.scale.set(1, 1, 1);
       for (let i = 0; i < this.seagulls.length; i++) {
         const g = this.seagulls[i];
-        const a = time * g.speed + g.phase;
-        const nx = g.cx + Math.cos(a) * g.radius;
-        const nz = g.cz + Math.sin(a) * g.radius;
-        const ny = g.height + Math.sin(time * 1.6 + g.phase) * 0.22;
+        if (g.boostTimer > 0) {
+          g.boostTimer = Math.max(0, g.boostTimer - dt);
+        }
+        const boostK = g.boostTimer > 0 ? Math.min(1, g.boostTimer / 0.6) : 0;
+        g.orbitAngle = (g.orbitAngle ?? (time * g.speed + g.phase)) + dt * g.speed * (1 + boostK * 0.85);
+        const a = g.orbitAngle;
+        const rad = g.radius * (1 + boostK * 0.14);
+        const nx = g.cx + Math.cos(a) * rad;
+        const nz = g.cz + Math.sin(a) * rad;
+        const ny = g.height + Math.sin(time * 1.6 + g.phase) * 0.22 + boostK * 0.28 * Math.sin((g.boostTimer || 0) * 2.4);
         const yaw = Math.atan2(-Math.sin(a), Math.cos(a));
         this._dummy.position.set(nx, ny, nz);
         this._dummy.rotation.set(0, yaw, 0);
@@ -1570,7 +1758,8 @@ export class TrainAndLifeSystem {
         this.gullBodyInst.setMatrixAt(i, this._dummy.matrix);
 
         const poseT = onTwos(time, g.phase * 0.21);
-        const flap = Math.sin(poseT * 7.8 + g.phase) * 0.48;
+        const flapFreq = boostK > 0.05 ? 14.5 : 7.8;
+        const flap = Math.sin(poseT * flapFreq + g.phase) * (0.48 + boostK * 0.20);
         this._dummy.rotation.set(0, yaw, flap);
         this._dummy.updateMatrix();
         this.gullWingInst.setMatrixAt(i * 2, this._dummy.matrix);
